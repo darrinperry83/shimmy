@@ -5,6 +5,32 @@ XNU owns memory, task/thread execution and Apple devices, reusing the shim's
 compatibility contracts inside the kernel personality. The hosted Linux-core
 experiment is separate. The existing ELF/PTY path is the shell foundation.
 
+## Background job restart correction under qualification
+
+The full qualification on `AADF1656-F1CA-31CC-B9B2-74EB28FB8F90` exposed an
+intermittent background `cat` failure: after `SIGTTIN` and `fg`, the read returned
+`EINTR` and cat exited. XNU's `ttread` and `ttwrite` explicitly return `EINTR`
+after signalling a background process group. The terminal overlay now requests
+syscall restart for default stop dispositions in Linux processes, preserving
+native Darwin behavior and the existing caught-signal path.
+
+The scripted regression now requires two copies of `BG_CAT_RESUMED` (terminal
+echo and cat output) before sending Ctrl-C. This stronger fixture passes on the
+pinned Arch root under Linux. A pre-correction VM run also passed, so one pass
+does not establish that the intermittent failure is fixed. Candidate
+`3F1B991F-22DC-3B7D-933B-D06E401EC776` builds and its 45 source overlays audit
+against the compiled kernel. Five isolated runs and three vfork-enabled runs
+pass. The harness also now drains queued PTY output after reaping Bash before
+checking its final markers. This revised fixture passes Linux and the terminal
+group in full qualification. The full suite's individual groups pass, but its
+final domain/VM cleanup deadline fails; later inspection finds both counters
+zero. The investigation found the startup replay job's `OnDemand=false`
+registration restarting its completed script, including fresh Linux manager
+attempts during cleanup. Qualification now removes the replay registration
+after startup verification. The failed runs remain preserved. Qualification
+`out/qualification/1795808642305002000` passes all 19 groups with every final
+cleanup counter zero. The experimental vfork switch was restored to zero.
+
 
 The committed console checkpoint is `bb4af5d` on development. This next variant
 adds Linux AArch64 read (63) through XNU's native descriptor/tty implementation.

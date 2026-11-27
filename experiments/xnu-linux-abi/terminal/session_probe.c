@@ -10,6 +10,9 @@ static long sc(u64 n,u64 a,u64 b,u64 c,u64 d,u64 e,u64 f){
 #define CHECK(e) do{if(!(e)){static const char m[]="TTY_SESSION_CHECK " #e "\n";SC(64,2,m,sizeof(m)-1,0);return 201;}}while(0)
 #ifndef RD_TTY_INTERACTIVE
 static int contains(const char *s,const char *needle){for(;*s;s++){unsigned i=0;while(needle[i]&&s[i]==needle[i])i++;if(!needle[i])return 1;}return 0;}
+#ifdef RD_TTY_JOB_CONTROL
+static unsigned occurrences(const char *s,const char *needle){unsigned count=0;for(;*s;s++){unsigned i=0;while(needle[i]&&s[i]==needle[i])i++;if(!needle[i])count++;}return count;}
+#endif
 #endif
 static void __attribute__((unused)) number(long value){char b[32];unsigned n=0;u64 v=value<0?-value:value;do{b[n++]='0'+v%10;v/=10;}while(v);if(value<0)SC(64,2,"-",1,0);while(n)SC(64,2,&b[--n],1,0);SC(64,2,"\n",1,0);}
 #ifndef RD_TTY_INTERACTIVE
@@ -44,14 +47,31 @@ static int job_control(long master,long child)
    else CHECK(SC(64,master,"jobs\n",5,0)==5);
    start=used;
   }else if(phase==7&&foreground!=child){
-   CHECK(SC(64,master,"\003",1,0)==1);phase=8;start=used;
-  }else if(phase==8&&contains(output+start,"rdxnu-arch# ")){
+   const char resumed[]="BG_CAT_RESUMED\n";
+   CHECK(SC(64,master,resumed,sizeof(resumed)-1,0)==sizeof(resumed)-1);phase=8;start=used;
+  }else if(phase==8&&occurrences(output+start,"BG_CAT_RESUMED\r\n")==2){
+   /* One terminal echo plus cat's output proves the resumed read is live. */
+   CHECK(SC(64,master,"\003",1,0)==1);phase=9;start=used;
+  }else if(phase==9&&contains(output+start,"rdxnu-arch# ")){
    const char finish[]="false & wait $!; printf 'ARCH_BG_WAIT_STATUS=%s\\n' \"$?\"; printf 'ARCH_JOB_CONTROL_DONE\\n'; exit 37\n";
-   CHECK(SC(64,master,finish,sizeof(finish)-1,0)==sizeof(finish)-1);phase=9;
+   CHECK(SC(64,master,finish,sizeof(finish)-1,0)==sizeof(finish)-1);phase=10;
   }
-  got=SC(260,child,&status,1,0);CHECK(got==0||got==child);if(got==child)break;
+  got=SC(260,child,&status,1,0);CHECK(got==0||got==child);
+  if(got==child){
+   /* Reaping Bash does not consume its queued PTY output. Drain the
+    * nonblocking master before asserting the final command markers. */
+   for(;;){
+    CHECK(used<sizeof(output)-1);
+    long n=SC(63,master,output+used,sizeof(output)-used-1,0);
+    if(n>0){SC(64,1,output+used,n,0);used+=n;output[used]=0;}
+    else if(n==-4)continue;
+    else {CHECK(n==0||n==-5||n==-11);break;}
+   }
+   break;
+  }
  }
- CHECK(phase==9&&got==child&&status==(37<<8)&&contains(output,"ARCH_BG_WAIT_STATUS=1\r\n")&&contains(output,"ARCH_JOB_CONTROL_DONE\r\n"));
+ if(phase!=10||got!=child||status!=(37<<8)){SC(64,2,"TTY_JOB_PHASE_STATUS\n",21,0);number(phase);number(status);}
+ CHECK(phase==10&&got==child&&status==(37<<8)&&contains(output,"ARCH_BG_WAIT_STATUS=1\r\n")&&contains(output,"ARCH_JOB_CONTROL_DONE\r\n"));
  CHECK(SC(57,master,0,0,0)==0&&SC(39,"/dev/pts",0,0,0)==0&&SC(39,"/proc",0,0,0)==0&&SC(39,"/dev",0,0,0)==0);
  const char pass[]="ARCH_TTY_JOB_CONTROL_CORE_PASS\n";CHECK(SC(64,1,pass,sizeof(pass)-1,0)==sizeof(pass)-1);return 0;
 }

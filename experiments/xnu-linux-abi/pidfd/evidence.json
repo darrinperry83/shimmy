@@ -1,0 +1,56 @@
+{
+  "kernel_uuid": "3F1B991F-22DC-3B7D-933B-D06E401EC776",
+  "linux_pidfd_lifecycle_pass": true,
+  "root_and_uid_65534_statuses": [
+    0,
+    0
+  ],
+  "linux_reference_kernel": "6.8.0-117-generic",
+  "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
+  "linux_elf_sha256": "8f277ade028f692edf52b7f680ca00a59374f6b94f5f492873237696dc83fa55",
+  "native_supervisor_sha256": "986520a68aacecd518e95bb8c5944925135a71c59f2b279d46219441fb341263",
+  "native_pidfd_objects_after_cleanup": 0,
+  "native_mm_objects_after_cleanup": 0,
+  "native_domains_after_cleanup": 0,
+  "proof_logs": {
+    "runtime": {
+      "path": "out/pidfd/runtime-verification.json",
+      "sha256": "c56c3dba9f0a635c261278edf1f21256c3034d16dc748173e8ab55bf1e5ad407"
+    },
+    "reference": {
+      "path": "out/pidfd/verification.json",
+      "sha256": "880febc24480eecc2a6b1140bdfa1f52f7af5cbb515159f151964f190babf9e3"
+    },
+    "stdout": {
+      "path": "out/pidfd/vm-stdout.log",
+      "sha256": "90e5563e22dc064ec51932ec734538c5cd5342d653735a1761299f2748a310c5"
+    },
+    "stderr": {
+      "path": "out/pidfd/vm-stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "source_audit": {
+      "path": "out/checkpoints/3f1b991f-22dc-3b7d-933b-d06e401ec776/source-audit.json",
+      "sha256": "e132259a34c0889ebfefb0fab782f4c044567b91b0f9a6d51ad0203ebefc603c"
+    },
+    "qualification": {
+      "path": "out/qualification/1795808642305002000/report.json",
+      "sha256": "86b119f1496dced29223d01084fb6beee6a56f821c1a05be097f4dd18cc91bd9"
+    }
+  },
+  "full_init_boot_pass": false,
+  "pid_reuse_stress_pass": false,
+  "linux_threads_pass": false,
+  "physical_hardware_pass": false,
+  "overall_qualification_pass": true,
+  "all_individual_contract_groups_pass": true,
+  "qualification_group_count": 19,
+  "cleanup_counts": {
+    "kern.rdxnu_linux_domains_live": 0,
+    "kern.rdxnu_memfd_live": 0,
+    "kern.rdxnu_socket_live": 0,
+    "kern.rdxnu_linux_mm_live": 0,
+    "kern.rdxnu_linux_vfork_live": 0,
+    "kern.rdxnu_pidfd_live": 0
+  }
+}

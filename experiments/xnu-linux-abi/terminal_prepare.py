@@ -18,4 +18,19 @@ def overlay(root, edits):
         value = error ? -rd_linux_errno(error) : amount;
     } else if (nr == 172) value = proc_getpid(p);''')
     edits[path] = (before, text.encode())
+    # Native ttread/ttwrite deliberately return EINTR after signalling a
+    # background job. Linux restarts a default-stopped operation after CONT.
+    # Retain EINTR for caught signals (and every ordinary Darwin caller).
+    path = Path(root) / 'bsd/kern/tty.c'
+    before, data = edits[path] if path in edits else (path.read_bytes(), path.read_bytes())
+    text = data.decode()
+    for signal, exit_label in [('SIGTTIN', 'err'), ('SIGTTOU', 'out')]:
+        start = text.index('\t\tpgsignal(pg, ' + signal + ', 1);')
+        end = text.index('\t\tgoto ' + exit_label + ';', start)
+        section = text[start:end]
+        section = replace_once(section, '\t\terror = EINTR;',
+            '\t\terror = ((os_atomic_load(&p->p_ladvflag, relaxed) & P_RDXNU_LINUX) &&\n'
+            '\t\t    !(p->p_sigcatch & sigmask(' + signal + '))) ? ERESTART : EINTR;')
+        text = text[:start] + section + text[end:]
+    edits[path] = (before, text.encode())
     return edits

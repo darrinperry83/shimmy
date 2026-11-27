@@ -30,6 +30,7 @@ CASES=[
  ('volume',['installer/vm_volume.py','--mount']),
  ('mm',['vfork/diagnose_vm.py','--mm-only']),
  ('entry',['entry/diagnose_vm.py']),
+ ('pidfd',['pidfd/diagnose_vm.py']),
  ('systemd',['installer/diagnose_vm_root.py','--console']),
  ('tty',['installer/diagnose_vm_tty.py','--job-control']),
 ]
@@ -93,6 +94,16 @@ def main():
   time.sleep(1)
  status,_=run('startup',[ABI/'startup/verify_runtime.py',args.staged_name])
  if status:raise RuntimeError('startup failed; evidence at '+str(target))
+ if staged.get('boot_tests_deferred'):
+  # submit creates an OnDemand=false job, so launchd restarts it after the
+  # display helper exits. Stop owning that replay once its verified suite has
+  # completed; otherwise it launches fresh Linux domains during later tests.
+  label='org.rdxnu.qualification-'+args.staged_name
+  try:rpc('/bin/launchctl','list',label)
+  except RuntimeError:pass
+  else:
+   rpc('/bin/launchctl','remove',label)
+   report['startup_replay_job_removed']=True;save()
  for name,argv in CASES:
   status,data=run(name,[ABI/argv[0],*argv[1:]])
   if status:raise RuntimeError(name+' failed; evidence at '+str(target))
@@ -106,7 +117,17 @@ def main():
    report['manager_exit_expected']=wait_status in (0,9)
    if not data or not data['diagnostic_cleanup_pass']:raise RuntimeError('manager cleanup failed')
    save()
- live={k:int(rpc('/usr/sbin/sysctl','-n',k)) for k in ('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live','kern.rdxnu_linux_mm_live','kern.rdxnu_linux_vfork_live')}
+ # Descendants and native final releases may outlive the diagnostic leader.
+ # Keep every observed count and require convergence within a bounded window;
+ # never rerun a failed contract or hide a persistent live object.
+ keys=('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live','kern.rdxnu_linux_mm_live','kern.rdxnu_linux_vfork_live','kern.rdxnu_pidfd_live')
+ cleanup_start=time.monotonic();samples=[]
+ while True:
+  live={k:int(rpc('/usr/sbin/sysctl','-n',k)) for k in keys}
+  samples.append(dict(elapsed_seconds=time.monotonic()-cleanup_start,counts=live))
+  if not any(live.values()) or time.monotonic()-cleanup_start>=5:break
+  time.sleep(0.1)
+ report['cleanup_samples']=samples
  report['cleanup_counts']=live
  report['contracts_pass']=not any(live.values()) and report['manager_exit_expected']
  save()
