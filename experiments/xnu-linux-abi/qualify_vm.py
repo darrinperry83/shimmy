@@ -27,7 +27,6 @@ CASES=[
  ('inotify',['cgroup/diagnose_vm.py','--notifications']),
  ('inotify-close',['inotify/diagnose_close_vm.py']),
  ('ppoll-mask',['events/diagnose_ppoll_mask_vm.py']),
- ('inotify-close',['inotify/diagnose_close_vm.py']),
  ('queue',['signals/diagnose_queued_vm.py']),
  ('signals',['signals/diagnose_vm.py']),
  ('signal-pstate',['signals/diagnose_pstate_vm.py']),
@@ -38,9 +37,11 @@ CASES=[
  ('service-setup',['service_setup/diagnose_vm.py']),
  ('procstat',['procstat/diagnose_vm.py']),
  ('pidfd',['pidfd/diagnose_vm.py']),
+ ('console-bootstrap',['init/diagnose_console_bootstrap_vm.py']),
  ('systemd',['installer/diagnose_vm_root.py','--console']),
  ('tty',['installer/diagnose_vm_tty.py','--job-control']),
 ]
+if len({name for name,_ in CASES})!=len(CASES):raise ValueError('qualification case names must be unique')
 
 def digest(path):
  with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()

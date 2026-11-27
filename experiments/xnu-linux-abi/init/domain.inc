@@ -6,6 +6,9 @@
 #include <pexpert/pexpert.h>
 #include <sys/file_internal.h>
 #include <sys/vnode_internal.h>
+#include <sys/vnode_if.h>
+#include <sys/ttycom.h>
+#include <sys/termios.h>
 static uint64_t rd_linux_domains_live;
 struct rd_linux_domain_binding {
     LIST_ENTRY(rd_linux_domain_binding) link;
@@ -88,17 +91,28 @@ uint64_t rd_linux_domain_id(struct proc *p)
     struct rd_linux_domain *d=rd_linux_domain_hold(p);
     uint64_t identity=d?d->identity:0;rd_linux_domain_release(d);return identity;
 }
-/* Capture only the bootstrap process's actual controlling terminal. Holding
- * its open fileglob prevents PTY minor reuse after init rearranges stdio.
- * Existing domain admission without a terminal retains the host-console path. */
-static void rd_linux_domain_capture_console(proc_t p,struct rd_linux_domain *domain)
+/* Command 1 preserves the original controlling-terminal capture policy.
+ * Command 2 explicitly selects an already-open read/write terminal on fd 0;
+ * init need not acquire it as its controlling terminal before handing it to
+ * getty. Holding the real fileglob prevents PTY minor reuse across stdio edits.
+ * This root-only bootstrap interface never opens a user-supplied host path. */
+static int rd_linux_domain_capture_console(proc_t p,struct rd_linux_domain *domain,bool explicit)
 {
     struct fileproc *fp=NULL;vnode_t vp=NULLVP;
-    if(fp_getfvp(p,0,&fp,&vp))return;
+    int error=fp_getfvp(p,0,&fp,&vp);if(error)return explicit?error:0;
     dev_t terminal_device=NODEV;
     bool terminal=vnode_vtype(vp)==VCHR&&!proc_gettty_dev(p,&terminal_device)&&terminal_device==vnode_specrdev(vp);
+    if(explicit){
+        terminal=false;error=ENOTTY;
+        if(vnode_vtype(vp)==VCHR&&(fp->fp_glob->fg_flag&(FREAD|FWRITE))==(FREAD|FWRITE)){
+            error=vnode_getwithref(vp);
+            if(!error){struct termios attributes={};
+                error=VNOP_IOCTL(vp,TIOCGETA,(caddr_t)&attributes,FREAD|FWRITE,vfs_context_current());
+                terminal=!error;vnode_put(vp);}
+        }
+    }
     if(terminal){proc_fdlock(p);fg_ref(p,fp->fp_glob);domain->console_file=fp->fp_glob;proc_fdunlock(p);}
-    fp_drop(p,0,fp,0);
+    fp_drop(p,0,fp,0);return explicit?error:0;
 }
 struct rd_linux_domain *rd_linux_domain_console(proc_t p,dev_t *device)
 {
@@ -167,7 +181,7 @@ static int rd_linux_domain_sysctl SYSCTL_HANDLER_ARGS
         uint32_t command=0;
         if(req->newlen!=sizeof(command))return EINVAL;
         int error=SYSCTL_IN(req,&command,sizeof(command));if(error)return error;
-        if(command!=1)return EINVAL;
+        if(command!=1&&command!=2)return EINVAL;
         if(kauth_cred_getuid(kauth_cred_get())!=0)return EPERM;
         if(!PE_parse_boot_argn("rdxnu_linux_elf",&error,sizeof(error))||!error)return ENOTSUP;
         proc_lock(p);
@@ -178,7 +192,8 @@ static int rd_linux_domain_sysctl SYSCTL_HANDLER_ARGS
         if(rd_linux_domain_id(p))return EBUSY;
         struct rd_linux_domain *d=kalloc_type(struct rd_linux_domain,Z_WAITOK|Z_ZERO|Z_NOFAIL);
         os_ref_init(&d->references,NULL);d->identity=proc_uniqueid(p);d->leader_pid=proc_getpid(p);
-        rd_linux_domain_capture_console(p,d);
+        error=rd_linux_domain_capture_console(p,d,command==2);
+        if(error){(void)os_ref_release(&d->references);kfree_type(struct rd_linux_domain,d);return error;}
         os_atomic_inc(&rd_linux_domains_live,relaxed);
         error=rd_linux_domain_bind(p,d,NULL);
         if(error){rd_linux_domain_release(d);return error;}

@@ -52,9 +52,9 @@ int main(int argc,char **argv){
  char root[PATH_MAX];if(!realpath(argv[1],root)||!strcmp(root,"/"))return 2;
  signal(SIGALRM,timeout);alarm(20);fflush(NULL);pid_t parent=getpid();child=fork();if(child<0)return 2;
  if(!child){
-  uint32_t command=1;uint64_t key=0;size_t size=sizeof(key);struct rlimit core={0,0};
+  uint32_t command=capture?2:1;uint64_t key=0;size_t size=sizeof(key);struct rlimit core={0,0};
   if(setrlimit(RLIMIT_CORE,&core)||setsid()<0)_exit(120);
-  if(capture){close(master);if(ioctl(slave,TIOCSCTTY,0)||dup2(slave,0)<0||dup2(slave,1)<0||dup2(slave,2)<0)_exit(120);if(slave>2)close(slave);}
+  if(capture){close(master);if(dup2(slave,0)<0||dup2(slave,1)<0||dup2(slave,2)<0)_exit(120);if(slave>2)close(slave);}
   if(chroot(argv[1])||chdir("/")||
      sysctlbyname("kern.rdxnu_linux_domain",&key,&size,&command,sizeof(command))||!key){perror("PID1_MANAGER_SETUP_ERROR");_exit(120);}
   if(argc==4&&sysctlbyname("kern.rdxnu_linux_cmdline",NULL,NULL,argv[3],strlen(argv[3])+1)){perror("PID1_MANAGER_CMDLINE_ERROR");_exit(120);}
