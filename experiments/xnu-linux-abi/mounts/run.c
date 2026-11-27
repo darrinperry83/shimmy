@@ -110,6 +110,13 @@ int main(int argc,char **argv){
 #ifndef __linux__
   uint32_t command=1;uint64_t key;size_t bytes=sizeof(key);if(sysctlbyname("kern.rdxnu_linux_domain",&key,&bytes,&command,sizeof(command)))_exit(121);
 #endif
+#ifndef __linux__
+  char oversized[4095];memset(oversized,'x',sizeof(oversized));char empty=0;
+  errno=0;if(sysctlbyname("kern.rdxnu_linux_cmdline",NULL,NULL,"bad\n",4)!=-1||errno!=EINVAL){perror("CMDLINE_INVALID_CONTROL");_exit(124);}
+  errno=0;if(sysctlbyname("kern.rdxnu_linux_cmdline",NULL,NULL,oversized,sizeof(oversized))!=-1||errno!=E2BIG){perror("CMDLINE_INVALID_LENGTH");_exit(124);}
+  if(sysctlbyname("kern.rdxnu_linux_cmdline",NULL,NULL,"rdxnu.probe=1",13)){perror("CMDLINE_SET");_exit(124);}
+  if(sysctlbyname("kern.rdxnu_linux_cmdline",NULL,NULL,&empty,1)){perror("CMDLINE_CLEAR");_exit(124);}
+#endif
   puts("MOUNT_NATIVE_DOMAIN_READY");
   close(output[0]);close(release[1]);if(dup2(output[1],1)<0||dup2(output[1],2)<0||dup2(release[0],3)<0)_exit(122);if(output[1]>3)close(output[1]);if(release[0]>3)close(release[0]);
   char *args[]={"/probe",NULL},*env[]={NULL};execve(args[0],args,env);_exit(123);
@@ -129,6 +136,9 @@ int main(int argc,char **argv){
  if(after.f_type!=before.f_type||memcmp(&before.f_fsid,&after.f_fsid,sizeof(before.f_fsid)))return 1;
 #endif
  if(!WIFEXITED(status)||WEXITSTATUS(status)||!strstr(bytes,"LINUX_TMPFS_MOUNT_PASS\n")||getpid()!=parent||!released)return 1;
+#ifndef __linux__
+ if(!strstr(bytes,"PROC_CMDLINE_LENGTH=1\n")){fprintf(stderr,"PROC_CMDLINE_DEFAULT_MISMATCH\n");return 1;}
+#endif
  const char *reported=strstr(bytes,"SYSINFO_TOTAL_BYTES=");
  if(!reported||strtoull(reported+strlen("SYSINFO_TOTAL_BYTES="),NULL,10)!=physical){fprintf(stderr,"SYSINFO_NATIVE_TOTAL_MISMATCH expected=%llu\n",(unsigned long long)physical);return 1;}
  snprintf(path,sizeof(path),"%s/tmp/underlying",directory);unlink(path);

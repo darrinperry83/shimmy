@@ -79,6 +79,7 @@ void rd_linux_domain_release(struct rd_linux_domain *d)
         os_atomic_dec(&rd_linux_domains_live,relaxed);
         rd_cg_tree_destroy(d->cgroup);
         if(d->console_file)(void)fg_drop(FG_NOPROC,d->console_file);
+        if(d->command_line)kfree_data(d->command_line,d->command_line_length+1);
         kfree_type(struct rd_linux_domain,d);
     }
 }
@@ -195,3 +196,46 @@ static int rd_linux_domains_sysctl SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern,OID_AUTO,rdxnu_linux_domains_live,CTLTYPE_QUAD|CTLFLAG_RD|CTLFLAG_LOCKED,
     0,0,rd_linux_domains_sysctl,"Q","Live owned Linux domain objects");
+
+/* The Linux command line belongs to the boot domain, never Darwin bootargs.
+ * Only its native root bootstrap leader can supply it, before Linux exec. */
+int rd_linux_domain_cmdline(struct rd_linux_domain *d,char *text,size_t capacity,size_t *length)
+{
+    lck_spin_lock(&rd_linux_domain_lock);
+    size_t used=d?d->command_line_length:0;
+    if(capacity<used+2){lck_spin_unlock(&rd_linux_domain_lock);return EOVERFLOW;}
+    if(used)memcpy(text,d->command_line,used);
+    text[used]='\n';text[used+1]=0;*length=used+1;
+    lck_spin_unlock(&rd_linux_domain_lock);return 0;
+}
+static int rd_linux_cmdline_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1,arg2,oidp)
+    proc_t p=req->p;
+    if(!p||p!=current_proc()||!req->newptr)return EINVAL;
+    if(kauth_cred_getuid(kauth_cred_get())!=0||
+        (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)||!rd_linux_domain_leader(p))return EPERM;
+    /* Native sysctl drops newptr for zero-byte writes. Accept the usual
+     * optional final string NUL so a one-byte NUL can explicitly clear it. */
+    if(req->newlen>4095)return E2BIG;
+    size_t supplied=req->newlen,length=supplied;
+    char *input=kalloc_data(supplied+1,Z_WAITOK|Z_ZERO);if(!input)return ENOMEM;
+    int error=SYSCTL_IN(req,input,supplied);
+    if(!error&&length&&input[length-1]==0)length--;
+    if(!error&&length>4094)error=E2BIG;
+    for(size_t i=0;!error&&i<length;i++)if((unsigned char)input[i]<32||input[i]==127)error=EINVAL;
+    if(error){kfree_data(input,supplied+1);return error;}
+    char *text=kalloc_data(length+1,Z_WAITOK|Z_ZERO);
+    if(text&&length)memcpy(text,input,length);
+    kfree_data(input,supplied+1);if(!text)return ENOMEM;
+    struct rd_linux_domain *d=rd_linux_domain_hold(p);
+    if(!d){kfree_data(text,length+1);return ESRCH;}
+    lck_spin_lock(&rd_linux_domain_lock);
+    char *old=d->command_line;size_t old_length=d->command_line_length;
+    d->command_line=text;d->command_line_length=length;
+    lck_spin_unlock(&rd_linux_domain_lock);
+    if(old)kfree_data(old,old_length+1);
+    rd_linux_domain_release(d);return 0;
+}
+SYSCTL_PROC(_kern,OID_AUTO,rdxnu_linux_cmdline,CTLTYPE_STRING|CTLFLAG_WR|CTLFLAG_LOCKED,
+    0,0,rd_linux_cmdline_sysctl,"A","Current domain Linux boot command line; native bootstrap only");

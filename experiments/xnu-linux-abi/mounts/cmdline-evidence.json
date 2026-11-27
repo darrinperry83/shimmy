@@ -1,0 +1,193 @@
+{
+  "kernel_uuid": "EE27BA69-A533-3520-ABDA-4AD147136849",
+  "collection_sha256": "0513888aa73516db1236746694001fb3ad62198c54603bfe8259b750e9901012",
+  "source_audit": {
+    "kernel_uuid": "EE27BA69-A533-3520-ABDA-4AD147136849",
+    "source_restored": true,
+    "all_compiled_overlays_match": true,
+    "overlay_count": 36,
+    "startup_assembly_offsets": {
+      "control_definitions": 336,
+      "existing_definitions_unchanged": true,
+      "native_thread_size": "1696"
+    },
+    "sources": {
+      "bsd/kern/kern_exec.c": "0800d9e982a8b9373262a5d03346b5d8acb44c1937bd6bac83734eb805e1f2b0",
+      "bsd/kern/kern_fork.c": "b2987c607970e4625d348bf567a9bc2d520ea35be832cee8e692314fcf8b20e7",
+      "bsd/sys/proc_internal.h": "390652f03c6f1fea018b4a0231f00b8b5bda39b62ee285479bfd2f9a21f62725",
+      "bsd/kern/rdxnu_elf_plan.h": "6179ed2ec315f8e215ea79285a2de56060dc43091588577691f1894ff4f00428",
+      "bsd/kern/rdxnu_linux_exec.h": "31536ad6e18315d4f1a35e4de26972c823a7a78fb1aece21aba3419d2278c9c9",
+      "osfmk/console/video_console.c": "97a88233315edb1c82be9ffc4c63458c4b5751a8b593b58f5a0c16985059d1c1",
+      "bsd/kern/kern_mman.c": "4482bcef867679b030d0c521c54e6c99ef75ad32f7e8148b520b8f6e1baada04",
+      "bsd/kern/kern_descrip.c": "4843f60692dcdc8971c89c8fb298d8f34d595cd07beca53a34816c1cdf8d6b40",
+      "bsd/vfs/vfs_syscalls.c": "9a2db1b30ba2e9b218253e5af4f811f2eb4bfea52761a0223733ca3847de734e",
+      "bsd/kern/rdxnu_linux_stat.h": "e652b1151cfacbacf2e9d3f5d62f4000eaa165ae75997872e2f3287740793e67",
+      "bsd/vfs/rdxnu_linux_stat.h": "e652b1151cfacbacf2e9d3f5d62f4000eaa165ae75997872e2f3287740793e67",
+      "bsd/kern/kern_exit.c": "7ed561a41e36ac4fa13e4d563a315c993036ca8c81f85bd3a8cf036a4ee02cbc",
+      "bsd/sys/resourcevar.h": "1c8390e42ecc05834d73fb2b4436af13b9aff86c7e5e0c2a0af1c61f85334fda",
+      "bsd/sys/user.h": "5c1c4f0f14fe2ad55cf073fe68e137451f4326a21426c7c28d3a63b4e445d4ec",
+      "osfmk/arm64/genassym.c": "a58d32b559b81b7d7a4421bf29d2465aca0ec125ffcb09736a5c87c8bd1f83cc",
+      "osfmk/conf/files.arm64": "1d0c6a5aa6c3b3d825605123b8d7282710724f21c31e0a3c87c234698dbb95ba",
+      "makedefs/MakeInc.def": "fb2036284f689edb88006d5e293aa955b97d164e597f772d2ade4f5b5e2e9fae",
+      "osfmk/arm64/rdxnu_linux_entry.s": "8a0a820bb2466ad174da83bb528354803565f7677b0f15e18ad905e692ae17de",
+      "bsd/kern/kern_sig.c": "addbf0cdae44b6425f54922e3010d051d5df8acaa1c54d80a0a20474cc31fcfe",
+      "bsd/dev/arm/unix_signal.c": "2b58cc66a419466b656241d5ed6454ef5635f1d3522cb0dd7d0d39c4bf12a30d",
+      "bsd/kern/rdxnu_linux_signal_abi.h": "0a00390cb25ebb9f299b61febff6d416bb2a5a5ed80fd49c0364bc11dd2fdf44",
+      "bsd/kern/rdxnu_linux_machine.inc": "4cbcb5bea86b20c4bcd738d3e8574680c92202c575e96fe4639ec94967957722",
+      "bsd/kern/rdxnu_linux_state.h": "44f3a1f0d6b11ca956a1f7f66d518fee3bf687f64619d88a1de7002606344dcb",
+      "bsd/kern/rdxnu_linux_statx.h": "ffe400a89bb0770f2ba2b9434d6fa7c25e874b8d178aac0f1c93ea9257492154",
+      "bsd/vfs/rdxnu_linux_statx.h": "ffe400a89bb0770f2ba2b9434d6fa7c25e874b8d178aac0f1c93ea9257492154",
+      "bsd/kern/rdxnu_interp_image.h": "7f2e1e71bf0758655a5884799852d1b444bfef687626fdbe0e57c967f64363f1",
+      "bsd/sys/file_internal.h": "ec235045612a75e9c7de7e6ac85e9c4436b298cb821e5ff896ed25577f6f7a78",
+      "bsd/sys/event_private.h": "1b9283a3c113704f42d417b22b73cc787f4adb22600a8dca6e1e408fb4ada2c6",
+      "bsd/kern/kern_event.c": "fcef0bb4003c151acc9c524530cedb93e990087c934b520f6e1792541ef9cffb",
+      "bsd/kern/sys_generic.c": "7bdb3a7492c6a7581f7575009acd77c9a7575bc0f791379f890cfd5f723c77ad",
+      "bsd/kern/sys_pipe.c": "c31ee171032b156ec27c32b04e8d3a23364abf50de1dfb579252eb730a2bf55d",
+      "bsd/kern/kern_proc.c": "c255309cd35653e370934d1740e9b7cca25a30dcc6a4cad5fca3cae15424309b",
+      "bsd/kern/kern_resource.c": "ba41e02d8b509c2c33f18997c7bf589828f6e10a9e8e01b116b34ad00dcf8b88",
+      "bsd/vfs/rdxnu_linux_statfs.h": "95c204806b24f7d936048eb20b50f91f4b4c9b19a797a8ab8fc309c7b7032913",
+      "bsd/vfs/vfs_lookup.c": "6c7c0f1a1511b15521115989894d702ed2568a2affc7b8336f1db1263b1017fa",
+      "osfmk/kern/processor.c": "03075f8fd87f2f33bf71268bccc2cd941cfbbcb441f9942764f14bbf363e01d6"
+    }
+  },
+  "linux_reference": {
+    "linux_elf_sha256": "d85e3cfa5e038f7be0ca4a42e32940bbb88afc855a555722b321118d9a78ae75",
+    "native_supervisor_sha256": "2aeb3aca1a2717790baa6153aea4cc2a8959a167532ac44770ca8122f9114bb9",
+    "xnu_tmpfs_runtime_pass": false,
+    "complete_mount_api_pass": false,
+    "full_init_boot_pass": false,
+    "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
+    "linux_reference": "MOUNT_NATIVE_SETUP_BEGIN\nMOUNT_NATIVE_FILES_READY\nMOUNT_NATIVE_TMPFS_CONTROL_BEGIN\nNATIVE_TMPFS_CONTROL_PASS\nMOUNT_NATIVE_STATFS_READY\nMOUNT_NATIVE_CHILD_BEGIN\nMOUNT_NATIVE_DOMAIN_READY\nMOUNT_PHASE_BEGIN\nSYSINFO_TOTAL_BYTES=8307101696\nMOUNT_PHASE_STATX_PASS\nMOUNT_PHASE_PUBLISHED\nMOUNT_BUSY_RESULT=-16\nMOUNT_PERMISSION_READY\nNATIVE_TMPFS_PERMISSION_PASS\nLINUX_MOUNT_PATH_BATCH_PASS\nMOUNT_PHASE_METADATA_PASS\nMOUNT_PHASE_SHARED_PASS\nMOUNT_PHASE_QUOTA_PASS\nMOUNT_PHASE_INODES_PASS\nMOUNT_READONLY_RESULT=0\nPROC_CMDLINE_LENGTH=121\nLINUX_PROC_VFS_CORE_PASS\nDEVICE_PHASE_NAMESPACE_PASS\nTTY_PHASE_ALLOCATED\nTTY_PHASE_TERMIOS\nTTY_PHASE_RAW\nTTY_MIXED_POLL_RESULT1\nTTY_MIXED_POLL_MASTER4\nTTY_MIXED_POLL_PIPE0\nTTY_PHASE_SELECT\nTTY_PHASE_IO\nTTY_PHASE_INSTANCES\nTTY_PARENT_POLL\nTTY_CHILD_BEFORE_CLOSE\nTTY_CHILD_AFTER_CLOSE\nTTY_CHILD_SESSION\nTTY_CHILD_CTTY\nTTY_CHILD_CONTROLLING_OPEN\nTTY_CHILD_READY_SENT\nTTY_PARENT_POLL_DONE\nTTY_PARENT_INPUT_SENT\nTTY_CHILD_INPUT_READ\nTTY_PHASE_CTTY\nLINUX_DEVPTS_TTY_CORE_PASS\nLINUX_DEVICE_MOUNT_CORE_PASS\nLINUX_MOUNT_RUNTIME_BATCH_PASS\nLINUX_TMPFS_MOUNT_PASS\nLINUX_MOUNTS_RESULT status=0\nNATIVE_MOUNTS_CONTROL_PASS: original native filesystem and supervisor restored\n"
+  },
+  "native_mount_runtime": {
+    "kernel_uuid": "EE27BA69-A533-3520-ABDA-4AD147136849",
+    "collection_sha256": "0513888aa73516db1236746694001fb3ad62198c54603bfe8259b750e9901012",
+    "staged_name": "mounts-ee27ba69-bf43ec2c",
+    "device_mount_core_runtime_pass": true,
+    "devpts_tty_core_runtime_pass": true,
+    "full_tty_job_control_pass": false,
+    "tmpfs_mount_runtime_pass": true,
+    "mount_path_runtime_pass": true,
+    "proc_vfs_core_runtime_pass": true,
+    "mount_reporting_runtime_pass": true,
+    "sysfs_core_runtime_pass": true,
+    "generic_remount_runtime_pass": true,
+    "complete_mount_api_pass": false,
+    "full_mount_batch_pass": false,
+    "core_pid_identity_runtime_pass": true,
+    "complete_pid_namespace_pass": false,
+    "xnu_full_init_boot_pass": false,
+    "domain_membership_runtime_pass": true,
+    "subreaper_runtime_pass": true,
+    "launch_runtime_pass": true,
+    "reactor_runtime_pass": true,
+    "arch_sd_event_loop_runtime_pass": true,
+    "events_runtime_pass": true,
+    "interp_runtime_pass": true,
+    "startup_runtime_pass": true,
+    "paths_runtime_pass": true,
+    "process_runtime_pass": true,
+    "arch_child_exec_runtime_pass": true,
+    "systemd_version_runtime_pass": true,
+    "native_parent": 958,
+    "linux_child": 959,
+    "manager_native_parent_result": 1,
+    "manager_runtime_pass": false,
+    "pid1_manager_supervisor_result": 124,
+    "systemd_version": "systemd 262 (262.2-1-arch)",
+    "stderr_present": false,
+    "stderr": "",
+    "proof_logs": {
+      "boot": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-boot.log",
+        "sha256": "a18982178d2ac66f6e70d4e113fd9057adc1eebca002ebe293ab6b1da0bd63a5"
+      },
+      "stdout": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-stdout.log",
+        "sha256": "dea7a7e2aebe777a5ed50461eeebf77b723471d58ea9c25c0cb8e54c6e310f47"
+      },
+      "stderr": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "interp": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-interp.log",
+        "sha256": "b9201f90e6efc2f9bf3060a09819694cf861e5226c407548a026d535cc591c4c"
+      },
+      "interp-stderr": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-interp-stderr.log",
+        "sha256": "ba338deec5d8b7843a7f561fbe026977fed2fbfbab933df6a0294bae318540d0"
+      },
+      "sd-event": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-sd-event.log",
+        "sha256": "307da20b54d7b3d0ab059987a8a163f08a41160157bbad958a88f466b27d5c06"
+      },
+      "sd-event-stderr": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-sd-event-stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "manager-attempt": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-manager-attempt.log",
+        "sha256": "6f7edaf8d12f2d24a84265d5253e3c8f0d11728e49604a63297a55dd80e1f096"
+      },
+      "pid1-manager": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-pid1-manager.log",
+        "sha256": "5168e0204499e97fb5fe31559091aa507b2a265f6fcb75c53b071160a8bf0346"
+      },
+      "mounts-live": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-mounts-live.log",
+        "sha256": "d745ef621d62c2d6b39117de8a7b5a67b80d8682bbd837249a1a7d74cf95995d"
+      },
+      "mount-errors": {
+        "path": "out/mounts/runtime-proof/mounts-ee27ba69-bf43ec2c-mount-errors.log",
+        "sha256": "1febf39b939496caba45cc478a5bd3f1437079b1973596960ac6c86436061c14"
+      }
+    },
+    "limits": "Bounded real Apple tmpfs mount/unmount, metadata, permissions, quotas, shared-file mappings, directory operations, core native proc/sys VFS, live mount reporting, generic remount flags, core device nodes and XNU-backed devpts/termios/controlling terminals; no complete procfs/sysfs device inventory, complete devtmpfs, caught signal frames/full job control, cgroup backend, mount namespace, bind/propagation or filesystem-specific remount options, full unit boot or physical-driver qualification"
+  },
+  "original_systemd": {
+    "kernel_uuid": "EE27BA69-A533-3520-ABDA-4AD147136849",
+    "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
+    "archive_sha256": "647f73a696cfd7a0c364303ee383ba22a92dea1e0db0c95e5c4b0a636cc181ae",
+    "fixture_sha256": {
+      "/Library/RDXNU/arch-root/usr/bin/pid-probe": "a8a151f37ed9e4f0eec25eb883dc0178f1e68f3f2ea8ecb45c7ee1399468bf25",
+      "/Library/RDXNU-P0/fullroot-manager-run": "28369914a221556b81cb29a92c5636e1bed0965d7249b648697ec9161081ea1a"
+    },
+    "supervisor_status": 124,
+    "linux_entry_reached": true,
+    "diagnostic_cleanup_pass": true,
+    "stdout_sha256": "d05f1846121fbae94124713fc291244e8c5672e6acb904a274b25a529b447b56",
+    "stderr_sha256": "92ee0ff945e3d44c2b8876a727e1c926c758287d692b34951f835b0274c3564c",
+    "full_init_boot_pass": false,
+    "installer_pass": false,
+    "scope": "Bounded original systemd attempt; diagnostic process identity/lifecycle and runtime filesystem failures only. No unit-boot success inferred from entry or timeout.",
+    "linux_cmdline_sha256": "8bba68f9f54d7138b3216255a10f55a3c4fb605ce718a034fb5208147af7a220",
+    "linux_cmdline_observed_pass": true,
+    "console_capture_requested": true,
+    "native_console_reopen_observed": true,
+    "observed_runtime_mounts": {
+      "/dev/pts": "rddevpts",
+      "/dev/shm": "tmpfs",
+      "/run": "tmpfs",
+      "/sys": "rdsysfs",
+      "/proc": "rdprocfs",
+      "/dev": "rddevfs"
+    },
+    "native_runtime_mount_subset_pass": true
+  },
+  "native_signal_core_pass": true,
+  "domain_cmdline_core_pass": true,
+  "full_init_boot_pass": false,
+  "installer_pass": false,
+  "physical_keyboard_qualified": false,
+  "artifacts": {
+    "out/checkpoints/ee27ba69-a533-3520-abda-4ad147136849/boot.kc": "0513888aa73516db1236746694001fb3ad62198c54603bfe8259b750e9901012",
+    "out/checkpoints/ee27ba69-a533-3520-abda-4ad147136849/source-audit.json": "5ad6180bd3d8cdb7ee392d00a7000abfc4d80a38acf025f9cf99e364b6622c78",
+    "out/checkpoints/ee27ba69-a533-3520-abda-4ad147136849/runtime-verification.json": "35cc8cac15980e88aea74fd7502393c82ea676b1a88792ca446d79e8cc36272e",
+    "out/checkpoints/ee27ba69-a533-3520-abda-4ad147136849/signal-runtime.json": "e0a2e8f630cc0c20228b678038760ad10bdd262104b0626f7aa40b1e58325149",
+    "out/checkpoints/ee27ba69-a533-3520-abda-4ad147136849/vm-systemd-diagnostic.json": "717ba2bbcdddf62ee6a6731c6c9efc06a394cb48788a3ef51e619ce25e863846",
+    "out/checkpoints/ee27ba69-a533-3520-abda-4ad147136849/vm-systemd-stdout.log": "d05f1846121fbae94124713fc291244e8c5672e6acb904a274b25a529b447b56",
+    "out/checkpoints/ee27ba69-a533-3520-abda-4ad147136849/vm-systemd-stderr.log": "92ee0ff945e3d44c2b8876a727e1c926c758287d692b34951f835b0274c3564c"
+  },
+  "remaining_blocker": "Original systemd manager allocation returns EOPNOTSUPP; full Linux real-time signalfd signal masks remain unsupported."
+}

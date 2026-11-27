@@ -129,3 +129,18 @@ of file cache or all shared mappings. ARM64's separate HIGHMEM fields are zero.
 This is a bounded native statistics view, not complete Linux memory-accounting
 compatibility. The reference fixture checks layout, copy faults and bounds;
 its native supervisor also compares reported usable RAM with XNU's sysctl.
+
+## Domain boot command line
+
+`/proc/cmdline` reads the owning domain's boot profile and includes the Linux
+trailing newline. With no supplied profile it contains only that newline.
+Darwin boot arguments are not projected into the Linux command line. Runtime
+mounts retain the owning domain metadata until unmount, including after init
+has exited; native root can still inspect and clean up those mounts.
+
+The root native bootstrap leader may set `kern.rdxnu_linux_cmdline` before ELF
+exec. The bounded value permits at most 4094 bytes and rejects embedded NUL and
+control characters. Linux processes and other domain members cannot alter it.
+The diagnostic `installer/diagnose_vm_root.py --console --cmdline '…'` supplies
+an explicit profile without modifying the original Arch systemd binary.
+This interface supplies data; it does not implement arbitrary Linux boot options.

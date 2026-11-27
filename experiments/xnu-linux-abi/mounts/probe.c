@@ -310,6 +310,12 @@ static int proc_batch(void){
  CHECK(sc(40,(u64)"proc",(u64)"/proc",(u64)"proc",14,(u64)"",0)==0);
  CHECK(statx("/proc",&root)==0&&(root.attributes&0x2000)&&root.mount!=before.mount);
  CHECK(SC(43,"/proc",&fs,0,0)==0&&fs.type==0x9fa0);
+ long command=open("/proc/cmdline",0);CHECK(command>=0);
+ long command_length=read_file("/proc/cmdline",data,sizeof(data));CHECK(command_length>0&&command_length<=4095&&data[command_length-1]=='\n');
+ for(long at=0;at<command_length;at++){char byte=0;CHECK(SC(63,command,&byte,1,0)==1&&byte==data[at]);}
+ CHECK(SC(63,command,text,1,0)==0&&SC(62,command,0,0,0)==0&&SC(63,command,text,1,0)==1&&text[0]==data[0]);
+ CHECK(close(command)==0);
+ number("PROC_CMDLINE_LENGTH=",20,command_length);
  long pid=SC(172,0,0,0,0),length=SC(78,-100,"/proc/self",text,sizeof(text));CHECK(length>0&&length<16);
  long visible=0;for(int i=0;i<length;i++){CHECK(text[i]>='0'&&text[i]<='9');visible=visible*10+text[i]-'0';}CHECK(visible==pid);
  long fd=open("/proc/self/uid_map",0);CHECK(fd>=0);length=SC(63,fd,text,sizeof(text)-1,0);CHECK(length>0&&close(fd)==0);
@@ -320,12 +326,12 @@ static int proc_batch(void){
   long value=0;for(int j=i+5;j<length&&text[j]>='0'&&text[j]<='9';j++)value=value*10+text[j]-'0';CHECK(value==pid);found++;
  }CHECK(found==1);
  fd=open("/proc",0x4000);CHECK(fd>=0&&SC(44,fd,&fs,0,0)==0&&fs.type==0x9fa0);
- found=0;for(int calls=0;calls<128;calls++){
+ found=0;int found_cmdline=0;for(int calls=0;calls<128;calls++){
   length=SC(61,fd,text,sizeof(text),0);CHECK(length>=0&&length<=(long)sizeof(text));if(!length)break;
   for(int offset=0;offset<length;){unsigned record=(unsigned char)text[offset+16]|((unsigned char)text[offset+17]<<8);CHECK(record>=24&&offset+record<=length);
-   char *name=text+offset+19;if(name[0]=='s'&&name[1]=='e'&&name[2]=='l'&&name[3]=='f'&&!name[4])found++;offset+=record;
+   char *name=text+offset+19;if(name[0]=='s'&&name[1]=='e'&&name[2]=='l'&&name[3]=='f'&&!name[4])found++;if(equal(name,"cmdline"))found_cmdline++;offset+=record;
   }
- }CHECK(found==1&&SC(39,"/proc",0,0,0)==-16&&close(fd)==0);
+ }CHECK(found==1&&found_cmdline==1&&SC(39,"/proc",0,0,0)==-16&&close(fd)==0);
  CHECK(SC(39,"/proc",0,0,0)==0&&statx("/proc",&root)==0&&root.mount==before.mount&&!(root.attributes&0x2000));
  CHECK(statx("/proc/self/status",&root)==-2);
  PROGRESS("LINUX_PROC_VFS_CORE_PASS");return 0;

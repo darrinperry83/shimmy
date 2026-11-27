@@ -12,11 +12,11 @@ pid_t rd_linux_pid_parent(proc_t);
 proc_t rd_linux_pid_resolve(proc_t,pid_t);
 enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_RT_STATUS,RD_RT_COMM,RD_RT_UID_MAP,RD_RT_GID_MAP,RD_RT_MOUNTS_LINK,
-    RD_RT_MOUNTINFO,RD_RT_MOUNTS,RD_RT_FD_DIR,RD_RT_FD_LINK,RD_RT_CGROUP,
+    RD_RT_MOUNTINFO,RD_RT_MOUNTS,RD_RT_FD_DIR,RD_RT_FD_LINK,RD_RT_CGROUP,RD_RT_CMDLINE,
     RD_SYS_FS=100,RD_SYS_CGROUP,RD_SYS_DEVICES,RD_SYS_SYSTEM,RD_SYS_CPU,
     RD_SYS_ONLINE,RD_SYS_POSSIBLE,RD_SYS_PRESENT,RD_SYS_KERNEL,RD_SYS_DEV,
     RD_SYS_CHAR,RD_SYS_BLOCK,RD_SYS_CLASS,RD_SYS_BUS};
-struct rd_rt_mount {mount_t mp;vnode_t root;uint64_t domain;bool sysfs;struct timespec created;};
+struct rd_rt_mount {mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;bool sysfs;struct timespec created;};
 struct rd_rt_node {struct rd_rt_mount *fs;enum rd_rt_key key;pid_t pid;uint64_t unique,ino;enum vtype type;mode_t mode;int fd;};
 static const struct rd_sys_entry {enum rd_rt_key parent,key;const char *name;bool file;} rd_sys_entries[]={
     {RD_RT_ROOT,RD_SYS_FS,"fs",false},{RD_SYS_FS,RD_SYS_CGROUP,"cgroup",false},
@@ -106,6 +106,7 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
     enum rd_rt_key key=0;pid_t pid=parent->pid;uint64_t unique=parent->unique;
     if(parent->key==RD_RT_ROOT){
         if(rd_rt_name(ap->a_cnp,"self"))key=RD_RT_SELF;
+        else if(rd_rt_name(ap->a_cnp,"cmdline"))key=RD_RT_CMDLINE;
         else if(rd_rt_name(ap->a_cnp,"filesystems"))key=RD_RT_FILESYSTEMS;
         else if(rd_rt_name(ap->a_cnp,"mounts"))key=RD_RT_MOUNTS_LINK;
         else{
@@ -252,6 +253,7 @@ static int rd_rt_readdir(struct vnop_readdir_args *ap)
         if(offset<3){error=rd_rt_dirent(ap->a_uio,"self",RD_RT_SELF,DT_LNK,3,&count);if(error)goto done;}
         if(offset<4){error=rd_rt_dirent(ap->a_uio,"filesystems",RD_RT_FILESYSTEMS,DT_REG,4,&count);if(error)goto done;}
         if(offset<5){error=rd_rt_dirent(ap->a_uio,"mounts",RD_RT_MOUNTS_LINK,DT_LNK,5,&count);if(error)goto done;}
+        if(offset<6){error=rd_rt_dirent(ap->a_uio,"cmdline",RD_RT_CMDLINE,DT_REG,6,&count);if(error)goto done;}
         if(offset>(uint64_t)INT32_MAX+16){if(ap->a_eofflag)*ap->a_eofflag=1;goto done;}
         size_t capacity=MIN((size_t)uio_resid(ap->a_uio)/24,(size_t)4096);
         if(!capacity){error=ERANGE;goto done;}
@@ -294,7 +296,9 @@ static int rd_rt_read(struct vnop_read_args *ap)
         length=rd_linux_cpu_list(text,4096,node->key==RD_SYS_ONLINE);
         if(length<0){error=EOVERFLOW;goto done;}
     }else if(node->key==RD_RT_FILESYSTEMS)length=snprintf(text,4096,"nodev\tproc\nnodev\ttmpfs\nnodev\tsysfs\nnodev\tcgroup2\n");
-    else if(node->key==RD_RT_CGROUP){
+    else if(node->key==RD_RT_CMDLINE){
+        size_t used=0;error=rd_linux_domain_cmdline(node->fs->owner,text,4096,&used);if(error)goto done;length=(int)used;
+    }else if(node->key==RD_RT_CGROUP){
         error=rd_cg_process_path(target,text+3,4093);if(error)goto done;
         memcpy(text,"0::",3);length=(int)strlen(text);if(length+1>=4096){error=EOVERFLOW;goto done;}text[length++]='\n';text[length]=0;
     }else if(node->key==RD_RT_UID_MAP||node->key==RD_RT_GID_MAP){
@@ -345,10 +349,12 @@ static int rd_rt_mount_native(mount_t mp,vnode_t device,user_addr_t data,vfs_con
     if(vfs_isupdate(mp))return 0; /* Generic native remount flags only. */
     uint64_t domain=rd_linux_domain_id(vfs_context_proc(ctx));if(!domain)return EPERM;
     struct rd_rt_mount *fs=kalloc_type(struct rd_rt_mount,Z_WAITOK|Z_ZERO);if(!fs)return ENOMEM;
+    fs->owner=rd_linux_domain_hold(vfs_context_proc(ctx));
+    if(!fs->owner){kfree_type(struct rd_rt_mount,fs);return EPERM;}
     fs->mp=mp;fs->domain=domain;fs->sysfs=!strcmp(mp->mnt_vfsstat.f_fstypename,"rdsysfs");nanotime(&fs->created);
     vnode_t root=NULLVP;int error=rd_rt_node_get(fs,RD_RT_ROOT,0,0,NULLVP,NULL,&root);
-    if(error){kfree_type(struct rd_rt_mount,fs);return error;}
-    error=vnode_ref(root);if(error){vnode_recycle(root);vnode_put(root);kfree_type(struct rd_rt_mount,fs);return error;}
+    if(error){rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
+    error=vnode_ref(root);if(error){vnode_recycle(root);vnode_put(root);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
     fs->root=root;vnode_put(root);vfs_setfsprivate(mp,fs);vfs_getnewfsid(mp);
     strlcpy(mp->mnt_vfsstat.f_mntfromname,fs->sysfs?"sysfs":"proc",sizeof(mp->mnt_vfsstat.f_mntfromname));return 0;
 }
@@ -362,7 +368,7 @@ static int rd_rt_unmount(mount_t mp,int flags,vfs_context_t ctx)
     if(!error&&!(flags&MNT_FORCE)&&vnode_isinuse(root,1))error=EBUSY;
     if(error){vnode_put(root);return error;}
     vnode_rele(root);vnode_recycle(root);vnode_put(root);vfs_setfsprivate(mp,NULL);
-    kfree_type(struct rd_rt_mount,fs);return 0;
+    rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return 0;
 }
 static int rd_rt_statfs(mount_t mp,struct vfs_attr *va,vfs_context_t ctx)
 {

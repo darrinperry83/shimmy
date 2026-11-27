@@ -44,8 +44,8 @@ static int cleanup_mounts(const char *root){
  return 0;
 }
 int main(int argc,char **argv){
- if((argc!=2&&argc!=3)||geteuid()!=0)return 2;
- bool capture=argc==3&&!strcmp(argv[2],"console");if(argc==3&&!capture)return 2;
+ if((argc<2||argc>4)||geteuid()!=0)return 2;
+ bool capture=argc>=3&&!strcmp(argv[2],"console");if(argc>=3&&!capture)return 2;
  int master=-1,slave=-1;
  if(capture){master=posix_openpt(O_RDWR|O_NOCTTY);if(master<0||grantpt(master)||unlockpt(master))return 2;
   char *name=ptsname(master);if(!name||(slave=open(name,O_RDWR|O_NOCTTY))<0||fcntl(master,F_SETFL,O_NONBLOCK))return 2;}
@@ -57,6 +57,7 @@ int main(int argc,char **argv){
   if(capture){close(master);if(ioctl(slave,TIOCSCTTY,0)||dup2(slave,0)<0||dup2(slave,1)<0||dup2(slave,2)<0)_exit(120);if(slave>2)close(slave);}
   if(chroot(argv[1])||chdir("/")||
      sysctlbyname("kern.rdxnu_linux_domain",&key,&size,&command,sizeof(command))||!key){perror("PID1_MANAGER_SETUP_ERROR");_exit(120);}
+  if(argc==4&&sysctlbyname("kern.rdxnu_linux_cmdline",NULL,NULL,argv[3],strlen(argv[3])+1)){perror("PID1_MANAGER_CMDLINE_ERROR");_exit(120);}
   char *args[]={"/usr/bin/pid-probe","manager",NULL},*env[]={NULL};execve(args[0],args,env);perror("PID1_MANAGER_EXEC_ERROR");_exit(121);
  }
  int status=0;pid_t got;
