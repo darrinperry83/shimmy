@@ -1,5 +1,12 @@
 # Status — current checkpoint 28 November 2026
 
+Kernel `0F1BDAE2-B348-3FE1-BA1B-2831951760F1` additionally accepts the Linux
+MAP_STACK hint. XNU owns the mapping. The complete qualification batch passes
+with zero native live counts. The isolated spawn probe now reaches clone3
+(ENOSYS) and clone (EOPNOTSUPP); previously it failed in mmap. Shared-address-space
+cloning remains the executor blocker. This does not qualify full init boot.
+See [stackmap/evidence.json](stackmap/evidence.json).
+
 Kernel `2480CBC5-2818-36C0-BB08-CFB10447199D` additionally passes current-thread
 `tgkill`, native pending/coalescing, SI_TKILL metadata in signalfd and caught
 handlers, ignore behavior and a child's native SIGABRT termination. Root and

@@ -15,6 +15,7 @@ sys.path.insert(0,str(ABI))
 from audit_personality import audit
 
 CASES=[
+ ('stackmap',['stackmap/diagnose_vm.py']),
  ('ambient',['ambient/diagnose_vm.py']),
  ('selfsignal',['selfsignal/diagnose_vm.py']),
  ('sockets',['sockets/diagnose_vm.py']),
@@ -74,7 +75,7 @@ def main():
  # failure. Do not retry individual failed contracts or erase their first result.
  deadline=time.monotonic()+args.boot_timeout
  boot=ABI/'out/vmapple/results'/f'{args.staged_name}-boot.log'
- while not boot.exists() or 'TERMINAL_DISPLAY_PROCESS_PASS' not in boot.read_text():
+ while not boot.exists() or 'XNU_INTERP_PERSONALITY_PASS' not in boot.read_text():
   if time.monotonic()>=deadline:raise RuntimeError('boot did not finish; evidence at '+str(target))
   time.sleep(1)
  status,_=run('startup',[ABI/'startup/verify_runtime.py',args.staged_name])
