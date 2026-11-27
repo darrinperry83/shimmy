@@ -15,10 +15,16 @@ static bool rd_linux_pid_dispatch(struct proc *p,arm_saved_state_t *state,uint64
         if(!error){result[0]=rd_linux_pid_public(p,result[0]);
             if(a0&0x100000)(void)copyout(&result[0],a2,sizeof(result[0]));}
     }else if(nr==129){
-        if((int)a0<=0){*value=-95;return true;}
         if((int)a1<0||a1>64){*value=-22;return true;}
         int signal=a1?rd_linux_signal_native((unsigned)a1):0;
         if(a1&&!signal){*value=-95;return true;}
+        if((int)a0<=0){
+            if((int)a0==INT32_MIN){*value=-22;return true;}
+            /* Native group iteration retains permission/MAC checks. Its
+             * callback below filters every target through the owned domain. */
+            struct kill_args args={.pid=(int)a0,.signum=signal};
+            error=kill(p,&args,result);*value=error?-rd_linux_errno(error):0;return true;
+        }
         target=rd_linux_pid_resolve(p,(pid_t)a0);
         if(!target){*value=-3;return true;}
         if(!rd_linux_pid_signal_supported(target,signal))error=ENOTSUP;

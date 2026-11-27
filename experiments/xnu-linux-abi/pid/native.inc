@@ -43,11 +43,11 @@ int rd_linux_pid_selector(struct proc *p,pid_t visible,pid_t *native,bool wait)
 bool rd_linux_pid_signal_supported(struct proc *target,int signal)
 {
     if(!signal||!rd_linux_domain_leader(target))return true;
-    /* Caught Linux signal frames and full init signal immunity remain pending.
+    /* Caught, ignored and blocked signals can reach the Linux init leader.
      * Limit leader delivery to ignored or actually blocked signals, which the
      * qualified signalfd path consumes. Never accidentally apply Darwin's
      * terminating default action to a Linux-domain init. */
-    proc_lock(target);bool safe=SIGACTION(target,signal)==SIG_IGN;
+    proc_lock(target);bool safe=SIGACTION(target,signal)!=SIG_DFL;
     struct uthread *thread;
     TAILQ_FOREACH(thread,&target->p_uthlist,uu_list)if(thread->uu_sigmask&sigmask(signal))safe=true;
     proc_unlock(target);return safe;

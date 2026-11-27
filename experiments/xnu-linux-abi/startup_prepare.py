@@ -12,6 +12,8 @@ def overlay(root,edits,entry_mode='kdk-bridge'):
     before,data=edits[path]
     text=replace_once(data.decode(),'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
         (HERE/'startup/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
+    text=replace_once(text,'    int64_t value = -38;',
+        '    int64_t value = -38;\n    if(nr==139){int error=rd_linux_sigreturn(p);if(!error)return true;set_saved_state_reg(state,0,(uint64_t)-rd_linux_errno(error));return true;}')
     text=replace_once(text,'    if (nr == 25 || nr == 56',
         '    if (nr == 48 || nr == 96 || nr == 113 || nr == 114 || nr == 134 || nr == 135 || nr == 167 || nr == 178 || nr == 214 || nr == 261 || nr == 278) value = rd_linux_startup(p,state,nr);\n    else if (nr == 25 || nr == 56')
     text=replace_once(text,'if ((flags & ~0x32ULL) || !(flags & 2))',
@@ -70,6 +72,17 @@ def overlay(root,edits,entry_mode='kdk-bridge'):
         path=root/'osfmk/arm64/rdxnu_linux_entry.s'
         if path.exists():raise ValueError(f'refusing to replace {path}')
         edits[path]=(None,(HERE/'startup/entry.s').read_bytes())
+    path=root/'bsd/dev/arm/unix_signal.c'
+    before=path.read_bytes();text=before.decode()
+    text=replace_once(text,'/*\n * Send an interrupt to process.',
+        '#include <kern/kalloc.h>\n'+(HERE/'signals/native.inc').read_text()+'\n/*\n * Send an interrupt to process.')
+    text=replace_once(text,'\tassert(p == current_proc());',
+        '\tassert(p == current_proc());\n\tif(rd_linux_sendsig(p,catcher,sig,mask))return;')
+    edits[path]=(before,text.encode())
+    path=root/'bsd/kern/rdxnu_linux_signal_abi.h'
+    if path.exists():raise ValueError(f'refusing to replace {path}')
+    edits[path]=(None,(HERE/'signals/abi.h').read_bytes())
+    # unix_signal.c resolves quoted headers through the BSD kern include path.
     path=root/'bsd/kern/rdxnu_linux_machine.inc'
     if path.exists():raise ValueError(f'refusing to replace {path}')
     edits[path]=(None,(HERE/'startup/machine.inc').read_bytes())

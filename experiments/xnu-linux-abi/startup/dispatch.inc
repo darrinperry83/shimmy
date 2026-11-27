@@ -30,6 +30,9 @@ void rd_linux_state_fork(struct proc *parent, struct proc *child)
     struct rd_linux_proc_state *s = rd_linux_state_new();
     lck_mtx_lock(&old->heap_lock);
     s->heap_base = old->heap_base; s->heap_current = old->heap_current;
+    s->signal_trampoline=old->signal_trampoline;
+    memcpy(s->signal_restorer,old->signal_restorer,sizeof(s->signal_restorer));
+    memcpy(s->signal_flags,old->signal_flags,sizeof(s->signal_flags));
     lck_mtx_unlock(&old->heap_lock);
     child->p_stats->ps_rd_linux = s;
 }
@@ -100,6 +103,22 @@ out:
     return old; /* Linux brk failure returns the old break, not -errno. */
 }
 
+/* One read/execute trampoline per native process map; never RWX. */
+static int rd_linux_signal_trampoline(struct proc *p)
+{
+    struct rd_linux_proc_state *side=p->p_stats->ps_rd_linux;
+    if(!side)return EINVAL;
+    if(side->signal_trampoline)return 0;
+    struct mmap_args args={};args.len=RD_ELF_PAGE;args.prot=PROT_READ|PROT_WRITE;
+    args.flags=MAP_ANON|MAP_PRIVATE;args.fd=-1;user_addr_t address=0;
+    int error=mmap(p,&args,&address);if(error)return error;
+    const uint32_t instructions[]={0xd2801168,0xd4000001}; /* mov x8,#139; svc #0 */
+    error=copyout(instructions,address,sizeof(instructions));
+    int32_t unused=0;struct mprotect_args protect={};protect.addr=address;protect.len=RD_ELF_PAGE;protect.prot=PROT_READ|PROT_EXEC;
+    if(!error)error=mprotect(p,&protect,&unused);
+    if(error){struct munmap_args release={};release.addr=address;release.len=RD_ELF_PAGE;(void)munmap(p,&release,&unused);return error;}
+    side->signal_trampoline=address;return 0;
+}
 struct rd_linux_sigaction { uint64_t handler,flags,restorer,mask; };
 static int64_t rd_linux_sigaction(struct proc *p, uint64_t number, user_addr_t action,
                                  user_addr_t previous, uint64_t size)
@@ -108,13 +127,17 @@ static int64_t rd_linux_sigaction(struct proc *p, uint64_t number, user_addr_t a
     if (size != 8 || !sig || number>64 || sig==SIGKILL || sig==SIGSTOP) return -22;
     struct rd_linux_sigaction in = {}, out = {};
     if (action && copyin(action,&in,sizeof(in))) return -14;
-    /* Caught Linux handlers need Linux signal frames and rt_sigreturn. */
-    if (action && in.handler > 1) return -95;
+    if(action&&in.handler>1){
+        if(in.mask>>31)return -95;
+        int error=rd_linux_signal_trampoline(p);if(error)return -rd_linux_errno(error);
+    }
     if (action && (in.flags & ~0xdc000007ULL)) return -22;
     if (previous) {
         struct sigacts *ps = &p->p_sigacts;
         sigset_t bit = sigmask(sig);
         out.handler = SIGACTION(p,sig);
+        struct rd_linux_proc_state *side=p->p_stats->ps_rd_linux;
+        if(side){out.restorer=side->signal_restorer[number];out.flags=side->signal_flags[number]&0x04000000;}
         out.mask = rd_linux_mask_from_native(ps->ps_catchmask[sig]);
         if (!(ps->ps_sigintr & bit)) out.flags |= 0x10000000;
         if (ps->ps_sigonstack & bit) out.flags |= 0x08000000;
@@ -136,7 +159,10 @@ static int64_t rd_linux_sigaction(struct proc *p, uint64_t number, user_addr_t a
     if (in.flags & 0x10000000) native.sa_flags |= SA_RESTART;
     if (in.flags & 0x40000000) native.sa_flags |= SA_NODEFER;
     if (in.flags & 0x80000000) native.sa_flags |= SA_RESETHAND;
+    native.sa_tramp=p->p_stats->ps_rd_linux->signal_trampoline;
     int error = setsigvec(p,current_thread(),sig,&native,FALSE);
+    if(!error){p->p_stats->ps_rd_linux->signal_flags[number]=in.flags;
+        p->p_stats->ps_rd_linux->signal_restorer[number]=(in.flags&0x04000000)?in.restorer:0;}
     return error ? -rd_linux_errno(error) : 0;
 }
 

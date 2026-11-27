@@ -11,11 +11,68 @@ import json
 from pathlib import Path
 import subprocess
 import prepare
+import startup_prepare
+import linux_core_prepare
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / 'out'
 XNU = OUT / 'xnu'
 TARGET = OUT / 'vmapple/baseline'
+
+def personality_edits(root, args):
+    extra_edits = {}
+    if args.with_elf:
+        import elf_prepare
+        extra_edits = elf_prepare.edits(root, arch_loader=args.with_arch_loader)
+        if args.with_linux_console:
+            import console_prepare
+            extra_edits = console_prepare.overlay(root, extra_edits)
+        if args.with_linux_terminal:
+            import terminal_prepare
+            extra_edits = terminal_prepare.overlay(root, extra_edits)
+        if args.with_linux_core:
+            import linux_core_prepare
+            extra_edits = linux_core_prepare.overlay(root, extra_edits)
+        if args.with_linux_memory:
+            import memory_prepare
+            extra_edits = memory_prepare.overlay(root, extra_edits)
+        if args.with_linux_files:
+            import files_prepare
+            extra_edits = files_prepare.overlay(root, extra_edits)
+        if args.with_linux_startup:
+            import startup_prepare
+            extra_edits = startup_prepare.overlay(root, extra_edits, entry_mode=args.startup_entry_mode)
+        if args.with_linux_paths:
+            import paths_prepare
+            extra_edits = paths_prepare.overlay(root, extra_edits)
+        if args.with_linux_process:
+            import process_prepare
+            extra_edits = process_prepare.overlay(root, extra_edits)
+        if args.with_linux_interp:
+            import interp_prepare
+            extra_edits = interp_prepare.overlay(root, extra_edits)
+        if args.with_linux_events:
+            import events_prepare
+            extra_edits = events_prepare.overlay(root, extra_edits)
+        if args.with_linux_reactor:
+            import reactor_prepare
+            extra_edits = reactor_prepare.overlay(root, extra_edits)
+        if args.with_linux_launch:
+            import launch_prepare
+            extra_edits = launch_prepare.overlay(root, extra_edits)
+        if args.with_linux_subreaper:
+            import init_prepare
+            extra_edits = init_prepare.overlay(root, extra_edits)
+        if args.with_linux_domain:
+            import domain_prepare
+            extra_edits = domain_prepare.overlay(root, extra_edits)
+        if args.with_linux_pid:
+            import pid_prepare
+            extra_edits = pid_prepare.overlay(root, extra_edits)
+        if args.with_linux_mounts:
+            import mounts_prepare
+            extra_edits = mounts_prepare.overlay(root, extra_edits)
+    return extra_edits
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -145,58 +202,8 @@ def main():
         build_source = saved if args.with_svc_probe else original
         if saved != prepare.patched(original).encode():
             raise ValueError('unexpected SVC source; refusing to replace it')
-        extra_edits = {}
+        extra_edits = personality_edits(XNU, args)
         if args.with_elf:
-            import elf_prepare
-            extra_edits = elf_prepare.edits(XNU, arch_loader=args.with_arch_loader)
-            if args.with_linux_console:
-                import console_prepare
-                extra_edits = console_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_terminal:
-                import terminal_prepare
-                extra_edits = terminal_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_core:
-                import linux_core_prepare
-                extra_edits = linux_core_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_memory:
-                import memory_prepare
-                extra_edits = memory_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_files:
-                import files_prepare
-                extra_edits = files_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_startup:
-                import startup_prepare
-                extra_edits = startup_prepare.overlay(XNU, extra_edits, entry_mode=args.startup_entry_mode)
-            if args.with_linux_paths:
-                import paths_prepare
-                extra_edits = paths_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_process:
-                import process_prepare
-                extra_edits = process_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_interp:
-                import interp_prepare
-                extra_edits = interp_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_events:
-                import events_prepare
-                extra_edits = events_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_reactor:
-                import reactor_prepare
-                extra_edits = reactor_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_launch:
-                import launch_prepare
-                extra_edits = launch_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_subreaper:
-                import init_prepare
-                extra_edits = init_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_domain:
-                import domain_prepare
-                extra_edits = domain_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_pid:
-                import pid_prepare
-                extra_edits = pid_prepare.overlay(XNU, extra_edits)
-            if args.with_linux_mounts:
-                import mounts_prepare
-                extra_edits = mounts_prepare.overlay(XNU, extra_edits)
             build_source = build_source.replace(b'if (p && rdxnu_linux_probe(state, p))',
                 b'if (p && (rdxnu_linux_dispatch(state, p) || rdxnu_linux_probe(state, p)))')
             build_source = build_source.replace(b'#include \"rdxnu_linux_probe.h\"',

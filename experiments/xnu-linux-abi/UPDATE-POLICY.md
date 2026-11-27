@@ -50,3 +50,23 @@ passes do not qualify a physical-hardware or production release.
    the tested combination. Keep the previous combination available for rollback.
 
 The current systemd target and reuse map are in [systemd/README.md](systemd/README.md).
+
+## Current checkpoint commands
+
+```sh
+python3 experiments/xnu-linux-abi/workflow.py verify
+python3 experiments/xnu-linux-abi/workflow.py checkpoint
+python3 experiments/xnu-linux-abi/workflow.py build
+```
+
+`verify` checks the recorded mount/console evidence, transcript hashes, source
+audit and matching kernel collection. It checks historical evidence; it does not
+run a new VM test. `checkpoint` preserves the verified collection and manifests
+under `out/checkpoints/<kernel-uuid>/`. `build` preserves that checkpoint first,
+then builds and links the current complete VM personality profile. It never
+installs or boots the result and does not promote its runtime gates.
+
+The archived collection remains verifiable after the candidate build directory
+is replaced. Fresh dependency preparation is still the pinned `build_kernel.py`
+workflow. Release-manifest selection and isolated dependency roots for newer XNU
+versions remain to be integrated; these commands do not yet automate an upgrade.

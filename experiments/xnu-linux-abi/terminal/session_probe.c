@@ -11,9 +11,39 @@ static long sc(u64 n,u64 a,u64 b,u64 c,u64 d,u64 e,u64 f){
 #ifndef RD_TTY_INTERACTIVE
 static int contains(const char *s,const char *needle){for(;*s;s++){unsigned i=0;while(needle[i]&&s[i]==needle[i])i++;if(!needle[i])return 1;}return 0;}
 #endif
-static void number(long value){char b[32];unsigned n=0;u64 v=value<0?-value:value;do{b[n++]='0'+v%10;v/=10;}while(v);if(value<0)SC(64,2,"-",1,0);while(n)SC(64,2,&b[--n],1,0);SC(64,2,"\n",1,0);}
+static void __attribute__((unused)) number(long value){char b[32];unsigned n=0;u64 v=value<0?-value:value;do{b[n++]='0'+v%10;v/=10;}while(v);if(value<0)SC(64,2,"-",1,0);while(n)SC(64,2,&b[--n],1,0);SC(64,2,"\n",1,0);}
 #ifndef RD_TTY_INTERACTIVE
 static char output[32768];
+#endif
+#ifdef RD_TTY_JOB_CONTROL
+static int job_control(long master,long child)
+{
+ unsigned used=0,start=0;int phase=0,status=0;long got=0;
+ for(unsigned tries=0;tries<200;tries++){
+  struct {int fd;short events,revents;} poll={(int)master,1,0};struct {long sec,nsec;} timeout={0,100000000};
+  long ready=sc(73,(u64)&poll,1,(u64)&timeout,0,8,0);CHECK(ready>=0||ready==-4);
+  if(ready>0){long n=SC(63,master,output+used,sizeof(output)-used-1,0);
+   if(n>0){SC(64,1,output+used,n,0);used+=n;output[used]=0;CHECK(used<sizeof(output)-1);}else CHECK(n==0||n==-4||n==-5||n==-11);}
+  int foreground=0;CHECK(SC(29,master,0x540f,&foreground,0)==0);
+  if(phase==0&&contains(output,"rdxnu-arch# ")){
+   const char command[]="printf 'JOB_CAT_READY\\n'; /usr/bin/cat\n";
+   CHECK(SC(64,master,command,sizeof(command)-1,0)==sizeof(command)-1);phase=1;start=used;
+  }else if(phase==1&&contains(output+start,"JOB_CAT_READY\r\n")&&foreground!=child){
+   CHECK(SC(64,master,"\032",1,0)==1);phase=2;start=used;
+  }else if(phase==2&&contains(output+start,"Stopped")&&contains(output+start,"rdxnu-arch# ")){
+   CHECK(SC(64,master,"fg\n",3,0)==3);phase=3;start=used;
+  }else if(phase==3&&foreground!=child){
+   CHECK(SC(64,master,"\003",1,0)==1);phase=4;start=used;
+  }else if(phase==4&&contains(output+start,"rdxnu-arch# ")){
+   const char finish[]="printf 'ARCH_JOB_CONTROL_DONE\\n'; exit 37\n";
+   CHECK(SC(64,master,finish,sizeof(finish)-1,0)==sizeof(finish)-1);phase=5;
+  }
+  got=SC(260,child,&status,1,0);CHECK(got==0||got==child);if(got==child)break;
+ }
+ CHECK(phase==5&&got==child&&status==(37<<8)&&contains(output,"ARCH_JOB_CONTROL_DONE\r\n"));
+ CHECK(SC(57,master,0,0,0)==0&&SC(39,"/dev/pts",0,0,0)==0&&SC(39,"/proc",0,0,0)==0&&SC(39,"/dev",0,0,0)==0);
+ const char pass[]="ARCH_TTY_JOB_CONTROL_CORE_PASS\n";CHECK(SC(64,1,pass,sizeof(pass)-1,0)==sizeof(pass)-1);return 0;
+}
 #endif
 int session_main(void){
  struct {long sec,usec;} wall={};struct {long sec,nsec;} clock={};unsigned ids[3]={1,1,1};char cwd[64]={};
@@ -50,7 +80,9 @@ int session_main(void){
  CHECK(SC(129,child,18,0,0)==0&&SC(260,child,&transition,8,0)==child&&transition==0xffff);
  const char waiting[]="ARCH_TTY_WAIT_STATES_PASS\r\n";CHECK(SC(64,1,waiting,sizeof(waiting)-1,0)==sizeof(waiting)-1);
  CHECK(SC(57,slave,0,0,0)==0);
-#ifdef RD_TTY_INTERACTIVE
+#ifdef RD_TTY_JOB_CONTROL
+ return job_control(master,child);
+#elif defined(RD_TTY_INTERACTIVE)
  /* Disable stdin with fd=-1 while buffered input awaits the PTY. This
   * avoids repeatedly polling a readable pipe that we cannot consume yet. */
  int status=0;char pending[4096],bytes[4096];unsigned count=0,offset=0;
