@@ -27,6 +27,7 @@ CASES=[
  ('inotify',['cgroup/diagnose_vm.py','--notifications']),
  ('queue',['signals/diagnose_queued_vm.py']),
  ('signals',['signals/diagnose_vm.py']),
+ ('signal-pstate',['signals/diagnose_pstate_vm.py']),
  ('volume',['installer/vm_volume.py','--mount']),
  ('mm',['vfork/diagnose_vm.py','--mm-only']),
  ('entry',['entry/diagnose_vm.py']),

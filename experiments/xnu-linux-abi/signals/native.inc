@@ -3,6 +3,18 @@
 #include <sys/resourcevar.h>
 #include <kern/rdxnu_linux_state.h>
 #include <kern/rdxnu_linux_signal_abi.h>
+/* Linux exposes EL0 NZCV, SSBS, DIT and branch type in signal contexts.
+ * XNU's general Mach thread-state setter intentionally copies NZCV only.
+ * Use XNU's authenticated saved-state helper for these additional user bits,
+ * preserving all native privileged/control bits and the EL0 execution mode. */
+#define RD_SIG_PSTATE_USER (PSR64_NZCV_MASK|PSR64_SSBS_64|PSR64_DIT|PSR_BTYPE_MASK)
+_Static_assert(RD_SIG_PSTATE_USER==0xf1001c00U,"Linux AArch64 user PSTATE bits");
+static void rd_sig_set_user_pstate(thread_t thread,uint32_t value)
+{
+    arm_saved_state_t *saved=get_user_regs(thread);
+    uint32_t native=get_saved_state_cpsr(saved);
+    set_user_saved_state_cpsr(saved,(native&~RD_SIG_PSTATE_USER)|(value&RD_SIG_PSTATE_USER));
+}
 static int rd_sig_linux(int native)
 {
     static const uint8_t numbers[32]={0,1,2,3,4,5,6,10,8,9,30,11,31,13,14,15,
@@ -22,6 +34,7 @@ static sigset_t rd_sig_native_mask(uint64_t linux)
     for(unsigned i=1;i<NSIG;i++){int n=rd_sig_linux(i);if(n&&(linux&(1ULL<<(n-1))))result|=sigmask(i);}
     return result&~sigcantmask;
 }
+#include "rdxnu_linux_signal_diagnostic.h"
 static void rd_sig_badframe(struct proc *p)
 {
     struct uthread *ut=current_uthread();proc_lock(p);
@@ -56,7 +69,7 @@ static bool rd_linux_sendsig(struct proc *p,user_addr_t catcher,int native,int o
         frame->uc.stack.flags=(ut->uu_flag&UT_ALTSTACK)?((ut->uu_sigstk.ss_flags&SA_ONSTACK)?1:0):2;
         memcpy(frame->uc.machine.regs,regs.x,sizeof(regs.x));
         frame->uc.machine.regs[29]=regs.fp;frame->uc.machine.regs[30]=regs.lr;
-        frame->uc.machine.sp=regs.sp;frame->uc.machine.pc=regs.pc;frame->uc.machine.pstate=regs.cpsr;
+        frame->uc.machine.sp=regs.sp;frame->uc.machine.pc=regs.pc;frame->uc.machine.pstate=regs.cpsr&RD_SIG_PSTATE_USER;
         struct rd_sig_fpsimd *fp=(void *)frame->uc.machine.reserved;
         fp->magic=0x46508001;fp->size=sizeof(*fp);fp->fpsr=neon.fpsr;fp->fpcr=neon.fpcr;
         memcpy(fp->vectors,neon.q,sizeof(fp->vectors));
@@ -72,10 +85,13 @@ static bool rd_linux_sendsig(struct proc *p,user_addr_t catcher,int native,int o
         if(ok){
             regs.x[0]=signal;regs.x[1]=sp;regs.x[2]=sp+__builtin_offsetof(struct rd_sig_frame,uc);
             regs.sp=sp;regs.fp=sp+sizeof(*frame);regs.lr=restorer;regs.pc=catcher;
-            regs.cpsr=PSR64_USER64_DEFAULT;
+            regs.cpsr=(PSR64_USER64_DEFAULT&~RD_SIG_PSTATE_USER)|
+                ((uint32_t)frame->uc.machine.pstate&~PSR_BTYPE_MASK)|(2U<<PSR_BTYPE_SHIFT);
             ok=thread_setstatus(thread,ARM_THREAD_STATE64,(thread_state_t)&regs,ARM_THREAD_STATE64_COUNT)==KERN_SUCCESS;
+            if(ok)rd_sig_set_user_pstate(thread,regs.cpsr);
         }
     }
+    if(!ok)rd_sig_trace_failure(p,1,EINVAL,regs.sp,regs.pc,regs.cpsr,0,0,0);
     if(frame)kfree_type(struct rd_sig_frame,frame);
     proc_lock(p);
     if(ok){if(alternate)ut->uu_sigstk.ss_flags|=SA_ONSTACK;
@@ -99,15 +115,16 @@ int rd_linux_sigreturn(struct proc *p)
     struct rd_sig_context *context=&frame->uc.machine;
     struct rd_sig_fpsimd *fp=(void *)context->reserved;
     if(!error&&((regs.sp&15)||(context->sp&15)||(context->pc&3)||
-        (context->pstate&~0xf0001000ULL)||fp->magic!=0x46508001||fp->size!=sizeof(*fp)||
+        (context->pstate&~(uint64_t)RD_SIG_PSTATE_USER)||fp->magic!=0x46508001||fp->size!=sizeof(*fp)||
         *(uint64_t *)(void *)(context->reserved+sizeof(*fp))||
         (frame->uc.stack.flags&~3U)||(!(frame->uc.stack.flags&2)&&frame->uc.stack.size<5120)))error=EINVAL;
     if(!error){
         memcpy(regs.x,context->regs,sizeof(regs.x));regs.fp=context->regs[29];regs.lr=context->regs[30];
-        regs.sp=context->sp;regs.pc=context->pc;regs.cpsr=PSR64_USER64_DEFAULT|(uint32_t)context->pstate;
+        regs.sp=context->sp;regs.pc=context->pc;regs.cpsr=(PSR64_USER64_DEFAULT&~RD_SIG_PSTATE_USER)|(uint32_t)context->pstate;
         memcpy(neon.q,fp->vectors,sizeof(fp->vectors));neon.fpsr=fp->fpsr;neon.fpcr=fp->fpcr;
         if(thread_setstatus(thread,ARM_NEON_STATE64,(thread_state_t)&neon,ARM_NEON_STATE64_COUNT)||
            thread_setstatus(thread,ARM_THREAD_STATE64,(thread_state_t)&regs,ARM_THREAD_STATE64_COUNT))error=EINVAL;
+        if(!error)rd_sig_set_user_pstate(thread,regs.cpsr);
     }
     if(!error){
         struct uthread *ut=get_bsdthread_info(thread);proc_lock(p);
@@ -116,5 +133,6 @@ int rd_linux_sigreturn(struct proc *p)
         else{ut->uu_flag|=UT_ALTSTACK;ut->uu_sigstk.ss_sp=frame->uc.stack.sp;ut->uu_sigstk.ss_size=frame->uc.stack.size;ut->uu_sigstk.ss_flags=(frame->uc.stack.flags&1)?SA_ONSTACK:0;}
         proc_unlock(p);signal_setast(thread);
     }
+    if(error)rd_sig_trace_failure(p,2,error,regs.sp,context->pc,context->pstate,fp->magic,fp->size,*(uint64_t *)(void *)(context->reserved+sizeof(*fp)));
     kfree_type(struct rd_sig_frame,frame);if(error)rd_sig_badframe(p);return error;
 }

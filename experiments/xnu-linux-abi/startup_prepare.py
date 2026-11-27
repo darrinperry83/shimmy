@@ -8,6 +8,9 @@ HERE=Path(__file__).resolve().parent
 
 def overlay(root,edits,entry_mode='kdk-bridge'):
     root=Path(root)
+    diagnostic=root/'bsd/dev/arm/rdxnu_linux_signal_diagnostic.h'
+    if diagnostic.exists():raise ValueError(f'refusing to replace {diagnostic}')
+    edits[diagnostic]=(None,(HERE/'signals/diagnostic.inc').read_bytes())
     path=root/'bsd/kern/rdxnu_linux_exec.h'
     before,data=edits[path]
     text=replace_once(data.decode(),'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
