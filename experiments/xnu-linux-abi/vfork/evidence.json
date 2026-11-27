@@ -1,0 +1,12 @@
+{
+  "kernel_uuid": "14CDCD38-C88B-349E-AC46-83B30682B4D6",
+  "linux_reference_pass": true,
+  "linux_elf_sha256": "e79cb563f0642525be1c4a11adca5b27c5b2f6dffd65042586ef84b4a2ce2267",
+  "native_vfork_shared_vm_pass": false,
+  "native_statuses": [
+    11
+  ],
+  "native_domains_after_cleanup": 0,
+  "expected_current_failure": "legacy clone 0x4111 returns -95; no CLONE_VM implementation yet",
+  "full_init_boot_pass": false
+}
