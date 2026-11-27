@@ -1,0 +1,72 @@
+{
+  "kernel_uuid": "CD7AD273-882C-3A6D-90F5-087A6223AE4A",
+  "collection_sha256": "5b207612861e1fc3814f014270296852fcbd67dd76527fcc37ae27600cab35c1",
+  "linux_service_setup_pass": true,
+  "root_and_uid_65534_statuses": [
+    0,
+    0
+  ],
+  "linux_fixture": {
+    "linux_reference_pass": true,
+    "linux_reference_kernel": "6.8.0-117-generic",
+    "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
+    "linux_elf_sha256": "e6342965cb0ec5a0f4b5243362044d3bcfcef850f7fdeedd65e6394cc52fed0f",
+    "native_supervisor_sha256": "c060bc132de2b291d7c7ff81af28f3e72dabe92253a46928e04a9bac26ee73e9",
+    "reference_log_sha256": "8df06afaff30183fc9267c3dc42d08ece94f77862f76559797122dc04fddb92e",
+    "native_runtime_pass": false,
+    "linux_memory_wiring_syscalls_pass": false
+  },
+  "native_credentials_observed": true,
+  "experimental_vfork_limit_isolation_pass": true,
+  "overall_qualification_pass": true,
+  "qualification_group_count": 21,
+  "cleanup_counts": {
+    "kern.rdxnu_linux_domains_live": 0,
+    "kern.rdxnu_memfd_live": 0,
+    "kern.rdxnu_socket_live": 0,
+    "kern.rdxnu_linux_mm_live": 0,
+    "kern.rdxnu_linux_vfork_live": 0,
+    "kern.rdxnu_pidfd_live": 0
+  },
+  "systemd_memlock_failure_absent": true,
+  "systemd_supplementary_group_discovery_failure_absent": true,
+  "multi_user_target_log_observed": true,
+  "working_systemd_getty_pass": false,
+  "linux_memory_wiring_syscalls_pass": false,
+  "full_linux_capabilities_pass": false,
+  "full_init_boot_pass": false,
+  "proof_logs": {
+    "reference": {
+      "path": "out/service_setup/verification.json",
+      "sha256": "7cff05f9a8f23e9fea3508b9511309c4012bee90f989585eec4f0602d79ac943"
+    },
+    "runtime": {
+      "path": "out/service_setup/runtime-verification.json",
+      "sha256": "514f4a0bad608ffec384d8ece3e3a891c4a7a572cace4adb145288e36a7a6d3b"
+    },
+    "stdout": {
+      "path": "out/service_setup/vm-stdout.log",
+      "sha256": "b412f6d465e1a344e71c074a1a894a0e25a882d497937bb0ba49fe0d7f0365a3"
+    },
+    "stderr": {
+      "path": "out/service_setup/vm-stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "qualification": {
+      "path": "out/qualification/1795810385045054000/report.json",
+      "sha256": "4b3847550bad062a8ebf4470d063283e8d5e2e04f1f2f1f2d21eb465f525c78e"
+    },
+    "systemd": {
+      "path": "out/qualification/1795810385045054000/systemd.log",
+      "sha256": "c3e360d7c9e2fdef256953be844a79601c47b0121dfd4cb4026f11fcb4e09411"
+    },
+    "source_audit": {
+      "path": "out/checkpoints/cd7ad273-882c-3a6d-90f5-087a6223ae4a/source-audit.json",
+      "sha256": "365979e89383ee6dce533d001b5b222920137c2a5ec3dc9a5ea5f5ae797c83bf"
+    },
+    "default_runtime": {
+      "path": "out/checkpoints/cd7ad273-882c-3a6d-90f5-087a6223ae4a/service-setup-default-runtime.json",
+      "sha256": "5ca68c5e775876c3b3991efdf9e92fe90a79aa68f132ebcb688a3aed30313212"
+    }
+  }
+}

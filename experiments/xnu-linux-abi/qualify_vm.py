@@ -31,6 +31,7 @@ CASES=[
  ('mm',['vfork/diagnose_vm.py','--mm-only']),
  ('entry',['entry/diagnose_vm.py']),
  ('fdcleanup',['fdcleanup/diagnose_vm.py']),
+ ('service-setup',['service_setup/diagnose_vm.py']),
  ('pidfd',['pidfd/diagnose_vm.py']),
  ('systemd',['installer/diagnose_vm_root.py','--console']),
  ('tty',['installer/diagnose_vm_tty.py','--job-control']),
