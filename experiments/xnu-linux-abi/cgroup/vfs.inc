@@ -5,7 +5,7 @@ static const struct {const char *name;enum rd_cg_kind kind;mode_t mode;} rd_cg_f
     {"cgroup.procs",RD_CG_PROCS,0644},{"cgroup.threads",RD_CG_THREADS,0644},
     {"cgroup.controllers",RD_CG_CONTROLLERS,0444},{"cgroup.subtree_control",RD_CG_SUBTREE,0644},
     {"cgroup.events",RD_CG_EVENTS,0444},{"cgroup.type",RD_CG_TYPE,0444},{"cgroup.stat",RD_CG_STAT,0444}};
-struct rd_cg_mount {mount_t mp;vnode_t root;struct rd_linux_domain *domain;struct rd_cg_tree *tree;struct timespec created;};
+struct rd_cg_mount {mount_t mp;vnode_t root;struct rd_linux_domain *domain;struct rd_cg_tree *tree;uint64_t epoch;struct timespec created;};
 struct rd_cg_node {struct rd_cg_mount *fs;uint64_t group;enum rd_cg_kind kind;};
 static int (**rd_cg_ops)(void *);
 static struct rd_cg_group *rd_cg_vfs_group(struct rd_cg_tree *tree,uint64_t id)
@@ -137,8 +137,9 @@ static int rd_cg_write(struct vnop_write_args *ap)
         proc_t writer=vfs_context_proc(ap->a_context),target=pid?rd_linux_pid_resolve(writer,(pid_t)pid):proc_find(proc_getpid(writer));
         if(!target)return ESRCH;
         lck_mtx_lock(&fs->tree->lock);struct rd_cg_group *group=rd_cg_vfs_group(fs->tree,node->group);
-        error=(!group||group->removed)?ENODEV:rd_cg_attach(fs->domain,target,node->group);
+        bool changed=false;error=(!group||group->removed)?ENODEV:rd_cg_attach(fs->domain,target,node->group,&changed);
         lck_mtx_unlock(&fs->tree->lock);proc_rele(target);if(error)return error;
+        rd_cg_membership_notify(fs->domain,changed);
     }
     user_size_t left=(user_size_t)amount;
     while(left){uio_update(ap->a_uio,0);user_size_t bytes=MIN(left,uio_curriovlen(ap->a_uio));if(!bytes)return EINVAL;uio_update(ap->a_uio,bytes);left-=bytes;}
@@ -182,7 +183,7 @@ static int rd_cg_rmdir(struct vnop_rmdir_args *ap)
         for(unsigned i=1;!error&&i<RD_CG_CAPACITY;i++)if(fs->tree->groups[i].used&&!fs->tree->groups[i].removed&&fs->tree->groups[i].parent==slot)error=EBUSY;
         if(!error)group->removed=true; /* the vnode holds its final metadata ref */
     }
-    lck_mtx_unlock(&fs->tree->lock);if(!error){cache_purge(ap->a_vp);vnode_recycle(ap->a_vp);}return error;
+    lck_mtx_unlock(&fs->tree->lock);if(!error){rd_cg_membership_notify(fs->domain,true);cache_purge(ap->a_vp);vnode_recycle(ap->a_vp);}return error;
 }
 static int rd_cg_readdir(struct vnop_readdir_args *ap)
 {
@@ -231,6 +232,7 @@ static int rd_cg_mount_native(mount_t mp,vnode_t device,user_addr_t data,vfs_con
     int error=rd_cg_node_get(fs,0,RD_CG_DIR,NULLVP,NULL,&root);
     if(!error){error=vnode_ref(root);if(error)vnode_recycle(root);}
     if(error){if(root)vnode_put(root);rd_linux_domain_release(domain);kfree_type(struct rd_cg_mount,fs);return error;}
+    lck_mtx_lock(&tree->lock);if(!tree->mounts)tree->mount_epoch++;tree->mounts++;fs->epoch=tree->mount_epoch;lck_mtx_unlock(&tree->lock);
     fs->root=root;vnode_put(root);vfs_setfsprivate(mp,fs);vfs_getnewfsid(mp);strlcpy(mp->mnt_vfsstat.f_mntfromname,"cgroup2",sizeof(mp->mnt_vfsstat.f_mntfromname));return 0;
 }
 static int rd_cg_root(mount_t mp,vnode_t *out,vfs_context_t ctx)
@@ -240,7 +242,14 @@ static int rd_cg_unmount(mount_t mp,int flags,vfs_context_t ctx)
     (void)ctx;struct rd_cg_mount *fs=vfs_fsprivate(mp);vnode_t root=fs->root;int error=vnode_getwithref(root);if(error)return error;
     error=vflush(mp,root,(flags&MNT_FORCE)?FORCECLOSE:0);if(!error&&!(flags&MNT_FORCE)&&vnode_isinuse(root,1))error=EBUSY;
     if(error){vnode_put(root);return error;}
-    vnode_rele(root);vnode_recycle(root);vnode_put(root);vfs_setfsprivate(mp,NULL);rd_linux_domain_release(fs->domain);kfree_type(struct rd_cg_mount,fs);return 0;
+    vnode_rele(root);vnode_recycle(root);vnode_put(root);vfs_setfsprivate(mp,NULL);
+    lck_mtx_lock(&fs->tree->lock);assert(fs->tree->mounts);fs->tree->mounts--;bool last=fs->tree->mounts==0;lck_mtx_unlock(&fs->tree->lock);
+#ifdef RDXNU_CGROUP_INOTIFY
+    if(last)rd_linux_inotify_cgroup_unmount(fs->domain,fs->epoch);
+#else
+    (void)last;
+#endif
+    rd_linux_domain_release(fs->domain);kfree_type(struct rd_cg_mount,fs);return 0;
 }
 static struct vfsops rd_cg_vfs_ops={.vfs_mount=rd_cg_mount_native,.vfs_root=rd_cg_root,.vfs_unmount=rd_cg_unmount,.vfs_getattr=rd_rt_statfs,.vfs_sync=rd_rt_sync};
 static vfstable_t rd_cg_table;
@@ -252,3 +261,17 @@ static int rd_cg_register(void)
         strlcpy(entry.vfe_fsname,"rdcgroup",sizeof(entry.vfe_fsname));error=vfs_fsadd(&entry,&rd_cg_table);}
     lck_mtx_unlock(&rd_rt_register_lock);return error;
 }
+
+#ifdef RDXNU_CGROUP_INOTIFY
+int rd_linux_inotify_cgroup_snapshot(vnode_t vp,struct rd_linux_domain **domain,uint64_t *id,uint64_t *epoch,uint64_t *generation,vfs_context_t ctx)
+{
+    if(strcmp(vnode_mount(vp)->mnt_vfsstat.f_fstypename,"rdcgroup"))return ENOTSUP;
+    struct rd_cg_node *node=vnode_fsnode(vp);if(!node||node->kind!=RD_CG_EVENTS)return ENOTSUP;
+    struct rd_cg_mount *fs=node->fs;int error=rd_cg_access(fs,ctx,false);if(error)return error;
+    error=vnode_authorize(vp,NULLVP,KAUTH_VNODE_READ_DATA,ctx);if(error)return error;
+    lck_mtx_lock(&fs->tree->lock);struct rd_cg_group *group=rd_cg_vfs_group(fs->tree,node->group);
+    if(!group||group->removed)error=ENOENT;
+    else{*id=node->group;*epoch=fs->epoch;*generation=group->event_generation;*domain=fs->domain;os_ref_retain(&fs->domain->references);}
+    lck_mtx_unlock(&fs->tree->lock);return error;
+}
+#endif

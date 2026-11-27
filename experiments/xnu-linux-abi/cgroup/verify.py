@@ -16,15 +16,18 @@ def run(command):
     return result.stdout
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--linux-reference',action='store_true');args=parser.parse_args()
+    global OUT
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--linux-reference',action='store_true');parser.add_argument('--notifications',action='store_true');args=parser.parse_args()
+    if args.notifications:OUT=ABI/'out/cgroup-notify'
     OUT.mkdir(exist_ok=True)
-    run(['xcrun','clang','--target=aarch64-linux-gnu','-ffreestanding','-fno-builtin','-fno-stack-protector','-ffixed-x18','-O2','-Wall','-Wextra','-Werror','-c',HERE/'probe.c','-o',OUT/'probe.o'])
+    run(['xcrun','clang','--target=aarch64-linux-gnu','-ffreestanding','-fno-builtin','-fno-stack-protector','-ffixed-x18','-O2','-Wall','-Wextra','-Werror','-c',HERE/'probe.c','-o',OUT/'probe.o']+(['-DRD_CGROUP_NOTIFY=1'] if args.notifications else []))
     run(['ld.lld','-m','aarch64elf','-z','max-page-size=16384','--build-id=none','-static','-e','_start',OUT/'probe.o','-o',OUT/'cgroup-probe'])
     run(['xcrun','clang','-O2','-Wall','-Wextra','-Werror',HERE/'run.c','-o',OUT/'cgroup-run'])
-    report=dict(linux_elf_sha256=digest(OUT/'cgroup-probe'),native_supervisor_sha256=digest(OUT/'cgroup-run'),linux_reference_pass=False,xnu_runtime_pass=False)
+    report=dict(notification_fixture=args.notifications,linux_elf_sha256=digest(OUT/'cgroup-probe'),native_supervisor_sha256=digest(OUT/'cgroup-run'),linux_reference_pass=False,xnu_runtime_pass=False)
     if args.linux_reference:
-        log=run(['docker','run','--rm','--privileged','--network','none','-v',f'{ABI}:/work:ro',IMAGE,'sh','-c','cc -O2 -Wall -Wextra -Werror /work/cgroup/run.c -o /tmp/cgroup-run && /tmp/cgroup-run /work/out/cgroup/cgroup-probe'])
+        log=run(['docker','run','--rm','--privileged','--network','none','-v',f'{ABI}:/work:ro',IMAGE,'sh','-c',f'cc -O2 -Wall -Wextra -Werror /work/cgroup/run.c -o /tmp/cgroup-run && /tmp/cgroup-run /work/out/{OUT.name}/cgroup-probe'])
         if log.count('LINUX_CGROUP_HIERARCHY_PASS\n')!=1:raise ValueError('missing signal reference gate')
+        if args.notifications and log.count('LINUX_CGROUP_INOTIFY_PASS\n')!=1:raise ValueError('missing inotify reference gate')
         (OUT/'linux-reference.log').write_text(log)
         report.update(linux_reference_pass=True,linux_image=IMAGE,linux_reference_log_sha256=digest(OUT/'linux-reference.log'))
     (OUT/'verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))

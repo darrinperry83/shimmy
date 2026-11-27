@@ -15,6 +15,46 @@ static bool rd_cg_below(struct rd_cg_tree *tree,unsigned slot,unsigned ancestor)
     }
     return false;
 }
+/* A tree can be published while a native fork is allocating its binding.
+ * Recheck after taking the locks, preserving tree -> membership lock order. */
+struct rd_cg_tree *rd_cg_membership_lock(struct rd_linux_domain *domain)
+{
+    for(;;){
+        lck_spin_lock(&rd_linux_domain_lock);struct rd_cg_tree *tree=domain->cgroup;
+        if(!tree)return NULL;
+        lck_spin_unlock(&rd_linux_domain_lock);lck_mtx_lock(&tree->lock);
+        lck_spin_lock(&rd_linux_domain_lock);
+        if(domain->cgroup==tree)return tree;
+        lck_spin_unlock(&rd_linux_domain_lock);if(tree)lck_mtx_unlock(&tree->lock);
+    }
+}
+void rd_cg_membership_unlock(struct rd_cg_tree *tree)
+{lck_spin_unlock(&rd_linux_domain_lock);if(tree)lck_mtx_unlock(&tree->lock);}
+bool rd_cg_membership_change_locked(struct rd_cg_tree *tree,uint64_t old,uint64_t next)
+{
+    if(!tree||old==next)return false;bool changed=false;
+    for(unsigned pass=0;pass<2;pass++){
+        uint64_t slot=pass?next:old,other=pass?old:next;
+        for(unsigned depth=0;slot<RD_CG_CAPACITY&&depth<RD_CG_CAPACITY;depth++){
+            struct rd_cg_group *group=&tree->groups[slot];assert(group->used);
+            if(other>=RD_CG_CAPACITY||!rd_cg_below(tree,(unsigned)other,(unsigned)slot)){
+                bool was=group->population!=0;
+                if(pass)group->population++;else{assert(group->population);group->population--;}
+                if(was!=(group->population!=0)){group->event_generation++;changed=true;}
+            }
+            if(!slot)break;slot=group->parent;
+        }
+    }
+    return changed;
+}
+void rd_cg_membership_notify(struct rd_linux_domain *domain,bool changed)
+{
+#ifdef RDXNU_CGROUP_INOTIFY
+    if(changed)rd_linux_inotify_cgroup_changed(domain);
+#else
+    (void)domain;(void)changed;
+#endif
+}
 void rd_cg_tree_destroy(struct rd_cg_tree *tree)
 {
     if(!tree)return;
@@ -32,7 +72,14 @@ struct rd_cg_tree *rd_cg_tree_get(struct rd_linux_domain *domain)
     lck_mtx_init(&fresh->lock,&rd_cg_group_lock,LCK_ATTR_NULL);
     fresh->next_id=1;fresh->groups[0]=(struct rd_cg_group){.used=true,.mode=0755,.references=1};
     lck_spin_lock(&rd_linux_domain_lock);tree=domain->cgroup;
-    if(!tree){domain->cgroup=fresh;tree=fresh;fresh=NULL;}
+    if(!tree){
+        /* Before the first tree exists, every native binding is in root. */
+        for(unsigned bucket=0;bucket<128;bucket++){
+            struct rd_linux_domain_binding *entry;
+            LIST_FOREACH(entry,&rd_linux_domain_bindings[bucket],link)if(entry->domain==domain&&entry->alive)fresh->groups[0].population++;
+        }
+        domain->cgroup=fresh;tree=fresh;fresh=NULL;
+    }
     lck_spin_unlock(&rd_linux_domain_lock);rd_cg_tree_destroy(fresh);return tree;
 }
 int rd_cg_members(struct rd_linux_domain *domain,uint64_t group,bool recursive,char *text,size_t capacity,bool *populated)
@@ -57,14 +104,15 @@ int rd_cg_members(struct rd_linux_domain *domain,uint64_t group,bool recursive,c
     }
     lck_spin_unlock(&rd_linux_domain_lock);return 0;
 }
-int rd_cg_attach(struct rd_linux_domain *domain,struct proc *target,uint64_t group)
+int rd_cg_attach(struct rd_linux_domain *domain,struct proc *target,uint64_t group,bool *changed)
 {
     struct rd_cg_group *selected=rd_cg_find(domain->cgroup,group);if(!selected)return ENOENT;
     uint64_t slot=(uint64_t)(selected-domain->cgroup->groups);
-    int error=ESRCH;lck_spin_lock(&rd_linux_domain_lock);
+    *changed=false;int error=ESRCH;lck_spin_lock(&rd_linux_domain_lock);
     struct rd_linux_domain_binding *entry;uint64_t identity=proc_uniqueid(target);
     LIST_FOREACH(entry,&rd_linux_domain_bindings[identity&127],link)
-        if(entry->identity==identity&&entry->domain==domain&&entry->alive){entry->cgroup=slot;error=0;break;}
+        if(entry->identity==identity&&entry->domain==domain&&entry->alive){
+            *changed=rd_cg_membership_change_locked(domain->cgroup,entry->cgroup,slot);entry->cgroup=slot;error=0;break;}
     lck_spin_unlock(&rd_linux_domain_lock);return error;
 }
 uint64_t rd_cg_process_group(struct proc *p)
@@ -76,11 +124,14 @@ uint64_t rd_cg_process_group(struct proc *p)
 }
 void rd_cg_mark_exit(struct proc *p)
 {
-    uint64_t identity=proc_uniqueid(p);lck_spin_lock(&rd_linux_domain_lock);
-    struct rd_linux_domain_binding *entry;
+    struct rd_linux_domain *domain=rd_linux_domain_hold(p);if(!domain)return;
+    struct rd_cg_tree *tree=rd_cg_membership_lock(domain);bool changed=false;
+    uint64_t identity=proc_uniqueid(p);struct rd_linux_domain_binding *entry;
     LIST_FOREACH(entry,&rd_linux_domain_bindings[identity&127],link)
-        if(entry->identity==identity){entry->alive=false;break;}
-    lck_spin_unlock(&rd_linux_domain_lock);
+        if(entry->identity==identity&&entry->alive){
+            changed=rd_cg_membership_change_locked(tree,entry->cgroup,UINT64_MAX);entry->alive=false;break;
+        }
+    rd_cg_membership_unlock(tree);rd_cg_membership_notify(domain,changed);rd_linux_domain_release(domain);
 }
 int rd_cg_process_path(struct proc *p,char *text,size_t capacity)
 {

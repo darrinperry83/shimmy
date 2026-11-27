@@ -1,0 +1,57 @@
+{
+  "kernel_uuid": "472A2F8C-D115-3637-A31E-DD62D2F62BE0",
+  "collection_sha256": "e62d379e2435f7d50766e8b551825bc80a1463051d4153a5bafaf1f409ef5509",
+  "native_cgroup_notification_core_pass": true,
+  "boot_regressions_pass": true,
+  "signal_core_pass": true,
+  "queued_signal_stress_pass": true,
+  "arch_job_control_core_pass": true,
+  "original_systemd": {
+    "kernel_uuid": "472A2F8C-D115-3637-A31E-DD62D2F62BE0",
+    "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
+    "archive_sha256": "647f73a696cfd7a0c364303ee383ba22a92dea1e0db0c95e5c4b0a636cc181ae",
+    "fixture_sha256": {
+      "/Library/RDXNU/arch-root/usr/bin/pid-probe": "a8a151f37ed9e4f0eec25eb883dc0178f1e68f3f2ea8ecb45c7ee1399468bf25",
+      "/Library/RDXNU-P0/fullroot-manager-run": "28369914a221556b81cb29a92c5636e1bed0965d7249b648697ec9161081ea1a"
+    },
+    "supervisor_status": 124,
+    "linux_entry_reached": true,
+    "diagnostic_cleanup_pass": true,
+    "stdout_sha256": "66157de7cf616dc9110e27633721eb364e51e13f2c44109edb5dee16eb71183e",
+    "stderr_sha256": "92ee0ff945e3d44c2b8876a727e1c926c758287d692b34951f835b0274c3564c",
+    "full_init_boot_pass": false,
+    "installer_pass": false,
+    "scope": "Bounded original systemd attempt; diagnostic process identity/lifecycle and runtime filesystem failures only. No unit-boot success inferred from entry or timeout.",
+    "linux_cmdline_sha256": null,
+    "linux_cmdline_observed_pass": null,
+    "console_capture_requested": true,
+    "native_console_reopen_observed": true,
+    "observed_runtime_mounts": {
+      "/dev/pts": "rddevpts",
+      "/dev/shm": "tmpfs",
+      "/run": "tmpfs",
+      "/sys": "rdsysfs",
+      "/proc": "rdprocfs",
+      "/dev": "rddevfs"
+    },
+    "native_runtime_mount_subset_pass": true
+  },
+  "full_init_boot_pass": false,
+  "full_inotify_abi_pass": false,
+  "remaining_blocker": "Original systemd passes inotify creation, then fails creating /init.scope with EROFS. Investigating the native sysfs mount target vnode lifetime.",
+  "scope": "Owned cgroup.events IN_MODIFY only; real native membership transitions, epoll readiness, descriptor flags, dup, queued byte counts and watch removal. General filesystem watches, overflow, one-shot and unmount contracts are not qualified.",
+  "artifacts": {
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/cgroup-notify-stdout.log": "23df89fbb7720422d05f7a30fae3fcfb04f5fa6a6c047a5360cccfb2498462ba",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/queued-runtime.json": "f25b0e5b5ca55b18df003d0de00e30787d3a58a8a5c424678b410549b7def5fa",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/systemd-stderr.log": "92ee0ff945e3d44c2b8876a727e1c926c758287d692b34951f835b0274c3564c",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/source-audit.json": "352a0564c15c29a6c6e1524f831689441b53eb33b36e974f3db755a8a62c9bd7",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/arch-jobs-runtime.json": "4d097cadcd3ecf263d5b8eb052871b6c0546e45cb6d893387149ff0cce0b5b68",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/candidate.json": "2681a87f2726c4afc83803c0ae8172c8c577886bfe6385d4854abb0899cb1110",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/signals-runtime.json": "7bfd5116d32b5a09de7d9ccd0a5149c6229832844af6ed4404584541ad2403c0",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/cgroup-notify-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/systemd-stdout.log": "66157de7cf616dc9110e27633721eb364e51e13f2c44109edb5dee16eb71183e",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/cgroup-notify-runtime.json": "1047a794f62ccd56b258fd91734d22bffa2e57fa070989fcc87acd5683e548c3",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/mounts-runtime.json": "fe5772fbe02b34f517875538988f51dc1273ddd9c0dd96baf4ecbc7ed7c0e6d0",
+    "out/checkpoints/472a2f8c-d115-3637-a31e-dd62d2f62be0/systemd-runtime.json": "252b552575975ce04588fd97e1f65fdc85ced00ad244529c43b2e8d198ddb247"
+  }
+}

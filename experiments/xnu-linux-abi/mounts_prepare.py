@@ -137,4 +137,5 @@ def overlay(root,edits):
     edits[path]=(before,data)
     path=root/'bsd/kern/kern_sig.c';before,data=edits[path]
     edits[path]=(before,data+b'\n'+(HERE/'mounts/sysinfo.inc').read_bytes())
-    return edits
+    import inotify_prepare
+    return inotify_prepare.overlay(root,edits)

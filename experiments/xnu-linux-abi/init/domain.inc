@@ -19,17 +19,22 @@ static LIST_HEAD(rd_linux_domain_bucket,rd_linux_domain_binding) rd_linux_domain
 static LCK_GRP_DECLARE(rd_linux_domain_group,"rd_linux_domain");
 static LCK_SPIN_DECLARE(rd_linux_domain_lock,&rd_linux_domain_group);
 
-static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain)
+static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,struct proc *parent)
 {
     struct rd_linux_domain_binding *fresh=kalloc_type(struct rd_linux_domain_binding,Z_WAITOK|Z_ZERO|Z_NOFAIL);
     fresh->identity=proc_uniqueid(p);fresh->domain=domain;
     fresh->pid=proc_getpid(p);fresh->alive=true;
     struct rd_linux_domain_bucket *bucket=&rd_linux_domain_bindings[fresh->identity&127];
-    lck_spin_lock(&rd_linux_domain_lock);
+    struct rd_cg_tree *tree=rd_cg_membership_lock(domain);bool changed=false;
     struct rd_linux_domain_binding *entry;
     LIST_FOREACH(entry,bucket,link)if(entry->identity==fresh->identity)break;
-    if(!entry)LIST_INSERT_HEAD(bucket,fresh,link);
-    lck_spin_unlock(&rd_linux_domain_lock);
+    if(!entry){
+        if(parent){uint64_t identity=proc_uniqueid(parent);struct rd_linux_domain_binding *source;
+            LIST_FOREACH(source,&rd_linux_domain_bindings[identity&127],link)if(source->identity==identity&&source->domain==domain){fresh->cgroup=source->cgroup;break;}}
+        LIST_INSERT_HEAD(bucket,fresh,link);
+        changed=rd_cg_membership_change_locked(tree,UINT64_MAX,fresh->cgroup);
+    }
+    rd_cg_membership_unlock(tree);rd_cg_membership_notify(domain,changed);
     if(entry){kfree_type(struct rd_linux_domain_binding,fresh);return EBUSY;}
     return 0; /* Binding takes the caller's owned domain reference. */
 }
@@ -49,29 +54,24 @@ int rd_linux_domain_inherit(struct proc *parent,struct proc *child)
 {
     struct rd_linux_domain *domain=rd_linux_domain_hold(parent);
     if(!domain)return 0;
-    int error=rd_linux_domain_bind(child,domain);
-    if(!error){
-        uint64_t parent_id=proc_uniqueid(parent),child_id=proc_uniqueid(child);
-        struct rd_linux_domain_binding *source=NULL,*target=NULL;
-        lck_spin_lock(&rd_linux_domain_lock);
-        LIST_FOREACH(source,&rd_linux_domain_bindings[parent_id&127],link)if(source->identity==parent_id)break;
-        LIST_FOREACH(target,&rd_linux_domain_bindings[child_id&127],link)if(target->identity==child_id)break;
-        if(source&&target)target->cgroup=source->cgroup;
-        lck_spin_unlock(&rd_linux_domain_lock);
-    }
+    int error=rd_linux_domain_bind(child,domain,parent);
     if(error)rd_linux_domain_release(domain);
     return error;
 }
 void rd_linux_domain_forget(struct proc *p)
 {
     if(!p->p_proc_ro||proc_is_shadow(p))return;
-    uint64_t identity=proc_uniqueid(p);
-    lck_spin_lock(&rd_linux_domain_lock);
-    struct rd_linux_domain_binding *entry;
+    struct rd_linux_domain *domain=rd_linux_domain_hold(p);if(!domain)return;
+    uint64_t identity=proc_uniqueid(p);bool changed=false;
+    struct rd_cg_tree *tree=rd_cg_membership_lock(domain);struct rd_linux_domain_binding *entry;
     LIST_FOREACH(entry,&rd_linux_domain_bindings[identity&127],link)if(entry->identity==identity)break;
-    if(entry)LIST_REMOVE(entry,link);
-    lck_spin_unlock(&rd_linux_domain_lock);
+    if(entry){
+        if(entry->alive)changed=rd_cg_membership_change_locked(tree,entry->cgroup,UINT64_MAX);
+        LIST_REMOVE(entry,link);
+    }
+    rd_cg_membership_unlock(tree);rd_cg_membership_notify(domain,changed);
     if(entry){rd_linux_domain_release(entry->domain);kfree_type(struct rd_linux_domain_binding,entry);}
+    rd_linux_domain_release(domain);
 }
 void rd_linux_domain_release(struct rd_linux_domain *d)
 {
@@ -180,7 +180,7 @@ static int rd_linux_domain_sysctl SYSCTL_HANDLER_ARGS
         os_ref_init(&d->references,NULL);d->identity=proc_uniqueid(p);d->leader_pid=proc_getpid(p);
         rd_linux_domain_capture_console(p,d);
         os_atomic_inc(&rd_linux_domains_live,relaxed);
-        error=rd_linux_domain_bind(p,d);
+        error=rd_linux_domain_bind(p,d,NULL);
         if(error){rd_linux_domain_release(d);return error;}
     }
     uint64_t identity=rd_linux_domain_id(p);

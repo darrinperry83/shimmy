@@ -34,6 +34,9 @@ static int directory_entries(void)
 }
 static int child_check(void)
 {char text[4096];CHECK(readfile("/proc/self/cgroup",text,sizeof(text))>0&&same(text,"0::/rdxnu-test\n"));return 0;}
+#ifdef RD_CGROUP_NOTIFY
+#include "notify_probe.h"
+#endif
 int cgroup_main(long argc,char **argv)
 {
  if(argc>1&&same(argv[1],"child"))return child_check();
@@ -46,21 +49,36 @@ int cgroup_main(long argc,char **argv)
  CHECK(directory_entries()==0);
  CHECK(readfile("/cg/cgroup.stat",text,sizeof(text))>0&&contains(text,"nr_descendants 2\n"));
  CHECK(empty_group());
+#ifdef RD_CGROUP_NOTIFY
+ CHECK(notify_start()==0&&notify_child_lifecycle()==0);
+#endif
  CHECK(writefile("/cg/rdxnu-test/cgroup.procs","0\n")==2);
  CHECK(child_check()==0);
  CHECK(own_membership()==0);
  CHECK(readfile("/cg/rdxnu-test/cgroup.events",text,sizeof(text))>0&&contains(text,"populated 1\n"));
+#ifdef RD_CGROUP_NOTIFY
+ CHECK(notify_event(2)==0);
+#endif
  CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==-16);
  CHECK(S(35,-100,"/cg/rdxnu-test/nested",0x200,0,0)==0);
  CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==-16);
  long child=S(220,17,0,0,0,0);CHECK(child>=0);
  if(!child){CHECK(child_check()==0);char *args[]={"/probe","child",0},*env[]={0};S(221,args[0],args,env,0,0);return 202;}
  int status=-1;CHECK(S(260,child,&status,0,0,0)==child&&status==0);
+#ifdef RD_CGROUP_NOTIFY
+ CHECK(notify_none()==0);
+#endif
  CHECK(writefile("/cg/cgroup.procs","0\n")==2);
  CHECK(empty_group());
+#ifdef RD_CGROUP_NOTIFY
+ CHECK(notify_event(2)==0&&notify_finish()==0);
+#endif
  CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==0);
  CHECK(readfile("/cg/cgroup.stat",text,sizeof(text))>0&&contains(text,"nr_descendants 0\n"));
  CHECK(S(39,"/cg",0,0,0,0)==0&&S(39,"/proc",0,0,0,0)==0);
+#ifdef RD_CGROUP_NOTIFY
+ static const char notice[]="LINUX_CGROUP_INOTIFY_PASS\n";CHECK(S(64,1,notice,sizeof(notice)-1,0,0)==sizeof(notice)-1);
+#endif
  static const char pass[]="LINUX_CGROUP_HIERARCHY_PASS\n";CHECK(S(64,1,pass,sizeof(pass)-1,0,0)==sizeof(pass)-1);return 0;
 }
 __asm__(".text\n.global _start\n_start:\nldr x0,[sp]\nadd x1,sp,#8\nbl cgroup_main\nmov x8,#94\nsvc #0\nb .\n");
