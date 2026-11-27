@@ -29,7 +29,7 @@ static long constraints(void){
  struct time t={0,0};u64 mask=0;CHECK(call(22,ep,(u64)&e,1,0,(u64)&mask,8)==-95);
  CHECK(wait(ep,&e,33,0)==-95);
  struct {int fd;short events,revents;} poll={ep,1,0};CHECK(SC(73,&poll,1,&t,0)==-95);
- long timer=SC(85,0,0,0,0);CHECK(timer==-95);CHECK(closefd(ep)==0);
+ long timer=SC(85,8,0,0,0);CHECK(timer==-95);CHECK(closefd(ep)==0);
  SAY("XNU_REACTOR_CONSTRAINTS_PASS\n");return 0;
 }
 long probe_main(u64 *stack){

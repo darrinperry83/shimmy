@@ -77,4 +77,6 @@ def overlay(root,edits):
     signal=(HERE/'reactor/signalfd.inc').read_text()
     signal=replace_once(signal,'static uint64_t rd_sigfd_pending_locked(', (HERE/'signals/queued.inc').read_text()+'\nstatic uint64_t rd_sigfd_pending_locked(')
     s+='\n'+signal
-    s+='\n'+(HERE/'reactor/futex.inc').read_text();edits[path]=(before,s.encode());return edits
+    s+='\n'+(HERE/'reactor/futex.inc').read_text();edits[path]=(before,s.encode())
+    import timer_prepare
+    return timer_prepare.overlay(root,edits)
