@@ -1,7 +1,7 @@
 {
-  "kernel_uuid": "761769EF-59FF-38C4-AEA7-6543581F7CF2",
+  "kernel_uuid": "D622FFED-7417-32A4-B185-46D4790335CD",
   "fixture": {
-    "linux_elf_sha256": "63a4faf4d42a9efdafcd95d48b1e3607cd025ba80b582daf4263bc143780a36b",
+    "linux_elf_sha256": "7e398f99935dce7005a1daf9f8538d9f74656006eccdfca1665c3a971563209a",
     "native_supervisor_sha256": "1d156938b4b39ad43fdd0fd7980dd6a8200a532db0c4b35d086c48b1420e55aa",
     "linux_reference_pass": true,
     "xnu_runtime_pass": false,
@@ -9,7 +9,7 @@
     "linux_reference_log_sha256": "149be0ef97d7f0ec6fd3b1fdd2ace9ff6a54144af0d72878902980b7baf83cdb"
   },
   "source_audit": {
-    "kernel_uuid": "761769EF-59FF-38C4-AEA7-6543581F7CF2",
+    "kernel_uuid": "D622FFED-7417-32A4-B185-46D4790335CD",
     "source_restored": true,
     "all_compiled_overlays_match": true,
     "overlay_count": 36,
@@ -23,7 +23,7 @@
       "bsd/kern/kern_fork.c": "b2987c607970e4625d348bf567a9bc2d520ea35be832cee8e692314fcf8b20e7",
       "bsd/sys/proc_internal.h": "390652f03c6f1fea018b4a0231f00b8b5bda39b62ee285479bfd2f9a21f62725",
       "bsd/kern/rdxnu_elf_plan.h": "6179ed2ec315f8e215ea79285a2de56060dc43091588577691f1894ff4f00428",
-      "bsd/kern/rdxnu_linux_exec.h": "a4e7f5313165d5f3f6dd1af632d6b6c7da29872a349b16bd41b5b2ab3692ec86",
+      "bsd/kern/rdxnu_linux_exec.h": "d45bec1114ccf42d4dac7dbd3e34eb76987ab26dd4500d3d6f50f196ed9580ff",
       "osfmk/console/video_console.c": "97a88233315edb1c82be9ffc4c63458c4b5751a8b593b58f5a0c16985059d1c1",
       "bsd/kern/kern_mman.c": "4482bcef867679b030d0c521c54e6c99ef75ad32f7e8148b520b8f6e1baada04",
       "bsd/kern/kern_descrip.c": "5d7d552c88d7f07f669cfe6d3291728065bf6918808903c2313ef4b21cccf302",
@@ -65,7 +65,7 @@
   "full_cgroup_abi_pass": false,
   "full_init_boot_pass": false,
   "systemd_diagnostic": {
-    "kernel_uuid": "761769EF-59FF-38C4-AEA7-6543581F7CF2",
+    "kernel_uuid": "D622FFED-7417-32A4-B185-46D4790335CD",
     "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
     "archive_sha256": "647f73a696cfd7a0c364303ee383ba22a92dea1e0db0c95e5c4b0a636cc181ae",
     "fixture_sha256": {
@@ -75,8 +75,8 @@
     "supervisor_status": 124,
     "linux_entry_reached": true,
     "diagnostic_cleanup_pass": true,
-    "stdout_sha256": "f893f9415c86103f6e3e1accaa429dbfeb1fb1a78842944ebb0aced35fcc3f11",
-    "stderr_sha256": "3beba6ad18cb98329cb162892f86d2284e9cb62c294c007a4c8a2e314367e7f6",
+    "stdout_sha256": "7622557b890af6b21895bdc2ebaabaca6245af6f96de1c5147fc01a42bcbc799",
+    "stderr_sha256": "a79071a1605527b49e22167f02f85396a4e6edd0403521facfa577821cc62e4a",
     "full_init_boot_pass": false,
     "installer_pass": false,
     "scope": "Bounded original systemd attempt; diagnostic process identity/lifecycle and runtime filesystem failures only. No unit-boot success inferred from entry or timeout.",
@@ -90,5 +90,5 @@
     },
     "native_runtime_mount_subset_pass": true
   },
-  "next_failure": "Original systemd asserts chdir(\"/\") == 0; Linux syscall 49 currently ENOSYS"
+  "next_failure": "chdir assertion resolved; systemd reaches uname assertion (syscall 160 ENOSYS) and abort-loop diagnostic timeout"
 }

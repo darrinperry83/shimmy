@@ -7,7 +7,11 @@ static int64_t rd_linux_mount_paths(struct proc *p,arm_saved_state_t *state,uint
     uint64_t a2=get_saved_state_reg(state,2),a3=get_saved_state_reg(state,3),a4=get_saved_state_reg(state,4);
     int32_t result=0;int error;
     int fd=(int)a0==-100?AT_FDCWD:(int)a0;
-    if(nr==34){
+    if(nr==49){
+        struct chdir_args args={.path=a0};error=sys_chdir(p,&args,&result);
+    }else if(nr==50){
+        struct fchdir_args args={.fd=(int)a0};error=sys_fchdir(p,&args,&result);
+    }else if(nr==34){
         struct mkdirat_args args={.fd=fd,.path=a1,.mode=(int)(a2&07777)};
         error=mkdirat(p,&args,&result);
     }else if(nr==36){

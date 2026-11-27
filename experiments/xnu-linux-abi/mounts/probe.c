@@ -243,6 +243,15 @@ static int path_batch(void){
  CHECK(SC(34,-100,"/tmp/nested",0700,0)==0&&SC(34,-100,"/tmp/nested",0700,0)==-17);
  long dir=open("/tmp/nested",0x4000);CHECK(dir>=0);
  CHECK(SC(34,dir,"child",0700,0)==0);
+ char cwd[128];long saved=open("/",0x4000);CHECK(saved>=0);
+ CHECK(SC(49,"/tmp/nested",0,0,0)==0&&SC(17,cwd,sizeof(cwd),0,0)==12&&equal(cwd,"/tmp/nested"));
+ CHECK(SC(49,"child",0,0,0)==0&&SC(17,cwd,sizeof(cwd),0,0)==18&&equal(cwd,"/tmp/nested/child"));
+ CHECK(SC(50,dir,0,0,0)==0&&SC(17,cwd,sizeof(cwd),0,0)==12&&equal(cwd,"/tmp/nested"));
+ CHECK(SC(49,"missing",0,0,0)==-2&&SC(49,1,0,0,0)==-14&&SC(50,2147483647,0,0,0)==-9);
+ CHECK(SC(50,saved,0,0,0)==0&&close(saved)==0);
+ saved=open("/tmp/nested",0x204000);CHECK(saved>=0&&SC(50,saved,0,0,0)==0&&close(saved)==0);
+ CHECK(SC(17,cwd,sizeof(cwd),0,0)==12&&equal(cwd,"/tmp/nested"));
+ CHECK(SC(49,"/../../..",0,0,0)==0&&SC(17,cwd,sizeof(cwd),0,0)==2&&equal(cwd,"/"));
  CHECK(SC(53,dir,"child",0750,0)==0&&statx("/tmp/nested/child",&st)==0&&(st.mode&07777)==0750);
  CHECK(SC(52,dir,0710,0,0)==0&&statx("/tmp/nested",&st)==0&&(st.mode&07777)==0710);
  CHECK(sc(54,dir,(u64)"child",65534,65534,0,0)==0&&statx("/tmp/nested/child",&st)==0&&st.uid==65534&&st.gid==65534);

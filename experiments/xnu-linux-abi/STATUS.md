@@ -13,12 +13,16 @@ poll with no requested events, but closing the writer reports HUP. The current
 kernel includes that fix.
 
 The full-root systemd diagnostic creates real devtmpfs and devpts as well as
-proc/sys/run/shm. Its first fatal error remains the missing cgroup2 backend.
+proc/sys/run/shm. The earlier missing cgroup2 backend error is superseded by the checkpoint below.
 Kernel `761769EF-59FF-38C4-AEA7-6543581F7CF2` now passes native cgroup2
 hierarchy/membership, fork/exec inheritance and removal gates, plus all earlier
 regressions. No resource controllers are advertised. Original systemd advances
 past the previous cgroup2 error and asserts at the unimplemented Linux `chdir`.
-See [cgroup/evidence.json](cgroup/evidence.json). Full unit boot remains false.
+Kernel `D622FFED-7417-32A4-B185-46D4790335CD` additionally passes Linux
+chdir/fchdir, O_PATH cwd and root-boundary regressions, expanded cgroup directory
+and population checks, and all earlier gates. Original systemd gets past chdir
+and reaches the missing uname syscall. See [cgroup/evidence.json](cgroup/evidence.json).
+Full unit boot remains false.
 
 The active authorized plan continues: finish terminal/signal semantics; implement
 remaining real systemd runtime contracts; integrate boot/recovery/install; then

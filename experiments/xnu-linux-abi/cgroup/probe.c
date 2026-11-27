@@ -15,6 +15,23 @@ static long writefile(const char *path,const char *text)
 static int empty_group(void)
 {char text[4096];for(unsigned i=0;i<200;i++){if(readfile("/cg/rdxnu-test/cgroup.events",text,sizeof(text))>0&&contains(text,"populated 0\n"))return 1;
  struct {long sec,nsec;} delay={0,10000000};S(73,0,0,&delay,0,0);}return 0;}
+static int own_membership(void)
+{
+ char text[4096],pid[24],reversed[24];U value=(U)S(172,0,0,0,0,0),digits=0,used=0;
+ do{reversed[digits++]='0'+value%10;value/=10;}while(value);
+ while(digits)pid[used++]=reversed[--digits];pid[used++]='\n';pid[used]=0;
+ CHECK(readfile("/cg/rdxnu-test/cgroup.procs",text,sizeof(text))>0&&contains(text,pid));return 0;
+}
+static int directory_entries(void)
+{
+ long fd=S(56,-100,"/cg/rdxnu-test",0x4000,0,0);CHECK(fd>=0);
+ char bytes[4096];int nested=0,procs=0;
+ for(unsigned calls=0;calls<16;calls++){long count=S(61,fd,bytes,sizeof(bytes),0,0);CHECK(count>=0);if(!count)break;
+  for(U at=0;at<(U)count;){unsigned record=(unsigned char)bytes[at+16]|((unsigned char)bytes[at+17]<<8);
+   CHECK(record>=24&&at+record<=(U)count&&bytes[at+record-1]==0);
+   if(same(bytes+at+19,"nested"))nested++;if(same(bytes+at+19,"cgroup.procs"))procs++;at+=record;}}
+ CHECK(S(57,fd,0,0,0,0)==0&&nested==1&&procs==1);return 0;
+}
 static int child_check(void)
 {char text[4096];CHECK(readfile("/proc/self/cgroup",text,sizeof(text))>0&&same(text,"0::/rdxnu-test\n"));return 0;}
 int cgroup_main(long argc,char **argv)
@@ -26,18 +43,21 @@ int cgroup_main(long argc,char **argv)
  char text[4096];CHECK(readfile("/proc/self/cgroup",text,sizeof(text))>0&&same(text,"0::/\n"));
  CHECK(S(34,-100,"/cg/rdxnu-test",0755,0,0)==0);
  CHECK(S(34,-100,"/cg/rdxnu-test/nested",0755,0,0)==0);
+ CHECK(directory_entries()==0);
  CHECK(readfile("/cg/cgroup.stat",text,sizeof(text))>0&&contains(text,"nr_descendants 2\n"));
  CHECK(empty_group());
  CHECK(writefile("/cg/rdxnu-test/cgroup.procs","0\n")==2);
  CHECK(child_check()==0);
+ CHECK(own_membership()==0);
  CHECK(readfile("/cg/rdxnu-test/cgroup.events",text,sizeof(text))>0&&contains(text,"populated 1\n"));
+ CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==-16);
+ CHECK(S(35,-100,"/cg/rdxnu-test/nested",0x200,0,0)==0);
  CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==-16);
  long child=S(220,17,0,0,0,0);CHECK(child>=0);
  if(!child){CHECK(child_check()==0);char *args[]={"/probe","child",0},*env[]={0};S(221,args[0],args,env,0,0);return 202;}
  int status=-1;CHECK(S(260,child,&status,0,0,0)==child&&status==0);
  CHECK(writefile("/cg/cgroup.procs","0\n")==2);
  CHECK(empty_group());
- CHECK(S(35,-100,"/cg/rdxnu-test/nested",0x200,0,0)==0);
  CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==0);
  CHECK(readfile("/cg/cgroup.stat",text,sizeof(text))>0&&contains(text,"nr_descendants 0\n"));
  CHECK(S(39,"/cg",0,0,0,0)==0&&S(39,"/proc",0,0,0,0)==0);
