@@ -70,3 +70,8 @@ The archived collection remains verifiable after the candidate build directory
 is replaced. Fresh dependency preparation is still the pinned `build_kernel.py`
 workflow. Release-manifest selection and isolated dependency roots for newer XNU
 versions remain to be integrated; these commands do not yet automate an upgrade.
+
+The personality's current `uname` release is `0.1.0-rdxnu`; its version field
+retains XNU's native build description. This is an ABI implementation release,
+not an upstream Linux kernel version or a claim to provide that kernel's feature
+set. Arch packages and XNU retain their separate pinned versions in evidence.

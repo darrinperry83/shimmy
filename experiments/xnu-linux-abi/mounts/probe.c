@@ -243,6 +243,13 @@ static int path_batch(void){
  CHECK(SC(34,-100,"/tmp/nested",0700,0)==0&&SC(34,-100,"/tmp/nested",0700,0)==-17);
  long dir=open("/tmp/nested",0x4000);CHECK(dir>=0);
  CHECK(SC(34,dir,"child",0700,0)==0);
+ long lockfile=open("/tmp/flock",0xc2),peer=open("/tmp/flock",2);CHECK(lockfile>=0&&peer>=0);
+ CHECK(SC(32,lockfile,2|4,0,0)==0&&SC(32,peer,2|4,0,0)==-11);
+ long shared=SC(23,lockfile,0,0,0);CHECK(shared>=0&&SC(32,shared,8,0,0)==0);
+ CHECK(SC(32,peer,1|4,0,0)==0&&SC(32,lockfile,2|4,0,0)==-11);
+ CHECK(SC(32,peer,8,0,0)==0&&SC(32,lockfile,3,0,0)==-22&&SC(32,2147483647,2,0,0)==-9);
+ long pathlock=open("/tmp/flock",0x200000);CHECK(pathlock>=0&&SC(32,pathlock,2|4,0,0)==-9&&close(pathlock)==0);
+ CHECK(close(shared)==0&&close(lockfile)==0&&close(peer)==0&&unlink("/tmp/flock")==0);
  char cwd[128];long saved=open("/",0x4000);CHECK(saved>=0);
  CHECK(SC(49,"/tmp/nested",0,0,0)==0&&SC(17,cwd,sizeof(cwd),0,0)==12&&equal(cwd,"/tmp/nested"));
  CHECK(SC(49,"child",0,0,0)==0&&SC(17,cwd,sizeof(cwd),0,0)==18&&equal(cwd,"/tmp/nested/child"));

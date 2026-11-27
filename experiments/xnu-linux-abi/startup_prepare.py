@@ -19,7 +19,7 @@ def overlay(root,edits,entry_mode='kdk-bridge'):
     text=replace_once(text,'    int64_t value = -38;',
         '    int64_t value = -38;\n    if(nr==139){int error=rd_linux_sigreturn(p);if(!error)return true;set_saved_state_reg(state,0,(uint64_t)-rd_linux_errno(error));return true;}')
     text=replace_once(text,'    if (nr == 25 || nr == 56',
-        '    if (nr == 48 || nr == 96 || nr == 113 || nr == 114 || nr == 132 || nr == 133 || nr == 134 || nr == 135 || nr == 167 || nr == 178 || nr == 214 || nr == 261 || nr == 278) value = rd_linux_startup(p,state,nr);\n    else if (nr == 25 || nr == 56')
+        '    if (nr == 48 || nr == 96 || nr == 113 || nr == 114 || nr == 132 || nr == 133 || nr == 134 || nr == 135 || nr == 160 || nr == 167 || nr == 178 || nr == 214 || nr == 261 || nr == 278) value = rd_linux_startup(p,state,nr);\n    else if (nr == 25 || nr == 56')
     text=replace_once(text,'if ((flags & ~0x32ULL) || !(flags & 2))',
         'if ((flags & ~0x1832ULL) || !(flags & 2))') # Linux ignores DENYWRITE/EXECUTABLE.
     text=replace_once(text,'        struct exit_args args = {};',

@@ -33,6 +33,9 @@ static const struct fileops rd_path_ops={
     .fo_kqfilter=rd_path_filter,.fo_drain=rd_path_drain,
 };
 
+bool rd_linux_path_fileglob(struct fileglob *fg)
+{return fg->fg_ops->fo_close==rd_path_close;}
+
 int rd_linux_path_status(proc_t p,int fd,int *status)
 {
     struct fileproc *fp;int error=fp_lookup(p,fd,&fp,0);

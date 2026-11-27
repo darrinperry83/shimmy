@@ -20,6 +20,12 @@ static int tls_valid(void)
 long probe_main(void)
 {
     int stage=110;
+    struct {char before;char fields[6][65];char after;} uts={.before='A',.after='Z'};
+    CHECK(SC(160,uts.fields,0,0,0)==0&&uts.before=='A'&&uts.after=='Z');
+    for(unsigned i=0;i<6;i++)CHECK(uts.fields[i][64]==0);
+    CHECK(uts.fields[0][0]=='L'&&uts.fields[0][1]=='i'&&uts.fields[0][2]=='n'&&uts.fields[0][3]=='u'&&uts.fields[0][4]=='x'&&uts.fields[0][5]==0);
+    CHECK(uts.fields[4][0]=='a'&&uts.fields[4][1]=='a'&&uts.fields[4][2]=='r'&&uts.fields[4][3]=='c'&&uts.fields[4][4]=='h'&&uts.fields[4][5]=='6'&&uts.fields[4][6]=='4'&&uts.fields[4][7]==0);
+    CHECK(uts.fields[2][0]&&uts.fields[3][0]&&SC(160,1,0,0,0)==-14&&SC(160,0,0,0,0)==-14);
     u64 base=SC(214,0,0,0,0), current=base+16384+5;
     CHECK(base && (long)base>0);
     CHECK(SC(214,current,0,0,0)==(long)current);

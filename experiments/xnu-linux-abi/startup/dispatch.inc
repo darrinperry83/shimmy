@@ -215,10 +215,24 @@ static int64_t rd_linux_clock(uint64_t nr, int32_t clock_id, user_addr_t address
     return copyout(&result,address,sizeof(result)) ? -14 : 0;
 }
 
+/* Linux UTS layout, with an explicitly versioned personality release. Do not
+ * claim the feature set of an upstream Linux kernel that is not running. */
+static int rd_linux_uname(user_addr_t address)
+{
+    struct {char system[65],node[65],release[65],version[65],machine[65],domain[65];} info={};
+    _Static_assert(sizeof(info)==390,"Linux new_utsname ABI");
+    extern char hostname[];extern lck_mtx_t hostname_lock;extern char version[];
+    strlcpy(info.system,"Linux",sizeof(info.system));
+    lck_mtx_lock(&hostname_lock);strlcpy(info.node,hostname,sizeof(info.node));lck_mtx_unlock(&hostname_lock);
+    strlcpy(info.release,"0.1.0-rdxnu",sizeof(info.release));strlcpy(info.version,version,sizeof(info.version));
+    strlcpy(info.machine,"aarch64",sizeof(info.machine));strlcpy(info.domain,"(none)",sizeof(info.domain));
+    return copyout(&info,address,sizeof(info));
+}
 static int64_t rd_linux_startup(struct proc *p, arm_saved_state_t *state, uint64_t nr)
 {
     uint64_t a0=get_saved_state_reg(state,0),a1=get_saved_state_reg(state,1);
     uint64_t a2=get_saved_state_reg(state,2),a3=get_saved_state_reg(state,3);
+    if(nr==160){int error=rd_linux_uname(a0);return error?-rd_linux_errno(error):0;}
     if (nr==113 || nr==114) return rd_linux_clock(nr,(int32_t)a0,a1);
     if (nr==214) return rd_linux_brk(p,a0);
     if (nr==178) return proc_getpid(p); /* Single-thread ELF checkpoint only. */

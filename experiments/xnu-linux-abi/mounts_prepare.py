@@ -13,7 +13,7 @@ def overlay(root,edits):
     s=replace_once(s,'    if(flags&0x6000)return -95;', '    if((flags&0x6000)==0x2000)return -95;')
     s=replace_once(s,'static int64_t rd_linux_memory(', (HERE/'mounts/paths.inc').read_text()+'\n'+(HERE/'mounts/dispatch.inc').read_text()+'\nstatic int64_t rd_linux_memory(')
     s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
-        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if(nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||(nr>=52&&nr<=55)||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
+        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if(nr==32||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||(nr>=52&&nr<=55)||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
     s=replace_once(s,'if ((flags & ~0x1832ULL) || !(flags & 2)) return -95;',
         'if ((flags & ~0x1833ULL) || ((flags & 3)!=1 && (flags & 3)!=2) || ((flags & 1)&&(flags & 0x20))) return -95;')
     s=replace_once(s,'args.flags = MAP_PRIVATE;', 'args.flags = (flags & 1) ? MAP_SHARED : MAP_PRIVATE;')
@@ -25,6 +25,11 @@ def overlay(root,edits):
         s=s.replace('uint64_t rd_linux_mount_id=0;', 'uint64_t rd_linux_mount_id=0;bool rd_linux_mount_root=false;')
         s=s.replace('rd_linux_statx_copyout(&source.sb64, ub, rd_linux_mount_id)', 'rd_linux_statx_copyout(&source.sb64, ub, rd_linux_mount_id, rd_linux_mount_root)')
         if relative.startswith('bsd/kern'):
+            s=replace_once(s,'int\nsys_flock(', 'bool rd_linux_path_fileglob(struct fileglob *);\nint\nsys_flock(')
+            a=s.index('sys_flock(proc_t p,');b=s.index('\n/*',a)
+            segment=s[a:b]
+            segment=replace_once(segment,'\tif ((error = vnode_getwithref(vp))) {', '    if(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX){\n        int op=how&~LOCK_NB;\n        if(rd_linux_path_fileglob(fp->fp_glob))error=EBADF;\n        else if(op!=LOCK_SH&&op!=LOCK_EX&&op!=LOCK_UN)error=EINVAL;\n        if(error)goto out1;\n    }\n\tif ((error = vnode_getwithref(vp))) {')
+            s=s[:a]+segment+s[b:]
             s=replace_once(s,'if(isstat64==2)rd_linux_mount_id=vfs_mount_id(vnode_mount((vnode_t)data))+1;',
                 'if(isstat64==2){rd_linux_mount_id=vfs_mount_id(vnode_mount((vnode_t)data))+1;rd_linux_mount_root=vnode_isvroot((vnode_t)data);}')
         else:

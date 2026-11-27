@@ -1,5 +1,13 @@
 # Status — current checkpoint 27 November 2026
 
+Kernel `75925721-8E03-374C-997E-1475FC1E1190` also passes the Linux uname
+layout and fault gates, native file-lock contention/dup/unlock/O_PATH gates,
+and all earlier regressions. The personality identifies itself as
+`0.1.0-rdxnu`, with the native XNU version in uname's version field.
+The next original-systemd failure is missing sysinfo (179), followed by its
+unsupported tgkill abort loop. Full init remains false. See
+[startup/uname-flock-evidence.json](startup/uname-flock-evidence.json).
+
 Kernel `71C9DDFC-F6F3-3E65-A1B8-27C01FE57DD4` passes the ARM64 Linux signal
 fixture on native XNU: nested handlers, mask and GPR/FPSIMD restoration, alternate
 stack, fatal malformed sigreturn, interrupted reads with and without SA_RESTART,
