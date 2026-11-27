@@ -70,4 +70,5 @@ def overlay(root,edits):
         path=path.parent/'rdxnu_linux_statx.h'
         if path.exists():raise ValueError(f'refusing to replace {path}')
         edits[path]=(None,(HERE/'paths/statx.h').read_bytes())
-    return edits
+    import access_prepare
+    return access_prepare.overlay(root,edits)
