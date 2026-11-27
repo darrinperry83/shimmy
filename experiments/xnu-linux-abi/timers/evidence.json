@@ -43,8 +43,8 @@
   },
   "full_init_boot_pass": false,
   "full_timerfd_abi_pass": false,
-  "remaining_blocker": "Original systemd sets up its TFD_TIMER_CANCEL_ON_SET event source, then fails pinning /usr/lib/systemd/systemd-executor with EINVAL.",
-  "scope": "Native relative/absolute realtime expiry, clock-step rescheduling, unaffected relative durations, far-future saturation, two cancellations, blocking read and epoll readiness. Suspend/resume, fine-grained NTP behavior, periodic realtime corner cases and arm/cancel stress remain unqualified.",
+  "remaining_blocker": "Original systemd configures CANCEL_ON_SET time-change source, then fails pinning systemd-executor with EINVAL. Missing faccessat2 and its libc fallback are under investigation.",
+  "scope": "Relative and absolute realtime expiry, normal absolute timer expiry across a forward clock step, relative duration unaffected by calendar steps, TIME_T_MAX saturation, two cancellation wakeups, epoll and blocking-read cancellation, readiness clearing and rearm. Alarm clocks, suspend/resume, NTP accuracy, race/exhaustion stress and full timerfd ABI are not qualified.",
   "artifacts": {
     "out/checkpoints/60978acc-35d4-3aae-addb-1216d3cc699b/queued-runtime.json": "b9ef670138b14bfd155b796948f44f44f4c04c68508c39fbcd26a0d5fb1c2290",
     "out/checkpoints/60978acc-35d4-3aae-addb-1216d3cc699b/systemd-stderr.log": "92ee0ff945e3d44c2b8876a727e1c926c758287d692b34951f835b0274c3564c",
@@ -60,6 +60,7 @@
     "out/checkpoints/60978acc-35d4-3aae-addb-1216d3cc699b/cgroup-notify-runtime.json": "9cb0b202eeacab4bd7e9c510ccd72f3501f62dce0750509c025fb46cf85f6f5c",
     "out/checkpoints/60978acc-35d4-3aae-addb-1216d3cc699b/mounts-runtime.json": "a51908e2f07254ee9070b10bd891fc703b2107cddfd48cdc31916fd6358b4080",
     "out/checkpoints/60978acc-35d4-3aae-addb-1216d3cc699b/timer-reference.json": "40763e0f3de418977d14685382ec933edfc76cb6868ede6025e08f555f0d6e11",
+    "out/checkpoints/60978acc-35d4-3aae-addb-1216d3cc699b/inotify-runtime.json": "9cb0b202eeacab4bd7e9c510ccd72f3501f62dce0750509c025fb46cf85f6f5c",
     "out/checkpoints/60978acc-35d4-3aae-addb-1216d3cc699b/systemd-runtime.json": "4e86f846dea42a5fcf9dfb7ed410791b45e7a90a1869561d9a3a075bf49c66ff",
     "out/checkpoints/60978acc-35d4-3aae-addb-1216d3cc699b/timer-stdout.log": "11b82c095d476d98c1025f9189b5c106f6fb08da74675617d07a05cfac3bad81"
   }
