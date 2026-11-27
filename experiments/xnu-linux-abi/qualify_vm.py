@@ -73,6 +73,17 @@ def main():
   except json.JSONDecodeError:data=None
   save();print(name,status,flush=True)
   return status,data
+ # Iteration boots start only the agent. Replay the identical staged suite
+ # explicitly; the ready marker alone never qualifies the kernel.
+ if staged.get('boot_tests_deferred'):
+  label='org.rdxnu.qualification-'+args.staged_name
+  boot_path=ABI/'out/vmapple/results'/f'{args.staged_name}-boot.log'
+  complete=boot_path.exists() and 'XNU_INTERP_PERSONALITY_PASS' in boot_path.read_text()
+  if not complete:
+   try:rpc('/bin/launchctl','list',label)
+   except RuntimeError:
+    rpc('/bin/launchctl','submit','-l',label,'--','/bin/sh','/Library/RDXNU-P0/'+args.staged_name+'-boot.sh',uuid)
+   report['startup_suite_replayed']=True;save()
  # Boot is asynchronous. Wait for completion before treating a partial log as a
  # failure. Do not retry individual failed contracts or erase their first result.
  deadline=time.monotonic()+args.boot_timeout
@@ -95,7 +106,7 @@ def main():
    report['manager_exit_expected']=wait_status in (0,9)
    if not data or not data['diagnostic_cleanup_pass']:raise RuntimeError('manager cleanup failed')
    save()
- live={k:int(rpc('/usr/sbin/sysctl','-n',k)) for k in ('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live','kern.rdxnu_linux_mm_live')}
+ live={k:int(rpc('/usr/sbin/sysctl','-n',k)) for k in ('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live','kern.rdxnu_linux_mm_live','kern.rdxnu_linux_vfork_live')}
  report['cleanup_counts']=live
  report['contracts_pass']=not any(live.values()) and report['manager_exit_expected']
  save()

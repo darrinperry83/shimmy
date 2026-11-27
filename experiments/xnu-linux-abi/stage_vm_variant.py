@@ -15,7 +15,7 @@ OUT = ABI / 'out/vmapple'
 BASELINE = 'baseline-no-lto-no-bti-svc-probe-elf-arch-loader-linux-console-terminal'
 
 
-def stage(name, candidate, core=False, memory=False, filemap=False, files=False, startup=False, paths=False, process=False, interp=False, events=False, reactor=False, launch=False, subreaper=False, domain=False, pid=False, mounts=False, vm_agent=False, hid_server=False):
+def stage(name, candidate, core=False, memory=False, filemap=False, files=False, startup=False, paths=False, process=False, interp=False, events=False, reactor=False, launch=False, subreaper=False, domain=False, pid=False, mounts=False, vm_agent=False, hid_server=False, defer_boot_tests=False):
     report = json.loads((candidate / 'collection-result.json').read_text())
     build = json.loads((candidate / 'build-result.json').read_text())
     data = Path(report['collection']).read_bytes()
@@ -57,6 +57,7 @@ def stage(name, candidate, core=False, memory=False, filemap=False, files=False,
         # macOS virtiofs may cache overwritten host files in Recovery. Give
         # each kernel, fixture, and staging recipe a distinct host filename.
         material=Path(__file__).read_bytes()
+        material+=b'defer-boot-tests=1' if defer_boot_tests else b'defer-boot-tests=0'
         material+=b'vm-hid-server=1' if hid_server else b'vm-hid-server=0'
         if vm_agent:
             material+=(ABI/'out/vm-agent/tart-guest-agent').read_bytes()
@@ -452,9 +453,13 @@ cat /var/tmp/rdxnu-pid1-manager.log''')
     boot = boot.replace('terminal.log', f'{name}.log').replace('terminal-boot.log', f'{name}-boot.log')
     boot = boot.replace('rdxnu-terminal-display.log', f'rdxnu-{name}-display.log')
     boot = boot.replace('"$shared/terminal-display.log"', f'"$shared/{name}-display.log"')
+    if defer_boot_tests:
+        guard='case "$(uname -v)" in *DEVELOPMENT_ARM64_VMAPPLE*) ;; *) exit 1 ;; esac'
+        if boot.count(guard)!=1:raise ValueError('missing iteration boot identity guard')
+        boot=boot.replace(guard,guard+'\nif [ "${2:-}" = --defer-tests ]; then echo XNU_ITERATION_READY; export_logs; exit 0; fi',1)
     (results / f'{name}-boot.sh').write_text(boot)
     job = dict(Label='org.rdxnu.archloader', RunAtLoad=True,
-               ProgramArguments=['/bin/sh', f'/Library/RDXNU-P0/{name}-boot.sh', report['kernel_uuid']],
+               ProgramArguments=['/bin/sh', f'/Library/RDXNU-P0/{name}-boot.sh', report['kernel_uuid']]+(['--defer-tests'] if defer_boot_tests else []),
                StandardOutPath=f'/var/tmp/rdxnu-{name}-launchd.log', StandardErrorPath=f'/var/tmp/rdxnu-{name}-launchd.log')
     (results / f'{name}-job.plist').write_bytes(plistlib.dumps(job))
     bootargs = '-v rdxnu_linux_probe=1 rdxnu_linux_elf=1 rdxnu_linux_console=1'
@@ -496,12 +501,13 @@ cp "$base/@NAME@-recovery.sh" /tmp/rdxnu/recovery.sh
 exec /Volumes/RDXNU-VM/boot-auth "$@"
 '''.replace('@NAME@', name)
     (results / f'{name}-install.sh').write_text(installer)
-    staged = dict(report, installed_by_this_script=False,vm_hid_server_development_policy=hid_server,amfi_development_bootarg=hid_server)
+    staged = dict(report, installed_by_this_script=False,boot_tests_deferred=defer_boot_tests,vm_hid_server_development_policy=hid_server,amfi_development_bootarg=hid_server)
     (results / f'{name}-staged.json').write_text(json.dumps(staged, indent=2) + '\n')
     return {'name': name, 'kernel_uuid': report['kernel_uuid'], 'sha256': report['sha256']}
 
 
-def main(kind='core',vm_agent=False,hid_server=False):
+def main(kind='core',vm_agent=False,hid_server=False,defer_boot_tests=False):
+    if defer_boot_tests and (kind!='mounts' or not vm_agent):raise ValueError('--defer-boot-tests requires mounts --with-vm-agent')
     if hid_server and (kind!='mounts' or not vm_agent):raise ValueError('--with-vm-hid-server requires mounts --with-vm-agent')
     if vm_agent and kind!='mounts':raise ValueError('--with-vm-agent requires mounts')
     # Verify/stage rollback first. The original working collection stays intact.
@@ -521,7 +527,7 @@ def main(kind='core',vm_agent=False,hid_server=False):
     elif kind == 'domain':
         candidate = stage('domain', OUT / (BASELINE + '-memory-filemap-files-startup-kdk-bridge-paths-process-interp-events-reactor-launch-subreaper-domain'), memory=True, filemap=True, files=True, startup=True, paths=True, process=True, interp=True, events=True, reactor=True, launch=True, subreaper=True, domain=True)
     elif kind == 'mounts':
-        candidate = stage('mounts', OUT / (BASELINE + '-memory-filemap-files-startup-kdk-bridge-paths-process-interp-events-reactor-launch-subreaper-domain-pid-mounts'), memory=True, filemap=True, files=True, startup=True, paths=True, process=True, interp=True, events=True, reactor=True, launch=True, subreaper=True, domain=True, pid=True, mounts=True,vm_agent=vm_agent,hid_server=hid_server)
+        candidate = stage('mounts', OUT / (BASELINE + '-memory-filemap-files-startup-kdk-bridge-paths-process-interp-events-reactor-launch-subreaper-domain-pid-mounts'), memory=True, filemap=True, files=True, startup=True, paths=True, process=True, interp=True, events=True, reactor=True, launch=True, subreaper=True, domain=True, pid=True, mounts=True,vm_agent=vm_agent,hid_server=hid_server,defer_boot_tests=defer_boot_tests)
     elif kind == 'pid':
         candidate = stage('pid', OUT / (BASELINE + '-memory-filemap-files-startup-kdk-bridge-paths-process-interp-events-reactor-launch-subreaper-domain-pid'), memory=True, filemap=True, files=True, startup=True, paths=True, process=True, interp=True, events=True, reactor=True, launch=True, subreaper=True, domain=True, pid=True)
     elif kind == 'reactor':
@@ -550,4 +556,5 @@ if __name__ == '__main__':
     parser.add_argument('kind',choices=('core','memory','filemap','files','paths','process','interp','events','reactor','launch','subreaper','domain','pid','mounts','startup','startup-stock','startup-source-control','startup-kdk-bridge'))
     parser.add_argument('--with-vm-agent',action='store_true',help='Enable native test commands over virtio sockets in the disposable mount VM')
     parser.add_argument('--with-vm-hid-server',action='store_true',help='Disposable VM only: AMFI development policy for the entitled standalone HID event server')
-    args=parser.parse_args();main(args.kind,args.with_vm_agent,args.with_vm_hid_server)
+    parser.add_argument('--defer-boot-tests',action='store_true',help='Iteration only: boot the VM agent and run the full staged test script explicitly before qualification')
+    args=parser.parse_args();main(args.kind,args.with_vm_agent,args.with_vm_hid_server,args.defer_boot_tests)

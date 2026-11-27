@@ -84,3 +84,18 @@ addresses and KernelCache slide. It rejects a mismatched kernel UUID. Use the
 archived collection for that boot: the unlinked kernel can have a different
 TEXT_EXEC layout and produce incorrect names even after subtracting a slide.
 The tool reads local artifacts only; it does not change VM state or boot policy.
+
+## Short iteration boots
+
+For a targeted VM experiment, stage with
+`stage_vm_variant.py mounts --with-vm-agent --with-vm-hid-server --defer-boot-tests`.
+The generated LaunchDaemon checks the live kernel UUID and VMAPPLE identity,
+exports `XNU_ITERATION_READY`, and leaves the full startup suite for explicit
+execution. This avoids running unrelated startup diagnostics before each
+individual contract test. The command agent still requires the guest's encrypted
+boot volume to be unlocked.
+
+`qualify_vm.py <stage-name>` detects this profile and submits the unchanged
+staged boot script without `--defer-tests`, then waits for its real completion
+marker before running the remaining contracts. The iteration-ready marker is
+never accepted as qualification. Failed runs retain their evidence.
