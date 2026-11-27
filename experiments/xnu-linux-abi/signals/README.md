@@ -42,3 +42,40 @@ and nested handlers, `sigaction` handler masks, `rt_sigreturn`, `rt_sigsuspend`,
 fork and ELF exec. XNU continues to own delivery for mapped native signals;
 the personality preserves the additional blocked bits in its owned thread tail.
 Preserving those bits does not qualify real-time signal generation or queues.
+
+
+## Blocked signals without BSD equivalents
+
+The reactor profile keeps a bounded process-directed queue for Linux signals
+16, 30 and 32–64, alongside XNU's native pending signals for mapped numbers.
+Positive-PID `kill` uses a held native process and XNU's `cansignal` credential
+and MAC check. The target must be a Linux process with one native thread and
+have that signal blocked. Group sends, unblocked virtual-signal delivery and
+real-time handlers remain unsupported.
+
+Signalfd stores the full 64-bit Linux mask. Its native kqueue filter and blocking
+read wake on both native pending bits and queued records. Reads select the
+lowest pending signal number; standard signals coalesce, and real-time records
+retain multiplicity and arrival order within a number. Fork starts with an empty
+pending queue, while successful exec transfers the latest queue after XNU drains
+outstanding process references. Failed exec leaves the existing queue intact.
+
+There are 128 queued records per process at this checkpoint. Under queue pressure,
+`kill` retains a pending bit rather than returning EAGAIN, with possible loss of
+sender metadata and repeated occurrences. `sigqueue` payloads, RLIMIT_SIGPENDING
+accounting and general real-time delivery are not qualified. Removing a pending
+virtual signal from a mask returns EOPNOTSUPP; a signal-return frame attempting
+that unsupported transition fails frame validation. These limits remain separate
+from the original systemd and full-init acceptance gates.
+
+```sh
+python3 experiments/xnu-linux-abi/signals/verify_queued.py --linux-reference
+python3 experiments/xnu-linux-abi/signals/diagnose_queued_vm.py
+```
+
+The same ELF checks actual records, standard coalescing, real-time multiplicity,
+priority, sender identity, mask updates, asynchronous readiness, fork isolation,
+exec retention and sends across repeated exec transitions. The native supervisor
+also requests explicit controls for unsupported unblocking and group sends.
+Queue-pressure fallback remains an implementation limit, not a tested exhaustion
+gate. The behavior follows the [Linux signal queue implementation](https://github.com/torvalds/linux/blob/master/kernel/signal.c).

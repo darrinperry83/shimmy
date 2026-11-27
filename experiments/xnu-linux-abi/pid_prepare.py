@@ -29,6 +29,7 @@ bool rd_linux_pid_signal_supported(struct proc *,int);
         'uint64_t rd_linux_domain_id(struct proc *);\nbool rd_linux_domain_same(struct proc *,struct proc *);\nbool rd_linux_pid_signal_supported(struct proc *,int);\nstatic int\nkillpg1_callback(')
     text=replace_once(text,'\tint signum = kargp->signum;',
         '\tint signum = kargp->signum;\n\tif(rd_linux_domain_id(kargp->curproc)&&(!rd_linux_domain_same(kargp->curproc,p)||!rd_linux_pid_signal_supported(p,signum)))return PROC_RETURNED;')
+    text=replace_once(text,'.pid=proc_getpid(caller),.uid=kauth_getruid()', '.pid=rd_linux_pid_visible(target,caller),.uid=kauth_getruid()')
     text+='\n'+(HERE/'pid/native.inc').read_text();edits[path]=(before,text.encode())
     path=root/'bsd/kern/rdxnu_linux_exec.h';before,data=edits[path];text=data.decode()
     text=replace_once(text,'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',

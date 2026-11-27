@@ -17,7 +17,11 @@ static bool rd_linux_pid_dispatch(struct proc *p,arm_saved_state_t *state,uint64
     }else if(nr==129){
         if((int)a1<0||a1>64){*value=-22;return true;}
         int signal=a1?rd_linux_signal_native((unsigned)a1):0;
-        if(a1&&!signal){*value=-95;return true;}
+        if(a1&&!signal){
+            if((int)a0<=0){*value=-95;return true;}
+            target=rd_linux_pid_resolve(p,(pid_t)a0);if(!target){*value=-3;return true;}
+            error=rd_linux_queue_signal(p,target,(unsigned)a1);proc_rele(target);*value=error?-rd_linux_errno(error):0;return true;
+        }
         if((int)a0<=0){
             if((int)a0==INT32_MIN){*value=-22;return true;}
             /* Native group iteration retains permission/MAC checks. Its

@@ -38,7 +38,7 @@ void rd_linux_signal_post(struct proc *p,int signal,bool already)
     /* This hint is separate from NOTE_SIGNAL, preserving Darwin signal counts. */
     proc_knote(p,RD_NOTE_SIGNAL_READY|signal);wakeup(&p->p_siglist);
 }
-struct rd_sigfd {uint32_t mask;};
+struct rd_sigfd {uint64_t mask;};
 struct rd_sig_record {
     uint32_t signo;int32_t error,code;uint32_t pid,uid;int32_t fd;
     uint32_t tid,band,overrun,trapno;int32_t status,value;
@@ -46,17 +46,21 @@ struct rd_sig_record {
     uint64_t call_addr;uint32_t arch;unsigned char spare[28];
 };
 _Static_assert(sizeof(struct rd_sig_record)==128,"Linux signalfd record");
-static sigset_t rd_sigfd_pending_locked(struct proc *p,sigset_t mask)
+static uint64_t rd_sigfd_pending_locked(struct proc *p,uint64_t mask)
 {
-    sigset_t pending=p->p_siglist&mask;struct uthread *uth;
-    TAILQ_FOREACH(uth,&p->p_uthlist,uu_list)pending|=uth->uu_siglist&mask;
-    return pending;
+    sigset_t native=p->p_siglist;struct uthread *uth;
+    TAILQ_FOREACH(uth,&p->p_uthlist,uu_list)native|=uth->uu_siglist;
+    uint64_t pending=rd_virtual_pending_locked(p);
+    for(unsigned i=1;i<32;i++)if(rd_sig_native(i)&&(native&sigmask(rd_sig_native(i))))pending|=1ULL<<(i-1);
+    return pending&mask;
 }
 static int rd_sigfd_take(struct proc *p,struct fileproc *fp,struct rd_sig_record *record,bool block)
 {
     struct rd_sigfd *s=fp_get_data(fp);int error=0;proc_lock(p);
-    for(;;){sigset_t mask=os_atomic_load(&s->mask,relaxed),pending=rd_sigfd_pending_locked(p,mask);
-        if(pending){int native=0,linux_signal=0;for(int i=1;i<32;i++)if(rd_sig_native(i)&&(pending&sigmask(rd_sig_native(i)))){linux_signal=i;native=rd_sig_native(i);break;}
+    for(;;){uint64_t mask=os_atomic_load(&s->mask,relaxed),pending=rd_sigfd_pending_locked(p,mask);
+        if(pending){unsigned linux_signal=1;while(!(pending&(1ULL<<(linux_signal-1))))linux_signal++;
+            int native=rd_sig_native(linux_signal);bzero(record,sizeof(*record));
+            if(!native){if(!rd_virtual_take_locked(p,linux_signal,record)){error=EAGAIN;}break;}
             sigset_t bit=sigmask(native);
             struct uthread *uth;bool taken=false;
             TAILQ_FOREACH(uth,&p->p_uthlist,uu_list)if(uth->uu_siglist&bit){uth->uu_siglist&=~bit;taken=true;break;}
@@ -95,7 +99,9 @@ static int rd_sigfd_drain(struct fileproc *fp,vfs_context_t ctx)
 static int rd_sigfd_event(struct knote *kn,long hint)
 {
     struct rd_sigfd *s=fp_get_data(kn->kn_fp);
-    if(hint&RD_NOTE_SIGNAL_READY){int signal=(int)(hint&0xff);return signal>0&&signal<NSIG&&(os_atomic_load(&s->mask,relaxed)&sigmask(signal));}
+    if(hint&RD_NOTE_SIGNAL_READY){unsigned signal=(unsigned)(hint&0xff);
+        if(!(hint&0x100L))signal=(unsigned)rd_sig_linux((int)signal);
+        return signal>0&&signal<=64&&(os_atomic_load(&s->mask,relaxed)&(1ULL<<(signal-1)));}
     return 0;
 }
 static int rd_sigfd_process(struct knote *kn,struct kevent_qos_s *kev)
@@ -127,13 +133,13 @@ static const struct fileops rd_sigfd_ops={.fo_type=DTYPE_RDXNU_SIGNALFD,.fo_read
 int rd_linux_signalfd(struct proc *p,int fd,user_addr_t address,uint64_t size,uint32_t flags,int32_t *result)
 {
     if(size!=8||(flags&~0x80800U))return EINVAL;uint64_t linux_mask;if(copyin(address,&linux_mask,8))return EFAULT;
-    linux_mask&=~((1ULL<<8)|(1ULL<<18));sigset_t mask=0;
-    for(unsigned i=1;i<=64;i++)if(linux_mask&(1ULL<<(i-1))){int native=rd_sig_native(i);if(!native)return ENOTSUP;mask|=sigmask(native);}
-    if(mask&~current_uthread()->uu_sigmask)return ENOTSUP;
+    linux_mask&=~((1ULL<<8)|(1ULL<<18));uint64_t mask=0;
+    mask=linux_mask;
+    if(mask&~current_uthread()->rd_linux_mask)return ENOTSUP;
     if(fd!=-1){struct fileproc *fp;int error=fp_lookup(p,fd,&fp,0);if(error)return error;
         if(fp->fp_glob->fg_ops!=&rd_sigfd_ops)error=EINVAL;
         else{struct rd_sigfd *s=fp_get_data(fp);os_atomic_store(&s->mask,mask,relaxed);*result=fd;
-            proc_lock(p);for(int sig=1;sig<NSIG;sig++)if(mask&sigmask(sig))proc_knote(p,RD_NOTE_SIGNAL_READY|sig);proc_unlock(p);}
+            proc_lock(p);for(unsigned sig=1;sig<=64;sig++)if(mask&(1ULL<<(sig-1)))proc_knote(p,RD_NOTE_SIGNAL_READY|0x100L|sig);proc_unlock(p);}
         fp_drop(p,fd,fp,0);return error;}
     struct rd_sigfd *s=kalloc_type(struct rd_sigfd,Z_WAITOK|Z_ZERO);if(!s)return ENOMEM;s->mask=mask;
     struct fileproc *fp;int newfd;int error=falloc_withinit(p,current_cached_proc_cred(p),vfs_context_current(),&fp,&newfd,NULL,NULL);
