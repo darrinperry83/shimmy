@@ -1,0 +1,54 @@
+typedef unsigned long U;
+static long sc(U n,U a,U b,U c,U d,U e,U f)
+{register U x0 __asm__("x0")=a,x1 __asm__("x1")=b,x2 __asm__("x2")=c,x3 __asm__("x3")=d,x4 __asm__("x4")=e,x5 __asm__("x5")=f,x8 __asm__("x8")=n;__asm__ volatile("svc #0":"+r"(x0):"r"(x1),"r"(x2),"r"(x3),"r"(x4),"r"(x5),"r"(x8):"memory","cc");return (long)x0;}
+#define S(n,a,b,c,d,e,f) sc(n,(U)(a),(U)(b),(U)(c),(U)(d),(U)(e),(U)(f))
+#define CHECK(e) do{if(!(e)){static const char m[]="SOCKET_CHECK " #e "\n";S(64,2,m,sizeof(m)-1,0,0,0);return 201;}}while(0)
+struct addr {unsigned short family;char path[108];};
+struct iov {void *base;U size;};
+struct msg {void *name;unsigned namelen,pad;struct iov *iov;U count;void *control;U capacity;unsigned flags,pad2;};
+struct control {U length;int level,type,pid;unsigned uid,gid,pad;};
+struct event {unsigned events,pad;U data;};
+static int main_probe(void)
+{
+ unsigned own_uid=(unsigned)S(174,0,0,0,0,0,0),own_gid=(unsigned)S(176,0,0,0,0,0,0);
+ struct addr address={1,"/notify"};int on=1;long fd=S(198,1,0x80802,0,0,0,0);CHECK(fd>=0);
+ CHECK(S(25,fd,1,0,0,0,0)==1);CHECK((S(25,fd,3,0,0,0,0)&0x800)!=0);
+ CHECK(S(200,fd,&address,10,0,0,0)==0);
+ struct addr name={0};unsigned size=sizeof(name);CHECK(S(204,fd,&name,&size,0,0,0)==0&&size==10&&name.family==1&&name.path[0]=='/'&&name.path[6]=='y');
+ CHECK(S(208,fd,1,16,&on,4,0)==0);int enabled=0;size=4;CHECK(S(209,fd,1,16,&enabled,&size,0)==0&&enabled==1&&size==4);
+#ifdef RD_SOCKET_CONSTRAINTS
+ CHECK(S(208,fd,1,76,&on,4,0)==-92);
+#endif
+ size=4;int type=0;CHECK(S(209,fd,1,3,&type,&size,0)==0&&type==2);
+ CHECK(S(24,fd,20,0,0,0,0)==20);CHECK(S(57,fd,0,0,0,0,0)==0);fd=20;
+ long ep=S(20,0x80000,0,0,0,0,0);CHECK(ep>=0);struct event interest={1,0,0x12345678};CHECK(S(21,ep,1,fd,&interest,0,0)==0);
+ long child=S(220,17,0,0,0,0,0);CHECK(child>=0);
+ if(!child){
+  CHECK(S(57,fd,0,0,0,0,0)==0);long send=S(198,1,0x80002,0,0,0,0);CHECK(send>=0);
+  CHECK(S(206,send,"ONE!",4,0,&address,10)==4);
+  CHECK(S(203,send,&address,10,0,0,0)==0);
+  struct iov pieces[2]={{"TW",2},{"O!",2}};struct msg message={0,0,0,pieces,2,0,0,0,0};CHECK(S(211,send,&message,0,0,0,0)==4);
+  CHECK(S(206,send,"THREE",5,0,0,0)==5);
+  CHECK(S(57,send,0,0,0,0,0)==0);return 37;
+ }
+ int status=0;CHECK(S(260,child,&status,0,0,0,0)==child&&status==(37<<8));
+ struct event event={0};CHECK(S(22,ep,&event,1,1000,0,0)==1&&(event.events&1)&&event.data==0x12345678);
+ char data[16]={0};struct iov parts[2]={{data,1},{data+1,15}};struct control control={0};struct msg message={0,0,0,parts,2,&control,sizeof(control),0,0};
+ CHECK(S(212,fd,&message,2,0,0,0)==4&&data[0]=='O'&&data[3]=='!'&&control.length==28&&control.level==1&&control.type==2&&control.pid==child&&control.uid==own_uid&&control.gid==own_gid&&message.capacity==32&&message.flags==0);
+ message.capacity=sizeof(control);CHECK(S(212,fd,&message,0,0,0,0)==4&&control.pid==child);
+ message.capacity=sizeof(control);CHECK(S(212,fd,&message,0,0,0,0)==4&&data[0]=='T'&&data[2]=='O'&&control.pid==child);
+ parts[0].size=1;parts[1].size=1;message.capacity=8;control.length=0xfeed;
+ CHECK(S(212,fd,&message,0,0,0,0)==2&&(message.flags&0x28)==0x28&&message.capacity==0&&control.length==0xfeed);
+ message.capacity=sizeof(control);CHECK(S(212,fd,&message,0x40,0,0,0)==-11);
+ CHECK(S(21,ep,2,fd,0,0,0)==0&&S(57,ep,0,0,0,0,0)==0);
+ CHECK(S(57,fd,0,0,0,0,0)==0&&S(35,-100,"/notify",0,0,0,0)==0);
+#ifdef RD_SOCKET_CONSTRAINTS
+ CHECK(S(198,2,2,0,0,0,0)==-97&&S(198,1,1,0,0,0,0)==-93);
+ long limited=S(198,1,2,0,0,0,0);CHECK(limited>=0);struct addr abstract={1,""};
+ CHECK(S(200,limited,&abstract,8,0,0,0)==-95);
+ struct msg rights={0,0,0,parts,1,&control,sizeof(control),0,0};CHECK(S(211,limited,&rights,0,0,0,0)==-95);
+ CHECK(S(57,limited,0,0,0,0,0)==0);static const char bound[]="XNU_SOCKET_BOUNDARIES_PASS\n";S(64,1,bound,sizeof(bound)-1,0,0,0);
+#endif
+ static const char pass[]="LINUX_UNIX_DATAGRAM_CORE_PASS\n";CHECK(S(64,1,pass,sizeof(pass)-1,0,0,0)==sizeof(pass)-1);return 0;
+}
+void _start(void){int status=main_probe();S(94,status,0,0,0,0,0);for(;;){}}

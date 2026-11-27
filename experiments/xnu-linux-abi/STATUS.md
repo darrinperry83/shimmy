@@ -1,5 +1,13 @@
 # Status — current checkpoint 28 November 2026
 
+Kernel `7C916177-C206-38D6-A294-34B1C8E0A60A` additionally passes native Unix
+datagram I/O, send-time credentials, epoll, descriptor alias/flag ownership,
+peek/truncation and unprivileged operation. All earlier gates pass; native domain,
+memfd and socket counts return to zero. Original systemd now sets up
+`/run/systemd/notify`; its next fatal gap is the user-lookup datagram socketpair.
+Full socket/networking APIs, init and installer boot remain unqualified. See
+[sockets/evidence.json](sockets/evidence.json) and [sockets/README.md](sockets/README.md).
+
 Kernel `91F59AC7-4D3A-322B-AD24-1E03B68756D8` additionally passes native
 parent-death signal delivery, fork reset, ordinary exec preservation, clearing,
 default SIGKILL termination, and pending-mask queries including signals 16/64.
