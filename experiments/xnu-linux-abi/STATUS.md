@@ -1,5 +1,14 @@
 # Status — current checkpoint 28 November 2026
 
+Kernel `2480CBC5-2818-36C0-BB08-CFB10447199D` additionally passes current-thread
+`tgkill`, native pending/coalescing, SI_TKILL metadata in signalfd and caught
+handlers, ignore behavior and a child's native SIGABRT termination. Root and
+unprivileged comparisons pass. The new qualification command runs the batch in
+order and archives results; all core gates pass and native live counts return to
+zero. Original systemd reaches executor spawn, which remains EOPNOTSUPP. Its
+intermittent unit-loading abort remains unresolved. No stable/full init boot or
+complete Linux thread ABI is claimed. See [selfsignal/evidence.json](selfsignal/evidence.json).
+
 Kernel `C7AD4219-AA31-38A4-AB90-CF51F5C3303D` additionally implements the
 always-empty ambient capability set: queries/lower/clear succeed, raises fail
 EPERM, and native credentials stay unchanged. Linux/XNU root and unprivileged

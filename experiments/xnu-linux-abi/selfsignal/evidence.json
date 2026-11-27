@@ -1,0 +1,191 @@
+{
+  "kernel_uuid": "2480CBC5-2818-36C0-BB08-CFB10447199D",
+  "collection_sha256": "1ccca78b039838a51e185e668b915a25af54f864ccda4b9103ab00a393c7d720",
+  "linux_reference_pass": true,
+  "native_self_signal_core_pass": true,
+  "native_boundaries_pass": true,
+  "qualification": {
+    "kernel_uuid": "2480CBC5-2818-36C0-BB08-CFB10447199D",
+    "staged_name": "mounts-2480cbc5-77190271",
+    "source_audit": {
+      "kernel_uuid": "2480CBC5-2818-36C0-BB08-CFB10447199D",
+      "source_restored": true,
+      "all_compiled_overlays_match": true,
+      "overlay_count": 41,
+      "startup_assembly_offsets": {
+        "control_definitions": 336,
+        "existing_definitions_unchanged": true,
+        "native_thread_size": "1696"
+      },
+      "sources": {
+        "bsd/kern/kern_exec.c": "bce609f8848c7347d60cb21544c1e1c3f05241870e36b5b3bbce6cf73a08d5eb",
+        "bsd/kern/kern_fork.c": "b2987c607970e4625d348bf567a9bc2d520ea35be832cee8e692314fcf8b20e7",
+        "bsd/sys/proc_internal.h": "390652f03c6f1fea018b4a0231f00b8b5bda39b62ee285479bfd2f9a21f62725",
+        "bsd/kern/rdxnu_elf_plan.h": "6179ed2ec315f8e215ea79285a2de56060dc43091588577691f1894ff4f00428",
+        "bsd/kern/rdxnu_linux_exec.h": "f6f3913272763397e05f130efa443163d0da884585cc658dafc9c38e6845914a",
+        "osfmk/console/video_console.c": "97a88233315edb1c82be9ffc4c63458c4b5751a8b593b58f5a0c16985059d1c1",
+        "bsd/kern/kern_mman.c": "91d858d2fb0354f14c82ac013cc6cdb918f1d65cb9ff28f9cc8b03a2218f35d5",
+        "bsd/vfs/vfs_vnops.c": "ac9f82d17cfb8d63731853693a34c2969a76acc60b0fdc86cb383f7e3f14639e",
+        "bsd/kern/kern_descrip.c": "1f93b8f1819b44502198eb054a7140b81762d47830e500a23a36db8dd24ea9ea",
+        "bsd/vfs/vfs_syscalls.c": "a20416e866e4e288701b4c12ebbb57266ad5aefa225ee2de841b734fac74c4b8",
+        "bsd/kern/rdxnu_linux_stat.h": "e652b1151cfacbacf2e9d3f5d62f4000eaa165ae75997872e2f3287740793e67",
+        "bsd/vfs/rdxnu_linux_stat.h": "e652b1151cfacbacf2e9d3f5d62f4000eaa165ae75997872e2f3287740793e67",
+        "bsd/kern/kern_exit.c": "240bd138f624b20e61eea5dd85152475645f8bf787ca94237949ccfe32fd2d4c",
+        "bsd/sys/resourcevar.h": "1c8390e42ecc05834d73fb2b4436af13b9aff86c7e5e0c2a0af1c61f85334fda",
+        "bsd/sys/user.h": "ba2da906db11c747629367959ad5960d81bfac6f91e4d73580c240b898970d17",
+        "osfmk/arm64/genassym.c": "a58d32b559b81b7d7a4421bf29d2465aca0ec125ffcb09736a5c87c8bd1f83cc",
+        "osfmk/conf/files.arm64": "1d0c6a5aa6c3b3d825605123b8d7282710724f21c31e0a3c87c234698dbb95ba",
+        "makedefs/MakeInc.def": "fb2036284f689edb88006d5e293aa955b97d164e597f772d2ade4f5b5e2e9fae",
+        "osfmk/arm64/rdxnu_linux_entry.s": "8a0a820bb2466ad174da83bb528354803565f7677b0f15e18ad905e692ae17de",
+        "bsd/kern/kern_sig.c": "8c2ecc943a5336750fc1fce0b2a1abb40107ff9eaf3f141efb122974f14039ae",
+        "bsd/dev/arm/unix_signal.c": "92485cc08663815d1a694aeef82cf5679279f30768795f9e7123f7b8921f25b4",
+        "bsd/kern/rdxnu_linux_signal_abi.h": "0a00390cb25ebb9f299b61febff6d416bb2a5a5ed80fd49c0364bc11dd2fdf44",
+        "bsd/kern/rdxnu_linux_machine.inc": "ddfec2f6ff5ea8a18fa48af2e49f91e57fa55c97aaed52d247fb99a271cec750",
+        "bsd/kern/rdxnu_linux_state.h": "3ed924d4ecf32934550a88f1b0d5b764ea1eb4d5de3825903c8906d72ff34f6f",
+        "bsd/kern/rdxnu_linux_statx.h": "ffe400a89bb0770f2ba2b9434d6fa7c25e874b8d178aac0f1c93ea9257492154",
+        "bsd/vfs/rdxnu_linux_statx.h": "ffe400a89bb0770f2ba2b9434d6fa7c25e874b8d178aac0f1c93ea9257492154",
+        "bsd/kern/rdxnu_interp_image.h": "7f2e1e71bf0758655a5884799852d1b444bfef687626fdbe0e57c967f64363f1",
+        "bsd/sys/file_internal.h": "e912eae90d3b85317f34698e3d28e84232e1cc89f65c3af74b26d2f4d23ca7bf",
+        "bsd/sys/event_private.h": "c2dc622e0781405ee5551730fc6aab02228b71b71b58a2803093df8dd2eb1bde",
+        "bsd/kern/kern_event.c": "8463dd0299b2a41a88b5e4e53bd8cc265a7695399dac42ab9e7001410648da80",
+        "bsd/kern/sys_generic.c": "7bdb3a7492c6a7581f7575009acd77c9a7575bc0f791379f890cfd5f723c77ad",
+        "bsd/kern/sys_pipe.c": "c31ee171032b156ec27c32b04e8d3a23364abf50de1dfb579252eb730a2bf55d",
+        "bsd/kern/kern_proc.c": "c255309cd35653e370934d1740e9b7cca25a30dcc6a4cad5fca3cae15424309b",
+        "osfmk/kern/clock.c": "0f458cd32dbb66accaa8d51752f0ed73d3180f2e43dc24562c3affc94567af53",
+        "bsd/kern/kern_resource.c": "ba41e02d8b509c2c33f18997c7bf589828f6e10a9e8e01b116b34ad00dcf8b88",
+        "bsd/vfs/rdxnu_linux_statfs.h": "95c204806b24f7d936048eb20b50f91f4b4c9b19a797a8ab8fc309c7b7032913",
+        "bsd/vfs/vfs_lookup.c": "6c7c0f1a1511b15521115989894d702ed2568a2affc7b8336f1db1263b1017fa",
+        "osfmk/kern/processor.c": "03075f8fd87f2f33bf71268bccc2cd941cfbbcb441f9942764f14bbf363e01d6",
+        "bsd/kern/kern_credential.c": "c07a30f98437290355fca8b5c33710b0e3212f2eccf4235a31e7c354b03e8fc3",
+        "bsd/kern/uipc_syscalls.c": "13db157c0e190b2411b2bba841fa02d0d4794c3c95a82601ab536927db17bad2",
+        "bsd/kern/uipc_usrreq.c": "fb582c2da89edb65ae154fb8c0f18400e9001966690015743f0895378c4fbbc3"
+      }
+    },
+    "cases": {
+      "startup": {
+        "status": 0,
+        "log_sha256": "f03dd0a297ebb8900ea01777b5009ef4e7b5fece8af798694c8c04f72f873de0"
+      },
+      "ambient": {
+        "status": 0,
+        "log_sha256": "7c6b048adcd842f8fd982ecd44afb755378f1ecb87b847d5f9a74014cc4447f1"
+      },
+      "selfsignal": {
+        "status": 0,
+        "log_sha256": "e562877c2935cd81353a1609855f61305ae746f7d54b3a6bca31a0af0c63733e"
+      },
+      "sockets": {
+        "status": 0,
+        "log_sha256": "0f8e3e2860a19f3d12cbc21eaf4689c145fc787f011e15a5331e964ebf85a62e"
+      },
+      "lifecycle": {
+        "status": 0,
+        "log_sha256": "bf69f7a8738304c4a17a027eac40a72a97ff48d51b8b59ee8b8b4cb906110527"
+      },
+      "memfd": {
+        "status": 0,
+        "log_sha256": "6cee420742ca9d6c24d66eb98811e28c73ee8a9ce251488d0ff7d17aceca5894"
+      },
+      "access": {
+        "status": 0,
+        "log_sha256": "add51a2563254e21a415af59a7122e1c46a34235837b60ec1b58d16c45eddef7"
+      },
+      "timers": {
+        "status": 0,
+        "log_sha256": "bd2ce006ec53a1f7cc7519b2aaeb1656df5ab5097beb3020137a00761c154649"
+      },
+      "topology": {
+        "status": 0,
+        "log_sha256": "781c9135df417523431213d773047432a2111d5110773c1efc9a65f8947c867e"
+      },
+      "inotify": {
+        "status": 0,
+        "log_sha256": "793d42f1665b8195649d970453108c40e5f85095b0d6005a77a941d09a9bb591"
+      },
+      "queue": {
+        "status": 0,
+        "log_sha256": "f234f9fd495b5373073627e69b7b3a96701dd9b545e64fd34c66359982be8f67"
+      },
+      "signals": {
+        "status": 0,
+        "log_sha256": "1c4410c080f27f19df289300f75194f25b33ba0acb2157fbea9d9f7ce948bd08"
+      },
+      "volume": {
+        "status": 0,
+        "log_sha256": "acf4a478bdfb7d163687d3e5b1e5c21b1d170135e008c4beb1c3dbddb308dc10"
+      },
+      "systemd": {
+        "status": 0,
+        "log_sha256": "1a55e4001fb5951f85648bc969d8daeb6a27b1fc5ed4af68b5ff9f8ec1ec5a36"
+      },
+      "tty": {
+        "status": 0,
+        "log_sha256": "e37c292534545f1a146a886763b053ba1e418ee188fd17827afa86fd2d3916ad"
+      }
+    },
+    "contracts_pass": true,
+    "full_init_boot_pass": false,
+    "physical_hardware_pass": false,
+    "manager_wait_status": 9,
+    "manager_crashed": false,
+    "manager_exit_expected": true,
+    "cleanup_counts": {
+      "kern.rdxnu_linux_domains_live": 0,
+      "kern.rdxnu_memfd_live": 0,
+      "kern.rdxnu_socket_live": 0
+    }
+  },
+  "intermittent_systemd_abort_unresolved": true,
+  "full_thread_signal_abi_pass": false,
+  "full_init_boot_pass": false,
+  "artifact_sha256": {
+    "qualification-selfsignal.json": "2a135c3ac147c057c1f6e5a5b3e7990ae291874072c596c0cdff868b05cd6f20",
+    "qualification-timers.json": "89c60d4658f17dd3eaa9ad036e98b299e2852692cb41e9ff148d8d8444ea3709",
+    "qualification-inotify.log": "793d42f1665b8195649d970453108c40e5f85095b0d6005a77a941d09a9bb591",
+    "qualification-systemd.json": "264f715d717c775926c059c616137559c48ee71aaabf6009a23738eea3be49b6",
+    "qualification-queue.log": "f234f9fd495b5373073627e69b7b3a96701dd9b545e64fd34c66359982be8f67",
+    "qualification-startup.log": "f03dd0a297ebb8900ea01777b5009ef4e7b5fece8af798694c8c04f72f873de0",
+    "source-audit.json": "b4765d0508b512a96f93d868474c22906c2327197bce18005674f4d9616b91d3",
+    "abort-launch": "23015de699ab2fd533d45f549c0dcb63505cbaa009b5396b5310e1c915f27a28",
+    "qualification-systemd.log": "1a55e4001fb5951f85648bc969d8daeb6a27b1fc5ed4af68b5ff9f8ec1ec5a36",
+    "candidate.json": "8a153046fd3517923fc257cc9c8c701fdb0cbbac5fabccf69ed74a6f7a846605",
+    "qualification-report.json": "61a5ddd7dbbc450f23c120d7c73709e42ec816fc68c0b4cdb733a9988e994c58",
+    "abort-trace.c": "b66384b9fd4686c0d47dcc909b796cd862c101086243708be21f9f028c80bd52",
+    "abort-trace.so": "f68c8a48433b99366f06055209a9a2e4409e2a858b1905dbf8ffd6f1a400d7da",
+    "selfsignal-vm-stdout.log": "288bf7dd67c932d43f1a0a1d2e1742721e69cc02d1a43a0a76b9dd840b66310b",
+    "selfsignal-linux-reference.log": "3f2347e27fb21c8df0fe3260872765460a4f38c31d47f27f068c5f3323962d8c",
+    "selfsignal-runtime-verification.json": "2a135c3ac147c057c1f6e5a5b3e7990ae291874072c596c0cdff868b05cd6f20",
+    "selfsignal-selfsignal-constraints": "e83efad80727597fc7b43771051899deb8b46c6699d292a0db762ed9bf988ace",
+    "qualification-lifecycle.log": "bf69f7a8738304c4a17a027eac40a72a97ff48d51b8b59ee8b8b4cb906110527",
+    "qualification-startup.json": "f03dd0a297ebb8900ea01777b5009ef4e7b5fece8af798694c8c04f72f873de0",
+    "selfsignal-selfsignal-probe": "25b5d5619f72a9bbb8aa669157478d5f3605ba72e916457a25aa1ba024960ef3",
+    "qualification-memfd.json": "8d8d16f24f5c93be42b1ee922ca9f948614867f21c414ae26e888ba44f7821b4",
+    "boot.kc": "1ccca78b039838a51e185e668b915a25af54f864ccda4b9103ab00a393c7d720",
+    "qualification-volume.json": "acf4a478bdfb7d163687d3e5b1e5c21b1d170135e008c4beb1c3dbddb308dc10",
+    "qualification-tty.json": "76820525a1232d4a313cab4c33b7fdb8e37269e04efc00e12d4b3d34e26b797c",
+    "qualification-topology.log": "781c9135df417523431213d773047432a2111d5110773c1efc9a65f8947c867e",
+    "qualification-inotify.json": "2950dcd555f6d348c8212fbcef26a380e3ea655adc2c04583eb34148770ad26a",
+    "qualification-selfsignal.log": "e562877c2935cd81353a1609855f61305ae746f7d54b3a6bca31a0af0c63733e",
+    "qualification-signals.json": "d51c005f0475700a3ffc48560030bab0e68106196fb83397d2e7e83585d378dd",
+    "qualification-queue.json": "648f3d1cb5b396dc7086ba90e64ca4afbeb59a8486e8e488db042d78c281f6cf",
+    "selfsignal-selfsignal-run": "303225e243004b63d9f5d724ed0a15362662cb290b5e07c4896a959f7522cbf0",
+    "qualification-timers.log": "bd2ce006ec53a1f7cc7519b2aaeb1656df5ab5097beb3020137a00761c154649",
+    "abort-launch.c": "c02413d3f1f92b288f9732df667859525f8bd433c0878e044e86f522d8355902",
+    "qualification-signals.log": "1c4410c080f27f19df289300f75194f25b33ba0acb2157fbea9d9f7ce948bd08",
+    "qualification-sockets.json": "7d9ab5e9cd3a74e5383c75fa2ffb017fd7a0c0fa790d1284073f860340f5c56b",
+    "native1.log": "e562877c2935cd81353a1609855f61305ae746f7d54b3a6bca31a0af0c63733e",
+    "qualification-access.json": "538f60c5dd6cb784b8c8eeb2bd9347b4c200f688ef1aec132a418575203cb309",
+    "selfsignal-vm-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "qualification-access.log": "add51a2563254e21a415af59a7122e1c46a34235837b60ec1b58d16c45eddef7",
+    "before.log": "de1afd6940edb00cd3930a8d0b366ca21a4b959da1f837234ec25339d1735e20",
+    "qualification-ambient.json": "0e3591eb0def96f58d170457ad47defec84733fbeec6f47296085ffd416daeaa",
+    "qualification-ambient.log": "7c6b048adcd842f8fd982ecd44afb755378f1ecb87b847d5f9a74014cc4447f1",
+    "qualification-volume.log": "acf4a478bdfb7d163687d3e5b1e5c21b1d170135e008c4beb1c3dbddb308dc10",
+    "selfsignal-verification.json": "80ef9fcac160cc0336cb01a03116fdd0430d9a3444f994f56317a785f21f2dea",
+    "qualification-sockets.log": "0f8e3e2860a19f3d12cbc21eaf4689c145fc787f011e15a5331e964ebf85a62e",
+    "qualification-lifecycle.json": "a054f2565db14d93f6fe52c73b7c82e27b92084ef254ebf1194be325e5e94e2d",
+    "qualification-topology.json": "27f4139d5515b2fe531c18bed3dec36ea5999b7aa7847c68c70cc2b508fb178c",
+    "qualification-tty.log": "e37c292534545f1a146a886763b053ba1e418ee188fd17827afa86fd2d3916ad",
+    "qualification-memfd.log": "6cee420742ca9d6c24d66eb98811e28c73ee8a9ce251488d0ff7d17aceca5894"
+  }
+}

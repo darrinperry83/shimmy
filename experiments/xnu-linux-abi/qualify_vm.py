@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Run the current VM contracts in order and retain evidence, including failures."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+ABI=Path(__file__).resolve().parent
+sys.path.insert(0,str(ABI/'installer'))
+from vm_volume import rpc
+sys.path.insert(0,str(ABI))
+from audit_personality import audit
+
+CASES=[
+ ('ambient',['ambient/diagnose_vm.py']),
+ ('selfsignal',['selfsignal/diagnose_vm.py']),
+ ('sockets',['sockets/diagnose_vm.py']),
+ ('lifecycle',['lifecycle/diagnose_vm.py']),
+ ('memfd',['memfd/diagnose_vm.py']),
+ ('access',['access/diagnose_vm.py']),
+ ('timers',['timers/diagnose_vm.py']),
+ ('topology',['cgroup/diagnose_vm.py','--mount-topology']),
+ ('inotify',['cgroup/diagnose_vm.py','--notifications']),
+ ('queue',['signals/diagnose_queued_vm.py']),
+ ('signals',['signals/diagnose_vm.py']),
+ ('volume',['installer/vm_volume.py','--mount']),
+ ('systemd',['installer/diagnose_vm_root.py','--console']),
+ ('tty',['installer/diagnose_vm_tty.py','--job-control']),
+]
+
+def digest(path):
+ with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+
+def main():
+ parser=argparse.ArgumentParser(description=__doc__)
+ parser.add_argument('staged_name')
+ parser.add_argument('--boot-timeout',type=int,default=120)
+ args=parser.parse_args()
+ if args.boot_timeout<0 or args.boot_timeout>600:parser.error('boot timeout must be 0..600')
+ staged_path=ABI/'out/vmapple/results'/f'{args.staged_name}-staged.json'
+ # Restrict user-provided names before constructing paths.
+ import re
+ if not re.fullmatch(r'[a-z0-9-]+',args.staged_name):parser.error('invalid stage')
+ staged=json.loads(staged_path.read_text())
+ uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
+ if staged['kernel_uuid']!=uuid:raise ValueError('live kernel does not match stage')
+ candidates=[p.parent for p in (ABI/'out/vmapple').glob('*mounts/collection-result.json') if json.loads(p.read_text())['kernel_uuid']==uuid]
+ if len(candidates)!=1:raise ValueError('expected one matching candidate')
+ source=audit(candidates[0])
+ if not source['all_compiled_overlays_match'] or not source['source_restored']:raise ValueError('source audit failed')
+ target=ABI/'out/qualification'/str(time.time_ns());target.mkdir(parents=True)
+ report=dict(kernel_uuid=uuid,staged_name=args.staged_name,source_audit=source,cases={},contracts_pass=False,full_init_boot_pass=False,physical_hardware_pass=False)
+ def save():
+  (target/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+ def run(name,argv):
+  path=target/(name+'.log')
+  with path.open('wb') as f:
+   try:r=subprocess.run([sys.executable,*map(str,argv)],stdout=f,stderr=subprocess.STDOUT,timeout=240)
+   except subprocess.TimeoutExpired:r=None
+  status=r.returncode if r else 124
+  report['cases'][name]=dict(status=status,log_sha256=digest(path))
+  # Keep the JSON prefix separately; trailing console text is intentionally raw.
+  try:
+   data=json.JSONDecoder().raw_decode(path.read_text())[0]
+   if data.get('kernel_uuid') not in (None,uuid):raise ValueError('runtime UUID mismatch')
+   (target/(name+'.json')).write_text(json.dumps(data,indent=2)+'\n')
+  except json.JSONDecodeError:data=None
+  save();print(name,status,flush=True)
+  return status,data
+ # Boot is asynchronous. Wait for completion before treating a partial log as a
+ # failure. Do not retry individual failed contracts or erase their first result.
+ deadline=time.monotonic()+args.boot_timeout
+ boot=ABI/'out/vmapple/results'/f'{args.staged_name}-boot.log'
+ while not boot.exists() or 'TERMINAL_DISPLAY_PROCESS_PASS' not in boot.read_text():
+  if time.monotonic()>=deadline:raise RuntimeError('boot did not finish; evidence at '+str(target))
+  time.sleep(1)
+ status,_=run('startup',[ABI/'startup/verify_runtime.py',args.staged_name])
+ if status:raise RuntimeError('startup failed; evidence at '+str(target))
+ for name,argv in CASES:
+  status,data=run(name,[ABI/argv[0],*argv[1:]])
+  if status:raise RuntimeError(name+' failed; evidence at '+str(target))
+  if name=='systemd':
+   # Zero from this diagnostic only means cleanup, never boot success.
+   text=(target/'systemd.log').read_text()
+   match=re.search(r'XNU_PID1_MANAGER_ATTEMPT status=(\d+)',text)
+   wait_status=int(match[1]) if match else None
+   report['manager_wait_status']=wait_status
+   report['manager_crashed']=wait_status is None or (wait_status&127) not in (0,9)
+   report['manager_exit_expected']=wait_status in (0,9)
+   if not data or not data['diagnostic_cleanup_pass']:raise RuntimeError('manager cleanup failed')
+   save()
+ live={k:int(rpc('/usr/sbin/sysctl','-n',k)) for k in ('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live')}
+ report['cleanup_counts']=live
+ report['contracts_pass']=not any(live.values()) and report['manager_exit_expected']
+ save()
+ print('Evidence:',target,flush=True)
+ if not report['contracts_pass']:raise SystemExit(1)
+
+if __name__=='__main__':main()
