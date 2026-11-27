@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Prepare/verify the selected APFS root inside the disposable Tart fixture only.
+
+Default is a read-only plan. --create adds one case-sensitive volume to the
+existing VM container; it never formats an existing volume or changes partitions.
+All diskutil invocations run through Tart RPC, never on the development Mac.
+"""
+import argparse,json,os,plistlib,subprocess,uuid,fcntl
+from contextlib import contextmanager
+from pathlib import Path
+ABI=Path(__file__).resolve().parent.parent
+DATA_UUID='B03F48F5-E227-43CA-A969-37D1A0D7822E'
+CONTAINER_UUID='25CC0491-F8C9-4ADF-A689-B3A54F02B5BC'
+NAME='RDXNUArch'
+TARGET='/Library/RDXNU/arch-root'
+MANIFEST=ABI/'out/installer/vm-volume.json'
+
+@contextmanager
+def volume_lock():
+    MANIFEST.parent.mkdir(parents=True,exist_ok=True)
+    with (MANIFEST.parent/'vm-volume.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+
+def rpc(*args):
+    env=os.environ.copy();env['TART_HOME']=str(ABI/'out/vm')
+    result=subprocess.run([str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80',*args],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45)
+    if result.returncode:raise RuntimeError(f'VM command failed: {args!r}: {result.stderr.decode(errors="replace")}')
+    return result.stdout
+
+def ensure_root_idle():
+    # volume_lock serializes host operations; a live display session continues
+    # after its starter exits, and owns mounts in this root until it stops.
+    for line in rpc('/bin/launchctl','list').decode().splitlines():
+        fields=line.split()
+        if len(fields)==3 and fields[2]=='org.rdxnu.tty-console' and fields[0].isdigit():
+            raise ValueError('live console owns the root; stop it with start_vm_tty.py --stop before a root diagnostic')
+
+def info(value):return plistlib.loads(rpc('/usr/sbin/diskutil','info','-plist',value))
+def container():
+    if rpc('/usr/sbin/sysctl','-n','kern.hv_vmm_present').strip()!=b'1':raise ValueError('not a VM')
+    if b'ARM64_VMAPPLE' not in rpc('/usr/bin/uname','-v'):raise ValueError('not the custom VMAPPLE fixture')
+    data=info('/System/Volumes/Data')
+    if data.get('VolumeUUID')!=DATA_UUID or 'AppleVirtIOStorageDevice' not in data.get('DeviceTreePath',''):raise ValueError('unexpected VM Data volume')
+    containers=plistlib.loads(rpc('/usr/sbin/diskutil','apfs','list','-plist'))['Containers']
+    matches=[c for c in containers if c['APFSContainerUUID']==CONTAINER_UUID and any(v['APFSVolumeUUID']==DATA_UUID for v in c['Volumes'])]
+    if len(matches)!=1:raise ValueError('expected Data/container UUID pair is absent')
+    c=matches[0]
+    if c['ContainerReference']!=data['APFSContainerReference']:raise ValueError('container reference changed during query')
+    return c
+
+def verify(record,c):
+    if record.get('container_uuid')!=CONTAINER_UUID or record.get('data_uuid')!=DATA_UUID or record.get('mountpoint')!=TARGET:raise ValueError('unexpected root record')
+    matches=[v for v in c['Volumes'] if v['APFSVolumeUUID']==record['volume_uuid']]
+    if len(matches)!=1 or matches[0]['Name']!=NAME:raise ValueError('recorded root volume is absent or renamed')
+    try:fs=info(TARGET)
+    except RuntimeError as error:raise ValueError('root target is not mounted; refusing Data fallback') from error
+    if fs.get('VolumeUUID')!=record['volume_uuid'] or fs.get('APFSContainerReference')!=c['ContainerReference']:raise ValueError('target directory is not the recorded APFS volume; refusing Data fallback')
+    if fs.get('MountPoint') not in (TARGET,'/System/Volumes/Data'+TARGET):raise ValueError('unexpected mountpoint')
+    if fs.get('FilesystemType')!='apfs' or 'case-sensitive' not in fs.get('FilesystemUserVisibleName','').lower():raise ValueError('root is not case-sensitive APFS')
+    if not fs.get('GlobalPermissionsEnabled') or not fs.get('WritableVolume'):raise ValueError('root must enforce ownership and be writable')
+    return fs
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--create',action='store_true');parser.add_argument('--mount',action='store_true');args=parser.parse_args();c=container()
+    if MANIFEST.exists():
+        record=json.loads(MANIFEST.read_text())
+        if record.get('container_uuid')!=CONTAINER_UUID or record.get('data_uuid')!=DATA_UUID or record.get('mountpoint')!=TARGET:raise ValueError('unexpected root record')
+        if args.mount:
+            matches=[v for v in c['Volumes'] if v['APFSVolumeUUID']==record['volume_uuid']]
+            if len(matches)!=1 or matches[0]['Name']!=NAME:raise ValueError('recorded volume is absent')
+            mounted=info(record['volume_uuid']).get('MountPoint')
+            if mounted not in (TARGET,'/System/Volumes/Data'+TARGET):
+                if mounted:rpc('/usr/sbin/diskutil','unmount',record['volume_uuid'])
+                rpc('/bin/mkdir','-p',TARGET)
+                if rpc('/bin/ls','-A',TARGET).strip():raise ValueError('unmounted target directory is not empty')
+                rpc('/usr/sbin/diskutil','mount','-mountPoint',TARGET,record['volume_uuid'])
+        fs=verify(record,c)
+        if not record.get('case_probe_pass'):raise ValueError('native case-sensitivity probe has not passed')
+        print(json.dumps(dict(record,verified=True,device=fs['DeviceIdentifier']),indent=2));return
+    if any(v['Name']==NAME for v in c['Volumes']):raise ValueError('unrecorded volume with reserved name; inspect before adopting')
+    plan=dict(vm='rdxnu-25f80',data_uuid=DATA_UUID,container_uuid=CONTAINER_UUID,container_reference=c['ContainerReference'],name=NAME,format='APFSX',mountpoint=TARGET,container_free=c['CapacityFree'])
+    if not args.create:print(json.dumps(dict(plan,action='plan only'),indent=2));return
+    if c['CapacityFree']<4*1024**3:raise ValueError('insufficient VM container free space')
+    # mkdir without -p for the mountpoint refuses an existing directory. Its
+    # parent is dedicated bootstrap storage on the disposable guest Data volume.
+    rpc('/bin/mkdir','-p','/Library/RDXNU');rpc('/bin/mkdir',TARGET)
+    before={v['APFSVolumeUUID'] for v in c['Volumes']}
+    rpc('/usr/sbin/diskutil','apfs','addVolume',c['ContainerReference'],'APFSX',NAME,'-mountpoint',TARGET)
+    after=container();created=[v for v in after['Volumes'] if v['APFSVolumeUUID'] not in before]
+    if len(created)!=1 or created[0]['Name']!=NAME:raise ValueError('unexpected volume creation result')
+    record=dict(plan,volume_uuid=created[0]['APFSVolumeUUID'],case_probe_pass=False,installer_boot_pass=False)
+    MANIFEST.parent.mkdir(parents=True,exist_ok=True);MANIFEST.write_text(json.dumps(record,indent=2)+'\n')
+    rpc('/usr/sbin/diskutil','enableOwnership',record['volume_uuid']);fs=verify(record,after)
+    probe=TARGET+'/.rdxnu-case-'+uuid.uuid4().hex;rpc('/bin/mkdir',probe)
+    try:
+        rpc('/usr/bin/touch',probe+'/Case',probe+'/case')
+        upper=rpc('/usr/bin/stat','-f','%i',probe+'/Case').strip();lower=rpc('/usr/bin/stat','-f','%i',probe+'/case').strip()
+        if upper==lower:raise ValueError('native case probe aliases two distinct names')
+    finally:
+        rpc('/bin/rm','-f',probe+'/Case',probe+'/case');rpc('/bin/rmdir',probe)
+    record['case_probe_pass']=True;MANIFEST.write_text(json.dumps(record,indent=2)+'\n')
+    print(json.dumps(dict(record,verified=True,device=fs['DeviceIdentifier']),indent=2))
+if __name__=='__main__':
+    with volume_lock():main()

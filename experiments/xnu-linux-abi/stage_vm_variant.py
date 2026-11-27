@@ -15,7 +15,7 @@ OUT = ABI / 'out/vmapple'
 BASELINE = 'baseline-no-lto-no-bti-svc-probe-elf-arch-loader-linux-console-terminal'
 
 
-def stage(name, candidate, core=False, memory=False, filemap=False, files=False, startup=False, paths=False, process=False, interp=False, events=False, reactor=False, launch=False, subreaper=False, domain=False):
+def stage(name, candidate, core=False, memory=False, filemap=False, files=False, startup=False, paths=False, process=False, interp=False, events=False, reactor=False, launch=False, subreaper=False, domain=False, pid=False, mounts=False, vm_agent=False, hid_server=False):
     report = json.loads((candidate / 'collection-result.json').read_text())
     build = json.loads((candidate / 'build-result.json').read_text())
     data = Path(report['collection']).read_bytes()
@@ -45,6 +45,10 @@ def stage(name, candidate, core=False, memory=False, filemap=False, files=False,
         raise ValueError('unexpected Linux subreaper build profile')
     if report.get('linux_domain_experiment',False) != domain:
         raise ValueError('unexpected Linux domain build profile')
+    if report.get('linux_mounts_experiment',False) != mounts:
+        raise ValueError('unexpected mount build profile')
+    if report.get('linux_pid_experiment',False) != pid:
+        raise ValueError('unexpected Linux PID build profile')
     if report.get('linux_reactor_experiment',False) != reactor:
         raise ValueError('unexpected Linux reactor build profile')
     if not report['exact_control_driver_uuids'] or not report['bti_enforcement_disabled'] or report['configuration'] != 'DEVELOPMENT':
@@ -53,6 +57,9 @@ def stage(name, candidate, core=False, memory=False, filemap=False, files=False,
         # macOS virtiofs may cache overwritten host files in Recovery. Give
         # each kernel, fixture, and staging recipe a distinct host filename.
         material=Path(__file__).read_bytes()
+        material+=b'vm-hid-server=1' if hid_server else b'vm-hid-server=0'
+        if vm_agent:
+            material+=(ABI/'out/vm-agent/tart-guest-agent').read_bytes()
         for filename in ('startup-probe','startup-run'):
             material+=(ABI/'out/startup'/filename).read_bytes()
         if paths:
@@ -83,6 +90,14 @@ def stage(name, candidate, core=False, memory=False, filemap=False, files=False,
             material+=(ABI/'out/init/domain-verification.json').read_bytes()
             for filename in ('domain-probe','domain-run'):
                 material+=(ABI/'out/init'/filename).read_bytes()
+        if pid:
+            material+=(ABI/'out/pid/verification.json').read_bytes()
+            for filename in ('pid-probe','pid-run','pid-manager-run'):
+                material+=(ABI/'out/pid'/filename).read_bytes()
+        if mounts:
+            material+=(ABI/'out/mounts/verification.json').read_bytes()
+            for filename in ('mounts-probe','mounts-run'):
+                material+=(ABI/'out/mounts'/filename).read_bytes()
         token=hashlib.sha256(material).hexdigest()[:8]
         name+=f'-{report["kernel_uuid"][:8].lower()}-{token}'
     results = OUT / 'results'
@@ -95,6 +110,31 @@ def stage(name, candidate, core=False, memory=False, filemap=False, files=False,
             raise ValueError('unexpected terminal test script')
         boot = boot.replace(anchor, (CORE_HOST / 'guest_test.inc').read_text() + '\n' + anchor)
     extra_files = ''
+    if vm_agent:
+        if not mounts:raise ValueError('guest RPC is opt-in for the disposable mount batch only')
+        artifact=ABI/'out/vm-agent/tart-guest-agent'
+        digest=hashlib.sha256(artifact.read_bytes()).hexdigest()
+        shutil.copy2(artifact,results/f'{name}-vm-agent')
+        extra_files+=f'[ "$("$directory/sha256" "$share/{name}-vm-agent")" = {digest} ] || exit 1\n'
+        extra_files+=f'cp "$share/{name}-vm-agent" "$data/Library/RDXNU-P0/vm-agent"\nchmod 755 "$data/Library/RDXNU-P0/vm-agent"\nchown root:wheel "$data/Library/RDXNU-P0/vm-agent"\n'
+        launcher='''#!/bin/sh
+set -eu
+[ "$(sysctl -n kern.hv_vmm_present)" = 1 ] || exit 0
+case "$(uname -v)" in *ARM64_VMAPPLE*) ;; *) exit 0 ;; esac
+[ "$(sysctl -n kern.uuid)" = "@UUID@" ] || exit 0
+exec /Library/RDXNU-P0/vm-agent --run-rpc
+'''.replace('@UUID@',report['kernel_uuid'])
+        (results/f'{name}-vm-agent-start.sh').write_text(launcher)
+        agent_job=dict(Label='org.rdxnu.vm-agent',RunAtLoad=True,KeepAlive=dict(SuccessfulExit=False),
+                       ProgramArguments=['/bin/sh',f'/Library/RDXNU-P0/{name}-vm-agent-start.sh'],
+                       StandardOutPath='/var/tmp/rdxnu-vm-agent.log',StandardErrorPath='/var/tmp/rdxnu-vm-agent.log')
+        (results/f'{name}-vm-agent.plist').write_bytes(plistlib.dumps(agent_job))
+        for source,target,mode in ((f'{name}-vm-agent-start.sh',f'Library/RDXNU-P0/{name}-vm-agent-start.sh',755),
+                                   (f'{name}-vm-agent.plist','Library/LaunchDaemons/org.rdxnu.vm-agent.plist',644)):
+            digest_file=hashlib.sha256((results/source).read_bytes()).hexdigest()
+            extra_files+=f'[ "$("$directory/sha256" "$share/{source}")" = {digest_file} ] || exit 1\n'
+            extra_files+=f'cp "$share/{source}" "$data/{target}"\nchmod {mode} "$data/{target}"\nchown root:wheel "$data/{target}"\n'
+        report['vm_debug_rpc']=dict(binary_sha256=digest,scope='Disposable VM native command execution over virtio sockets; not Linux userspace qualification')
     if memory:
         verification = json.loads((ABI / 'out/memory/verification.json').read_text())
         if 'XNU_MEMORY_PERSONALITY_PASS' not in verification.get('linux_reference', ''):
@@ -323,6 +363,30 @@ cat "$systemderr"
         if hashlib.sha256((ABI/'out/init/init-probe').read_bytes()).hexdigest()!=verification['subreaper_elf_sha256']:
             raise ValueError('nested domain subreaper fixture changed')
         boot=boot.replace('systemdlog=/var/tmp/rdxnu-systemd-version.log','"$base/domain-run" "$base/domain-probe" "$base/init-probe"\nexport_logs\nsystemdlog=/var/tmp/rdxnu-systemd-version.log')
+    if pid:
+        verification=json.loads((ABI/'out/pid/verification.json').read_text())
+        if not any('LINUX_INIT_LIFECYCLE_PASS' in r['output'] for r in verification.get('reference',[])):
+            raise ValueError('Linux PID lifecycle reference must pass')
+        for filename,key in (('pid-probe','linux_elf_sha256'),('pid-run','native_supervisor_sha256'),('pid-manager-run','native_manager_supervisor_sha256')):
+            artifact=ABI/'out/pid'/filename;digest=hashlib.sha256(artifact.read_bytes()).hexdigest()
+            if digest!=verification[key]:raise ValueError('PID fixture changed')
+            staged_name=f'{name}-{filename}';shutil.copy2(artifact,results/staged_name)
+            extra_files+=f'[ "$("$directory/sha256" "$share/{staged_name}")" = {digest} ] || exit 1\n'
+            extra_files+=f'cp "$share/{staged_name}" "$data/Library/RDXNU-P0/{filename}"\nchmod 755 "$data/Library/RDXNU-P0/{filename}"\nchown root:wheel "$data/Library/RDXNU-P0/{filename}"\n'
+            if filename=='pid-probe':
+                extra_files+=f'cp "$share/{staged_name}" "$data/Library/RDXNU-P0/interp-root/usr/bin/pid-probe"\nchmod 755 "$data/Library/RDXNU-P0/interp-root/usr/bin/pid-probe"\nchown root:wheel "$data/Library/RDXNU-P0/interp-root/usr/bin/pid-probe"\n'
+        if hashlib.sha256((ABI/'out/init/init-probe').read_bytes()).hexdigest()!=verification['init_lifecycle_elf_sha256']:
+            raise ValueError('PID init lifecycle fixture changed')
+        boot=boot.replace('systemdlog=/var/tmp/rdxnu-systemd-version.log','"$base/pid-run" "$base/pid-probe" "$base/init-probe"\nexport_logs\nsystemdlog=/var/tmp/rdxnu-systemd-version.log')
+        boot=boot.replace('"$base/pid-run" "$base/pid-probe" "$base/init-probe"', '''"$base/pid-run" "$base/pid-probe" "$base/init-probe"
+if "$base/pid-manager-run" "$base/interp-root" > /var/tmp/rdxnu-pid1-manager.log 2>&1; then
+    echo XNU_PID1_MANAGER_SUPERVISOR_RESULT=0
+else
+    echo XNU_PID1_MANAGER_SUPERVISOR_RESULT=$?
+fi
+cat /var/tmp/rdxnu-pid1-manager.log''')
+        boot=boot.replace('    if [ -d "$shared" ]; then',
+            '    if [ -d "$shared" ]; then\n        if [ -f /var/tmp/rdxnu-pid1-manager.log ]; then cp /var/tmp/rdxnu-pid1-manager.log "$shared/'+name+'-pid1-manager.log"; fi')
     if startup:
         # A leftover directory is not proof the host share is mounted.
         old_mount='''    shared='/Volumes/My Shared Files/results'
@@ -362,6 +426,18 @@ cat "$systemderr"
             boot=boot.replace(gate,gate+'\nexport_logs')
         if process:
             boot=boot.replace('"$base/process-run" "$base/process-probe"','"$base/process-run" "$base/process-probe" "$base/systemd/usr/lib/ld-linux-aarch64.so.1" "$base/systemd/usr/lib" "$base/arch-printf"')
+    if mounts:
+        boot=boot.replace('    shared_root=$(/sbin/mount', '    if [ -z "${shared_root:-}" ]; then shared_root=$(/sbin/mount')
+        boot=boot.replace("/usr/bin/head -n 1)", "/usr/bin/head -n 1); fi")
+        check=json.loads((ABI/'out/mounts/verification.json').read_text())
+        for filename,key in (('mounts-probe','linux_elf_sha256'),('mounts-run','native_supervisor_sha256')):
+            source=ABI/'out/mounts'/filename
+            if hashlib.sha256(source.read_bytes()).hexdigest()!=check[key]:raise ValueError('mount fixture changed')
+            staged_name=f'{name}-{filename}';shutil.copy2(source,results/staged_name)
+            extra_files+=f'cp "$share/{staged_name}" "$data/Library/RDXNU-P0/{filename}"\nchmod 755 "$data/Library/RDXNU-P0/{filename}"\nchown root:wheel "$data/Library/RDXNU-P0/{filename}"\n'
+        boot=boot.replace('if "$base/pid-manager-run"', '"$base/mounts-run" "$base/mounts-probe" > "$shared/'+name+'-mounts-live.log" 2>&1 & mounts_child=$!\nwhile kill -0 "$mounts_child" 2>/dev/null; do export_logs; sleep 1; done\nif wait "$mounts_child"; then echo XNU_MOUNTS_RESULT=0; else echo XNU_MOUNTS_RESULT=$?; fi\ncat "$shared/'+name+'-mounts-live.log"\nexport_logs\nif "$base/pid-manager-run"')
+        boot=boot.replace('cat /var/tmp/rdxnu-pid1-manager.log', 'cat /var/tmp/rdxnu-pid1-manager.log\n/usr/sbin/sysctl -n kern.rdxnu_mount_errors > "$shared/'+name+'-mount-errors.log"\ncat "$shared/'+name+'-mount-errors.log"')
+        boot=boot.replace('"$base/pid-run" "$base/pid-probe" "$base/init-probe"', '"$base/pid-run" "$base/pid-probe" "$base/init-probe"\nexport_logs')
     if process:
         boot=boot.replace('trap export_logs EXIT\n','trap export_logs EXIT\n: > /var/tmp/rdxnu-systemd-manager-attempt.log\n')
         boot=boot.replace('cat "$systemderr"',            'cat "$systemderr"\nmanagerlog=/var/tmp/rdxnu-systemd-manager-attempt.log\n'
@@ -384,6 +460,7 @@ cat "$systemderr"
     bootargs = '-v rdxnu_linux_probe=1 rdxnu_linux_elf=1 rdxnu_linux_console=1'
     if core: bootargs += ' rdxnu_linux_core=1 rdxnu_linux_core_trace=1'
     bootargs += ' -unsafe_kernel_text keepsyms=1 debug=0x108 serial=3'
+    if hid_server:bootargs += ' amfi_get_out_of_my_way=1'
     recovery = '''#!/bin/sh
 set -eu
 [ "$(sysctl -n kern.hv_vmm_present)" = 1 ] || exit 1
@@ -419,12 +496,14 @@ cp "$base/@NAME@-recovery.sh" /tmp/rdxnu/recovery.sh
 exec /Volumes/RDXNU-VM/boot-auth "$@"
 '''.replace('@NAME@', name)
     (results / f'{name}-install.sh').write_text(installer)
-    staged = dict(report, installed_by_this_script=False)
+    staged = dict(report, installed_by_this_script=False,vm_hid_server_development_policy=hid_server,amfi_development_bootarg=hid_server)
     (results / f'{name}-staged.json').write_text(json.dumps(staged, indent=2) + '\n')
     return {'name': name, 'kernel_uuid': report['kernel_uuid'], 'sha256': report['sha256']}
 
 
-def main(kind='core'):
+def main(kind='core',vm_agent=False,hid_server=False):
+    if hid_server and (kind!='mounts' or not vm_agent):raise ValueError('--with-vm-hid-server requires mounts --with-vm-agent')
+    if vm_agent and kind!='mounts':raise ValueError('--with-vm-agent requires mounts')
     # Verify/stage rollback first. The original working collection stays intact.
     rollback = stage('core-rollback', OUT / BASELINE, False)
     if kind == 'core':
@@ -441,6 +520,10 @@ def main(kind='core'):
         candidate = stage('subreaper', OUT / (BASELINE + '-memory-filemap-files-startup-kdk-bridge-paths-process-interp-events-reactor-launch-subreaper'), memory=True, filemap=True, files=True, startup=True, paths=True, process=True, interp=True, events=True, reactor=True, launch=True, subreaper=True)
     elif kind == 'domain':
         candidate = stage('domain', OUT / (BASELINE + '-memory-filemap-files-startup-kdk-bridge-paths-process-interp-events-reactor-launch-subreaper-domain'), memory=True, filemap=True, files=True, startup=True, paths=True, process=True, interp=True, events=True, reactor=True, launch=True, subreaper=True, domain=True)
+    elif kind == 'mounts':
+        candidate = stage('mounts', OUT / (BASELINE + '-memory-filemap-files-startup-kdk-bridge-paths-process-interp-events-reactor-launch-subreaper-domain-pid-mounts'), memory=True, filemap=True, files=True, startup=True, paths=True, process=True, interp=True, events=True, reactor=True, launch=True, subreaper=True, domain=True, pid=True, mounts=True,vm_agent=vm_agent,hid_server=hid_server)
+    elif kind == 'pid':
+        candidate = stage('pid', OUT / (BASELINE + '-memory-filemap-files-startup-kdk-bridge-paths-process-interp-events-reactor-launch-subreaper-domain-pid'), memory=True, filemap=True, files=True, startup=True, paths=True, process=True, interp=True, events=True, reactor=True, launch=True, subreaper=True, domain=True, pid=True)
     elif kind == 'reactor':
         candidate = stage('reactor', OUT / (BASELINE + '-memory-filemap-files-startup-kdk-bridge-paths-process-interp-events-reactor'), memory=True, filemap=True, files=True, startup=True, paths=True, process=True, interp=True, events=True, reactor=True)
     elif kind == 'events':
@@ -464,5 +547,7 @@ def main(kind='core'):
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('kind',choices=('core','memory','filemap','files','paths','process','interp','events','reactor','launch','subreaper','domain','startup','startup-stock','startup-source-control','startup-kdk-bridge'))
-    main(parser.parse_args().kind)
+    parser.add_argument('kind',choices=('core','memory','filemap','files','paths','process','interp','events','reactor','launch','subreaper','domain','pid','mounts','startup','startup-stock','startup-source-control','startup-kdk-bridge'))
+    parser.add_argument('--with-vm-agent',action='store_true',help='Enable native test commands over virtio sockets in the disposable mount VM')
+    parser.add_argument('--with-vm-hid-server',action='store_true',help='Disposable VM only: AMFI development policy for the entitled standalone HID event server')
+    args=parser.parse_args();main(args.kind,args.with_vm_agent,args.with_vm_hid_server)

@@ -1,0 +1,133 @@
+"""Native mount observation and real Apple tmpfs; no synthetic mount success."""
+from pathlib import Path
+from elf_prepare import replace_once
+HERE=Path(__file__).resolve().parent
+
+
+def overlay(root,edits):
+    root=Path(root)
+    path=root/'bsd/kern/rdxnu_linux_exec.h';before,data=edits[path];s=data.decode()
+    s=replace_once(s,'    case EINVAL: return 22;',
+        '    case ERANGE: return 34; case ENOTTY: return 25;\n    case EBUSY: return 16; case EXDEV: return 18; case EMLINK: return 31; case ENOTEMPTY: return 39;\n'
+        '    case EINVAL: return 22;')
+    s=replace_once(s,'    if(flags&0x6000)return -95;', '    if((flags&0x6000)==0x2000)return -95;')
+    s=replace_once(s,'static int64_t rd_linux_memory(', (HERE/'mounts/paths.inc').read_text()+'\n'+(HERE/'mounts/dispatch.inc').read_text()+'\nstatic int64_t rd_linux_memory(')
+    s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
+        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if(nr==34||nr==36||nr==37||nr==38||(nr>=52&&nr<=55)||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
+    s=replace_once(s,'if ((flags & ~0x1832ULL) || !(flags & 2)) return -95;',
+        'if ((flags & ~0x1833ULL) || ((flags & 3)!=1 && (flags & 3)!=2) || ((flags & 1)&&(flags & 0x20))) return -95;')
+    s=replace_once(s,'args.flags = MAP_PRIVATE;', 'args.flags = (flags & 1) ? MAP_SHARED : MAP_PRIVATE;')
+    s=replace_once(s,'    set_saved_state_reg(state, 0, (uint64_t)value);',
+        '    if(value==-38||value==-95||(value<0&&(nr==29||nr==79||nr==80||nr==39||nr==40||(nr>=428&&nr<=442))))rd_linux_mount_error(p,nr,value);\n    set_saved_state_reg(state, 0, (uint64_t)value);')
+    edits[path]=(before,s.encode())
+    for relative in ('bsd/kern/kern_descrip.c','bsd/vfs/vfs_syscalls.c'):
+        path=root/relative;before,data=edits[path];s=data.decode()
+        s=s.replace('uint64_t rd_linux_mount_id=0;', 'uint64_t rd_linux_mount_id=0;bool rd_linux_mount_root=false;')
+        s=s.replace('rd_linux_statx_copyout(&source.sb64, ub, rd_linux_mount_id)', 'rd_linux_statx_copyout(&source.sb64, ub, rd_linux_mount_id, rd_linux_mount_root)')
+        if relative.startswith('bsd/kern'):
+            s=replace_once(s,'if(isstat64==2)rd_linux_mount_id=vfs_mount_id(vnode_mount((vnode_t)data))+1;',
+                'if(isstat64==2){rd_linux_mount_id=vfs_mount_id(vnode_mount((vnode_t)data))+1;rd_linux_mount_root=vnode_isvroot((vnode_t)data);}')
+        else:
+            s=replace_once(s,'#include <sys/mount_internal.h>','#include <sys/mount_internal.h>\n#include "rdxnu_linux_statfs.h"')
+            s=replace_once(s,'error = copyout(sfsp, uap->buf, sizeof(*sfsp));',
+                'error = (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)?rd_linux_statfs_copyout(sfsp,uap->buf):copyout(sfsp,uap->buf,sizeof(*sfsp));')
+            s=replace_once(s,'error = copyout(&sfs, uap->buf, sizeof(sfs));',
+                'error = (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)?rd_linux_statfs_copyout(&sfs,uap->buf):copyout(&sfs,uap->buf,sizeof(sfs));')
+            s=replace_once(s,'if(isstat64==2)rd_linux_mount_id=vfs_mount_id(vnode_mount(ndp->ni_vp))+1;',
+                'if(isstat64==2){rd_linux_mount_id=vfs_mount_id(vnode_mount(ndp->ni_vp))+1;rd_linux_mount_root=vnode_isvroot(ndp->ni_vp);}')
+            # A private optional argument only within this translation unit;
+            # existing native callers and binary driver ABI stay unchanged.
+            s=replace_once(s,'static int mount_common(', 'static uint64_t rd_mount_trace;\nstatic void rd_mount_step(unsigned step,int error){os_atomic_store(&rd_mount_trace,((uint64_t)step<<32)|(unsigned)error,relaxed); }\nstruct vnode_attr;\nstatic int mount_common(')
+            s=replace_once(s,'int flags, uint32_t internal_flags, char *labelstr, vfs_context_t ctx);',
+                'int flags, uint32_t internal_flags, char *labelstr, vfs_context_t ctx,struct vnode_attr *rd_root);')
+            s=replace_once(s,'char *labelstr, vfs_context_t ctx)\n{\n#if !CONFIG_MACF',
+                'char *labelstr, vfs_context_t ctx,struct vnode_attr *rd_root)\n{\n#if !CONFIG_MACF')
+            for old,new in [
+                ('syscall_flags, kern_flags, NULL, ctx);','syscall_flags, kern_flags, NULL, ctx,NULL);'),
+                ('flags, KERNEL_MOUNT_FMOUNT, labelstr, ctx);','flags, KERNEL_MOUNT_FMOUNT, labelstr, ctx,NULL);'),
+                ('    labelstr, ctx);','    labelstr, ctx,NULL);'),
+                ('KERNEL_MOUNT_SNAPSHOT, NULL, ctx);','KERNEL_MOUNT_SNAPSHOT, NULL, ctx,NULL);')]:s=replace_once(s,old,new)
+            s=replace_once(s,'error = VFS_MOUNT(mp, device_vnode, fsmountargs, ctx);','''/* Apple tmpfs rejects an initially read-only mount. Initialize the
+         * unpublished filesystem writable, then use its native update path
+         * to enable read-only enforcement before publishing any vnode. */
+        uint32_t rd_ro=rd_root?(mp->mnt_flag&MNT_RDONLY):0;
+        if(rd_ro)mp->mnt_flag&=~MNT_RDONLY;
+        if(rd_root)rd_mount_step(9,0);
+        error = VFS_MOUNT(mp, device_vnode, fsmountargs, ctx);
+        mp->mnt_flag|=rd_ro;
+        if(rd_root)rd_mount_step(10,error);''')
+            anchor='\t\tvnode_lock_spin(vp);\n\t\tCLR(vp->v_flag, VMOUNT);\n\t\tvp->v_mountedhere = mp;'
+            s=replace_once(s,anchor,'''        /* Apply Linux root inode options before publishing the new mount.
+         * No guest can observe a default-mode/default-owner intermediate root. */
+        if(rd_root){
+            vnode_t rd_vp=NULLVP;rd_mount_step(11,0);error=VFS_ROOT(mp,&rd_vp,ctx);rd_mount_step(12,error);
+            if(!error){
+                uint32_t ro=mp->mnt_flag&MNT_RDONLY;mp->mnt_flag&=~MNT_RDONLY;
+                /* The mount is not published yet. High-level vnode_setattr
+                 * emits path-based FSEvents, which may wait for this mount to
+                 * finish. Initialize the inode directly, then publish normally. */
+                rd_mount_step(13,0);error=VNOP_SETATTR(rd_vp,rd_root,ctx);rd_mount_step(14,error);
+                if(!error&&!VATTR_ALL_SUPPORTED(rd_root))error=ENOTSUP;
+                mp->mnt_flag|=ro;vnode_put(rd_vp);
+            }
+            if(!error&&(flags&MNT_RDONLY)){
+                mp->mnt_flag|=MNT_UPDATE;
+                rd_mount_step(16,0);error=VFS_MOUNT(mp,device_vnode,fsmountargs,ctx);rd_mount_step(17,error);
+                mp->mnt_flag&=~MNT_UPDATE;
+            }
+            if(error)goto out4;
+        }
+'''+anchor)
+            s=replace_once(s,'static int mount_common(', 'static int rd_mount_track(mount_t,vfs_context_t);\nstatic void rd_mount_forget(mount_t);\nstatic int mount_common(')
+            s=replace_once(s,'\t\tvnode_lock_spin(vp);\n\t\tCLR(vp->v_flag, VMOUNT);\n\t\tvp->v_mountedhere = mp;',
+                '        error=rd_mount_track(mp,ctx);if(error)goto out4;\n\t\tvnode_lock_spin(vp);\n\t\tCLR(vp->v_flag, VMOUNT);\n\t\tvp->v_mountedhere = mp;')
+            s=replace_once(s,'out4:\n\t(void)VFS_UNMOUNT(mp, MNT_FORCE, ctx);','out4:\n    rd_mount_forget(mp);\n\t(void)VFS_UNMOUNT(mp, MNT_FORCE, ctx);')
+            s=replace_once(s,'\tlck_rw_done(&mp->mnt_rwlock);\n\tmount_list_remove(mp);','    rd_mount_forget(mp);\n\tlck_rw_done(&mp->mnt_rwlock);\n\tmount_list_remove(mp);')
+            s+='\n#include <sys/mman.h>\nuint64_t rd_linux_domain_id(struct proc *);\n'+(HERE/'mounts/topology.inc').read_text()+'\n'+(HERE/'mounts/native.inc').read_text()+'\n'+(HERE/'mounts/readdir.inc').read_text()+'\n'+(HERE/'mounts/diagnostic.inc').read_text()+'\n'+(HERE/'mounts/runtime.inc').read_text()+'\n'+(HERE/'mounts/devices.inc').read_text()+'\n'+(HERE/'mounts/pty.inc').read_text()
+            header=root/'bsd/vfs/rdxnu_linux_statfs.h'
+            if header.exists():raise ValueError(f'refusing to replace {header}')
+            edits[header]=(None,(HERE/'mounts/statfs.h').read_bytes())
+        edits[path]=(before,s.encode())
+        path=path.parent/'rdxnu_linux_statx.h';before,data=edits[path];s=data.decode()
+        s=replace_once(s,'uint64_t mount_id)', 'uint64_t mount_id,bool mount_root)')
+        s=replace_once(s,'    out.mask=0x7ff;', '    out.mask=0x7ff;out.attributes_mask=0x2000;if(mount_root)out.attributes=0x2000;')
+        edits[path]=(before,s.encode())
+    path=root/'bsd/kern/sys_generic.c';before,data=edits[path]
+    data=replace_once(data.decode(),'"select", 0, selcontinue);',
+        '"select", 0, (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)?NULL:selcontinue);').encode()
+    edits[path]=(before,data+b'\n'+(HERE/'mounts/ioctl.inc').read_bytes())
+    path=root/'bsd/vfs/vfs_lookup.c'
+    before,data=edits.get(path,(path.read_bytes(),path.read_bytes()))
+    text=data.decode()
+    text=replace_once(text,'static int              lookup_handle_symlink(', 'int rd_linux_procfd_resolve(vnode_t,vnode_t *,vfs_context_t);\nstatic int              lookup_handle_symlink(')
+    anchor='\t\tif ((error = lookup(ndp))) {\n\t\t\tgoto error_out;\n\t\t}\n'
+    text=replace_once(text,anchor,anchor+"""
+        /* Terminal Linux proc-fd magic links resolve to the descriptor's held
+         * vnode. Keep NOFOLLOW, MAC and native open authorization authoritative. */
+        if((cnp->cn_flags&ISSYMLINK)&&ndp->ni_pathlen==1&&
+            (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)){
+            vnode_t target=NULLVP;
+            error=rd_linux_procfd_resolve(ndp->ni_vp,&target,ctx);
+            if(error==ENOTSUP)error=0;
+            else if(error)goto out_drop;
+            else{
+                if(ndp->ni_flag&(NAMEI_NOFOLLOW_ANY|NAMEI_RESOLVE_BENEATH))error=ENOTCAPABLE;
+                else if(ndp->ni_loopcnt++>=MAXSYMLINKS)error=ELOOP;
+#if CONFIG_MACF
+                else error=mac_vnode_check_readlink(ctx,ndp->ni_vp);
+#endif
+                if(!error&&(cnp->cn_flags&(WANTPARENT|LOCKPARENT)))error=vnode_get(target);
+                if(error){vnode_put(target);goto out_drop;}
+                vnode_put(ndp->ni_vp);if(ndp->ni_dvp)vnode_put(ndp->ni_dvp);
+                ndp->ni_vp=target;
+                ndp->ni_dvp=(cnp->cn_flags&(WANTPARENT|LOCKPARENT))?target:NULLVP;
+                cnp->cn_flags&=~(ISSYMLINK|MAKEENTRY);cnp->cn_namelen=0;
+            }
+        }
+""")
+    edits[path]=(before,text.encode())
+    path=root/'osfmk/kern/processor.c'
+    before,data=edits.get(path,(path.read_bytes(),path.read_bytes()))
+    data+=b"\n#include <kern/misc_protos.h>\nint rd_linux_cpu_list(char *out,size_t capacity,bool online)\n{\n    size_t used=0;\n    for(processor_t cpu=processor_list;cpu;cpu=cpu->processor_list){\n        if(online&&os_atomic_load(&cpu->state,relaxed)<PROCESSOR_IDLE)continue;\n        int n=snprintf(out+used,capacity-used,\"%s%d\",used?\",\":\"\",cpu->cpu_id);\n        if(n<0||(size_t)n>=capacity-used)return -1;used+=n;\n    }\n    if(used+1>=capacity)return -1;out[used++]=\"\\n\"[0];out[used]=0;return (int)used;\n}\n"
+    edits[path]=(before,data)
+    return edits

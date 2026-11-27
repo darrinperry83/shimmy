@@ -1,5 +1,74 @@
 # Status — current checkpoint 27 November 2026
 
+Current console checkpoint (27 November): original Arch interactive Bash now runs
+on Linux-created devpts backed by XNU PTYs on kernel
+`ACDAE487-CE2B-3714-A086-65AFEA0D0660`. Typed keyboard input, Backspace editing,
+readline history, external Arch `pwd`, scripted pipelines/exit status and a fresh
+session after stop/cleanup pass. Apple HID event-server ownership replaces the
+WindowServer HID role; WindowServer remains absent. The VM-only ad hoc HID helper
+requires an explicit relaxed AMFI development boot profile. This does not qualify
+a production trust policy or physical hardware. See [terminal/evidence.json](terminal/evidence.json)
+and [terminal/README.md](terminal/README.md).
+
+Core devtmpfs device dispatch, independent devpts, Linux termios/termios2, native
+fork TID stores, stop/continue wait states and pselect mask restoration pass with
+all earlier regressions. These supersede the older missing-device checkpoints
+below. Complete signal delivery/job control, virtual terminal switching, cgroups,
+full systemd unit boot, networking and installer round trips remain unproven.
+The next integration work is service-owned terminal sessions and the remaining
+systemd runtime contracts. Earlier checkpoints below retain their historical scope.
+
+
+The active filesystem task is the **complete installer mount batch** in
+[mounts/BATCH.md](mounts/BATCH.md). The expanded native batch passes on
+`34F18604-CFA8-3DA1-B2E6-980A7EA43371`, stage
+`mounts-34f18604-b21531d0`: real Apple tmpfs, directory/path operations,
+generic read-only/read-write remounts, live owned-mount reporting and parent IDs,
+escaped paths, rename visibility, small reads/seek, core proc/self vnode-fd links
+(including mount targets and unlinked reopening), and a native sysfs CPU view.
+The same ELF passes the real-Linux reference. Every earlier regression gate
+passes, and all 33 compiled overlays match source. See [mounts/evidence.json](mounts/evidence.json).
+
+The selected case-sensitive APFS volume is now created in the disposable VM's
+existing Data container, UUID-pinned and mounted at `/Library/RDXNU/arch-root`.
+Native case-distinct inode and missing-volume/fallback rejection checks pass.
+The full pinned installer root is deployed there: 172 package records and 20
+required files' hashes/owners/modes verified. The original systemd attempt on
+that root creates actual `/proc` (rdprocfs), `/sys` (rdsysfs), `/run` and `/dev/shm`
+(tmpfs) mounts. The native supervisor records these filesystem boundaries and
+cleans them after systemd exits 255 at missing devtmpfs/cgroup2. This is a bounded
+startup diagnostic, not full unit boot. See [installer/evidence.json](installer/evidence.json).
+
+Still required: devtmpfs/device dispatch, devpts/PTY instances, cgroup2 membership
+and resource policy, full proc/sys device views, mount attachment namespaces,
+bind/move/propagation, lazy detach and fd-based mount APIs. Proc fd following is
+qualified for terminal self links to native vnodes; other-PID permissions,
+pipe/socket link text and full nonterminal magic-link semantics remain pending.
+Mount ownership metadata follows real native mount publication/unmount; kernel
+domain/namespace teardown remains required beyond the diagnostic cleanup.
+Complete mount batch, full init, interactive installer and networking gates stay false.
+
+The core Linux PID 1 identity gate now passes on kernel
+`ADDD7F80-494C-317A-8776-5A4A220DFC5C`, staged as
+`pid-addd7f80-f3dc8c51`. The owned leader maps to PID/TID/session/group 1 and
+parent 0, with XNU retaining task and lifecycle ownership. The unchanged full
+init lifecycle ELF passes on both Linux and XNU, including signal metadata,
+wait/adoption, leader-death cleanup and fresh restart. Real native-alias and
+same-UID external-domain rejection pass; Darwin IDs remain unchanged. Every
+previous regression gate passes, including original Arch libsystemd callbacks
+and systemd --version with empty stderr. All 30 compiled overlays match source,
+336 existing assembly definitions are unchanged, and stock driver UUIDs match.
+See [pid/evidence.json](pid/evidence.json) and [LINUX-INIT.md](LINUX-INIT.md).
+
+Original Arch systemd reaches system-mode startup as Linux PID 1 in the small
+interpreter root. The newer mount gate above supersedes the initial mount-point
+detection failures: proc now mounts, while the remaining runtime filesystem
+backends and full installer-root dependencies are still required. The bounded
+diagnostic times out at 20 seconds.
+Complete PID namespace and init signal semantics, full systemd unit boot,
+installer boot, interactive shell/input and networking remain unproven.
+
+
 Owned native domain membership now passes on kernel
 `9D058C98-E237-3F12-9ACF-3E18D6604B37`, staged as
 `domain-9d058c98-17bd994b`. Native IDs remain unchanged. The gate proves
@@ -12,8 +81,7 @@ zombie publication; native child lists/status/wait remain authoritative.
 All previous gates pass on this boot, including systemd --version with empty
 stderr. Thirty compiled overlays match current source; the 336 existing assembly
 definitions and control driver UUIDs are preserved. See
-[init/domain-evidence.json](init/domain-evidence.json). The next kernel step is
-coherent Linux PID 1 mapping across every identity/target interface. No complete
+[init/domain-evidence.json](init/domain-evidence.json). That domain-only checkpoint preceded the core PID identity gate above. No complete
 PID namespace, systemd manager or installer boot pass is claimed.
 
 The native subreaper step now passes on XNU kernel
@@ -42,7 +110,7 @@ filesystem contracts needed to boot this same package environment. The existing
 regression package pins are unchanged. The installation target is a location on
 the existing macOS Data storage. The archive preflight found 64 ASCII case
 collisions, so a plain directory on case-insensitive APFS would lose files; the
-choice of case-sensitive backing storage remains separate from init boot.
+selected backing is a native case-sensitive APFS volume sharing the existing container, mounted at the chosen root path; creation/deployment remain pending.
 
 The native service-launch batch now passes on custom XNU kernel
 `1E73AC27-14B3-3EDD-9F8B-4B31342E0A85`: pipe2/dup/dup3 and bounded fcntl,

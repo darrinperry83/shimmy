@@ -605,5 +605,76 @@
     ],
     "plain_case_insensitive_root_qualified": false,
     "scope": "Filename preflight only; absence of collisions does not qualify filesystem or permission semantics."
+  },
+  "persistent_storage_selection": {
+    "kind": "native-apfs-volume",
+    "case_sensitive": true,
+    "container": "Existing macOS APFS container",
+    "space_sharing": true,
+    "mount_at_selected_root_directory": true,
+    "filesystem_image": false,
+    "repartition": false,
+    "user_selected": true,
+    "volume_created": false,
+    "deployed": false,
+    "boot_verified": false,
+    "requirements": [
+      "Record exact volume UUID and expected container identity",
+      "Verify actual mounted volume and case-sensitive format before extraction or boot",
+      "Fail closed when mount is absent or mismatched; never write the underlying directory",
+      "Keep recovery/installer and installed root selection distinct"
+    ]
+  },
+  "native_vm_storage": {
+    "vm": "rdxnu-25f80",
+    "data_uuid": "B03F48F5-E227-43CA-A969-37D1A0D7822E",
+    "container_uuid": "25CC0491-F8C9-4ADF-A689-B3A54F02B5BC",
+    "container_reference": "disk4",
+    "name": "RDXNUArch",
+    "format": "APFSX",
+    "mountpoint": "/Library/RDXNU/arch-root",
+    "container_free": 11986026496,
+    "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
+    "case_probe_pass": true,
+    "installer_boot_pass": false,
+    "unmounted_root_rejected_pass": true
+  },
+  "native_vm_root": {
+    "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
+    "container_uuid": "25CC0491-F8C9-4ADF-A689-B3A54F02B5BC",
+    "mountpoint": "/Library/RDXNU/arch-root",
+    "archive_sha256": "647f73a696cfd7a0c364303ee383ba22a92dea1e0db0c95e5c4b0a636cc181ae",
+    "state": "deployed",
+    "full_init_boot_pass": false,
+    "installer_pass": false,
+    "required_files_verified": 20,
+    "package_database_count": 172,
+    "native_apfs_root_deployed": true
+  },
+  "native_vm_systemd_diagnostic": {
+    "kernel_uuid": "34F18604-CFA8-3DA1-B2E6-980A7EA43371",
+    "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
+    "archive_sha256": "647f73a696cfd7a0c364303ee383ba22a92dea1e0db0c95e5c4b0a636cc181ae",
+    "fixture_sha256": {
+      "/Library/RDXNU/arch-root/usr/bin/pid-probe": "a8a151f37ed9e4f0eec25eb883dc0178f1e68f3f2ea8ecb45c7ee1399468bf25",
+      "/Library/RDXNU-P0/fullroot-manager-run": "9550b22140c457a5bec7abfa0dcbefab2ba43d741a16ce65c9d5124e32ca467f"
+    },
+    "supervisor_status": 0,
+    "linux_entry_reached": true,
+    "diagnostic_cleanup_pass": true,
+    "stdout_sha256": "4292e6e5b639755905204e2c47863b5b0fa7f9f595ce0f4535853a897ac4e03f",
+    "stderr_sha256": "d9d52d47aa8b3c3be6047fd2b3a1f9e175e94c5285ad504bcd1191bc4c2c9f76",
+    "full_init_boot_pass": false,
+    "installer_pass": false,
+    "scope": "Bounded original systemd attempt; diagnostic process identity/lifecycle and runtime filesystem failures only. No unit-boot success inferred from entry or timeout.",
+    "observed_runtime_mounts": {
+      "/dev/shm": "tmpfs",
+      "/run": "tmpfs",
+      "/sys": "rdsysfs",
+      "/proc": "rdprocfs"
+    },
+    "native_runtime_mount_subset_pass": true,
+    "stdout": "LINUX_PID1_MANAGER_ENTRY_PASS\nPID1_MANAGER_RUNTIME_MOUNT path=/dev/shm type=tmpfs fsid=889192473:29 flags=80001018\nPID1_MANAGER_RUNTIME_MOUNT path=/run type=tmpfs fsid=889192474:29 flags=80001018\nPID1_MANAGER_RUNTIME_MOUNT path=/sys type=rdsysfs fsid=939524120:32 flags=1c\nPID1_MANAGER_RUNTIME_MOUNT path=/proc type=rdprocfs fsid=922746903:31 flags=1c\nPID1_MANAGER_MOUNT_CLEANUP_PASS\nXNU_PID1_MANAGER_ATTEMPT status=65280 exited=1 code=255 signal=0\n",
+    "stderr": "Failed to redirect standard streams to /dev/null, ignoring: No such file or directory\nFailed to mount devtmpfs (type devtmpfs) on /dev (MS_NOSUID|MS_STRICTATIME \"mode=0755,size=4m\"): No such device\nUnable to determine whether tmpfs supports 'usrquota' mount option, assuming not: Function not implemented\nFailed to determine whether cgroupfs supports 'memory_hugetlb_accounting' mount option, assuming not: Function not implemented\nFailed to mount cgroup2 (type cgroup2) on /sys/fs/cgroup (MS_NOSUID|MS_NODEV|MS_NOEXEC \"nsdelegate,memory_recursiveprot\"): No such device\nExiting PID 1...\n"
   }
 }

@@ -24,4 +24,8 @@ def overlay(root,edits):
         '\t\t\t\t\t\tmunge_user64_rusage(&p->p_ru->ru, &my_rusage);\n\t\t\t\t\t\tif(rd_linux_wait_caller())my_rusage.ru_maxrss/=1024;')
     anchor='\tif ((error = msleep0((caddr_t)q, &proc_list_mlock, PWAIT | PCATCH | PDROP, "wait", 0, wait1continue))) {'
     s=replace_once(s,anchor,'\tif(rd_linux_wait_caller()){\n\t\terror=msleep(q,&proc_list_mlock,PWAIT|PCATCH|PDROP,"linux_wait4",0);\n\t\tif(error)return error;\n\t\tgoto loop;\n\t}\n'+anchor)
+    s=replace_once(s,'status = W_STOPCODE(p->p_xstat);',
+        'status = W_STOPCODE(p->p_xstat);\n                if(rd_linux_wait_caller())status=(rd_linux_wait_signal(p->p_xstat)<<8)|0x7f;')
+    s=replace_once(s,'status = W_STOPCODE(SIGCONT);',
+        'status = W_STOPCODE(SIGCONT);\n                if(rd_linux_wait_caller())status=0xffff;')
     edits[path]=(before,s.encode());return edits

@@ -1,5 +1,10 @@
 /* Bounded process lifecycle: XNU owns fork/COW, identities, signals and reaping. */
 #include <sys/wait.h>
+/* Only independent single-threaded fork, including glibc's TID bookkeeping.
+ * CLONE_VM/VFORK/THREAD/SETTLS and nonzero replacement stacks remain rejected. */
+static bool rd_linux_fork_flags(uint64_t flags,uint64_t stack,uint64_t tls)
+{return (flags&0xff)==17&&!(flags&~0x1300011ULL)&&!stack&&!tls;}
+
 void rd_linux_fork_child(struct proc *parent,struct proc *child,thread_t thread)
 {
     struct uthread *source=get_bsdthread_info(current_thread());
@@ -11,6 +16,14 @@ void rd_linux_fork_child(struct proc *parent,struct proc *child,thread_t thread)
     target->rd_linux_clear_tid=0;target->rd_linux_enabled=1;
     arm_saved_state_t *state=(arm_saved_state_t *)(void *)get_user_regs(thread);
     arm_saved_state_t *caller=(arm_saved_state_t *)(void *)get_user_regs(current_thread());
+    uint64_t flags=get_saved_state_reg(caller,0);
+    user_addr_t child_tid=get_saved_state_reg(caller,4);
+    if(flags&0x200000)target->rd_linux_clear_tid=child_tid;
+    if(flags&0x1000000){int32_t tid=proc_getpid(child);
+        /* Child is suspended and owns a native COW map. Linux ignores a bad
+         * CHILD_SETTID address rather than undoing an already-created child. */
+        vm_map_switch_context_t context=vm_map_switch_to(get_task_map(get_threadtask(thread)));
+        (void)copyout(&tid,child_tid,sizeof(tid));vm_map_switch_back(context);}
     set_user_saved_state_reg(state,0,0);
     set_user_saved_state_reg(state,1,get_saved_state_reg(caller,1));
     (void)parent;
@@ -23,9 +36,9 @@ static int64_t rd_linux_process(struct proc *p,arm_saved_state_t *state,uint64_t
     int error=0;int32_t result[2]={0,0};
     if(nr==173)return proc_ppid(p);
     if(nr==220){
-        /* Fork only. Shared-VM/vfork/thread/tid-pointer modes require separate gates. */
-        if(a0!=17 || a1 || a2 || a3 || a4)return -95;
+        if(!rd_linux_fork_flags(a0,a1,a3))return -95;
         struct fork_args args={};error=fork(p,&args,result);
+        if(!error&&(a0&0x100000))(void)copyout(&result[0],a2,sizeof(result[0]));
         return error ? -rd_linux_errno(error) : result[0];
     }
     if(nr==221){

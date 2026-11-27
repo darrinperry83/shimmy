@@ -11,6 +11,27 @@ adds Linux AArch64 read (63) through XNU's native descriptor/tty implementation.
 It preserves the original Arch-loader and visible-console candidates in separate
 output directories. No shim syscall interception is involved.
 
+## Current interactive checkpoint
+
+Kernel `ACDAE487-CE2B-3714-A086-65AFEA0D0660` passes the scripted original Arch
+Bash PTY session and the visible keyboard-to-Bash path. Live checks cover
+`echo ttyinputok`, Backspace editing, Up-arrow history, external `/usr/bin/pwd`,
+stop/mount cleanup, then `echo restartok` in a new session. Hash-bound transcripts
+and fixture identities are in [evidence.json](evidence.json). The shell remains
+running in the disposable VM for manual use.
+
+The native HID server owns the bootstrap service, while a monitor on its own
+serial queue receives keyboard events. A mutex protects the bounded input queue
+between native HID callbacks and the display loop. The live Linux relay disables
+stdin with `fd=-1` while forwarding pending input to the nonblocking PTY master;
+this also avoids an unqualified native `poll(events=0)` pipe case. That Linux
+polling edge still needs an ABI regression/fix before claiming complete ppoll.
+The frontend drains final output before closing so relay failures remain visible.
+
+These are basic interactive PTY console gates. They do not establish caught Linux
+signal frames, Ctrl-C/Ctrl-Z, complete job control, multiple virtual terminals,
+systemd unit boot, networking or physical-Mac driver compatibility.
+
 ## First terminal test
 
 `read_probe.S` is an ordinary static Linux ELF. A native parent creates a PTY,
@@ -42,7 +63,7 @@ transcript using the proven native AppleParavirtDisplay output host. It exports
 while the original Arch Bash 5.3.20-1 runs startup and builtins on real Linux.
 `trace_shell.gdb` reproduces the trace. This is noninteractive coverage only;
 not every observed syscall must succeed, and a number alone does not describe
-its required flags, structure layout or semantics. Bash has not run on XNU yet.
+its required flags, structure layout or semantics. Original Arch Bash now reaches its interactive prompt on the mounts profile; the full command/input gates are recorded separately below.
 
 Next stages, each with Linux reference tests and live XNU checks:
 
@@ -73,3 +94,66 @@ See `evidence.json`. Input is supplied by the test harness; physical keyboard
 input and a running Bash session remain unproven. The bitmap output host does
 not yet interpret terminal control characters such as echoed backspace; this
 visible rendering limitation is separate from the verified canonical input data.
+
+
+## Linux-created PTYs and the Arch installer root
+
+The `--with-linux-mounts` profile now registers native `rddevfs` and `rddevpts`
+filesystems. Linux ptmx allocation creates real XNU PTYs; XNU owns line discipline,
+canonical/raw input, echo, window size, sessions, foreground groups and descriptor
+lifetime. The Linux ioctl boundary converts AArch64 termios/device identities.
+The same device/PTY ELF passes on Linux and the live custom kernel, including
+independent instances, lock/relock, controlling-terminal attachment and `/dev/tty`.
+The initial native read-only transcript result above remains historical evidence.
+
+Build the original Arch interactive-shell fixture and native display/HID frontend:
+
+```sh
+python3 experiments/xnu-linux-abi/terminal/verify_session.py --linux-reference
+python3 experiments/xnu-linux-abi/installer/vm_volume.py --mount
+python3 experiments/xnu-linux-abi/installer/diagnose_vm_tty.py
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --start
+# Stop the live session before running another root/mount diagnostic:
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --stop
+```
+
+The scripted session waits for Bash's prompt, supplies commands through the PTY
+master, checks terminal attachment, an external Arch command, a pipeline and exit
+status, then verifies native mount cleanup. Reports and hash-bound transcripts
+are in `out/terminal`; a Linux reference pass alone never promotes the XNU gate.
+The live frontend checks the expected APFS volume UUID/ownership and kernel UUID.
+It draws a bounded VT/ASCII grid through Apple's display API and sends native HID
+keyboard events to that same Linux PTY session. It has an explicit launch job
+outside LaunchDaemons, so it does not yet establish a persistent init boot profile.
+
+The basic terminal emulator and keyboard mapper pass ASan/UBSan checks. Unicode,
+layout/IME policy, key repeat, caught Linux signal frames, Ctrl-C/Ctrl-Z and full
+foreground/background job control require further implementation and native
+qualification. This console work does not establish systemd unit boot or Linux
+networking. Do not run the root systemd diagnostic while a live console owns its
+runtime mounts.
+
+
+### Standalone Apple HID service in the disposable VM
+
+Apple's stock WindowServer LaunchDaemon owns `com.apple.iohideventsystem`.
+The development console supplies that HID event-server role through Apple's
+native HID framework and owns that one Mach service in its explicit launch job.
+It unloads the disabled WindowServer job before registering the service name.
+It does not run WindowServer or claim its other Mach services.
+
+The native helper carries the HID server/monitor entitlements. Stock AMFI rejects
+an ad hoc binary with these restricted entitlements, so this VM-only experiment
+uses an explicit development policy:
+
+```sh
+python3 experiments/xnu-linux-abi/stage_vm_variant.py mounts --with-vm-agent --with-vm-hid-server
+```
+
+The extra flag adds `amfi_get_out_of_my_way=1` to the disposable VM boot arguments;
+staging without it retains the normal diagnostic policy. The starter refuses to
+run this entitled prototype without that opt-in boot profile. This is a concrete
+signing/security limitation of the current proof, not a production trust model or
+physical-Mac qualification. The helper and root guards reject a physical Mac.
+The real Arch ELF processes still use XNU's native task/VM/PTY operations; the
+native HID frontend changes no Linux application binary.

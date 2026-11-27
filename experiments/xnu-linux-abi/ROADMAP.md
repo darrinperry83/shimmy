@@ -1,5 +1,43 @@
 # Arch userspace on XNU with Apple drivers and Darwin applications
 
+Current console checkpoint (27 November): original Arch interactive Bash now runs
+on Linux-created devpts backed by XNU PTYs on kernel
+`ACDAE487-CE2B-3714-A086-65AFEA0D0660`. Typed keyboard input, Backspace editing,
+readline history, external Arch `pwd`, scripted pipelines/exit status and a fresh
+session after stop/cleanup pass. Apple HID event-server ownership replaces the
+WindowServer HID role; WindowServer remains absent. The VM-only ad hoc HID helper
+requires an explicit relaxed AMFI development boot profile. This does not qualify
+a production trust policy or physical hardware. See [terminal/evidence.json](terminal/evidence.json)
+and [terminal/README.md](terminal/README.md).
+
+Core devtmpfs device dispatch, independent devpts, Linux termios/termios2, native
+fork TID stores, stop/continue wait states and pselect mask restoration pass with
+all earlier regressions. These supersede the older missing-device checkpoints
+below. Complete signal delivery/job control, virtual terminal switching, cgroups,
+full systemd unit boot, networking and installer round trips remain unproven.
+The next integration work is service-owned terminal sessions and the remaining
+systemd runtime contracts. Earlier checkpoints below retain their historical scope.
+
+
+The core PID 1 stage and expanded native filesystem batch are proven. See
+[pid/evidence.json](pid/evidence.json), [mounts/evidence.json](mounts/evidence.json)
+and [installer/evidence.json](installer/evidence.json). On
+`34F18604-CFA8-3DA1-B2E6-980A7EA43371`, real tmpfs, directory operations,
+generic remount flags, live owned-mount reporting, terminal proc self vnode-fd
+links and sysfs CPU views pass together with all earlier regressions.
+
+The selected native case-sensitive APFS volume now contains the pinned full
+installer root. Original systemd creates real proc/sys/run/shm mounts there,
+then exits at missing devtmpfs and cgroup2. The native diagnostic verifies and
+cleans those boundaries; full unit boot remains false.
+
+The complete mount batch remains active in [mounts/BATCH.md](mounts/BATCH.md):
+Linux device/PTY/cgroup backends, full proc/sys views, mount attachment namespaces
+and teardown, bind/move/propagation, lazy detach and fd mount APIs. Full init,
+interactive installer, networking and the installed-root boot round trip remain
+unproven.
+
+
 **Immediate milestone — 27 November 2026:** full systemd init boot into a usable
 Arch Linux ARM installer, then install/reboot into a persistent target root.
 The [installer root and Linux reference](installer/README.md) are prepared and

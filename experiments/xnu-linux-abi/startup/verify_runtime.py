@@ -91,6 +91,25 @@ def verify(name):
         cycles=re.findall(r'^NATIVE_DOMAIN_CYCLE_PASS cycle=([12]) key=([1-9][0-9]*)$',boot,re.M)
         if len(cycles)!=2 or [cycle for cycle,key in cycles]!=['1','2'] or cycles[0][1]==cycles[1][1]:
             raise ValueError('domain admission/restart identities are missing or reused')
+    pid=staged.get('linux_pid_experiment',False)
+    if pid:
+        if boot.count('XNU_PID_IDENTITY_PASS')!=1:
+            raise ValueError('core PID 1 identity fixture did not pass')
+        cycles=re.findall(r'^NATIVE_PID_CYCLE_PASS cycle=([12]) key=([1-9][0-9]*)$',boot,re.M)
+        if len(cycles)!=2 or [cycle for cycle,key in cycles]!=['1','2'] or cycles[0][1]==cycles[1][1]:
+            raise ValueError('PID identity cleanup/restart cycles are missing or reused')
+        attempt=re.search(r'^XNU_PID1_MANAGER_SUPERVISOR_RESULT=(\d+)$',boot,re.M)
+        if not attempt:raise ValueError('PID 1 manager diagnostic has not completed')
+        if 'LINUX_PID1_MANAGER_ENTRY_PASS' not in boot:
+            raise ValueError('PID 1 manager launcher did not reach the Linux entry check')
+    mounts=staged.get('linux_mounts_experiment',False)
+    if mounts:
+        if boot.count('PID1_MANAGER_MOUNT_CLEANUP_PASS')!=1:
+            raise ValueError('PID 1 diagnostic mount cleanup did not complete')
+        for marker in ('LINUX_TMPFS_MOUNT_PASS','LINUX_MOUNT_PATH_BATCH_PASS','LINUX_PROC_VFS_CORE_PASS','LINUX_MOUNT_RUNTIME_BATCH_PASS','LINUX_DEVICE_MOUNT_CORE_PASS','LINUX_DEVPTS_TTY_CORE_PASS','NATIVE_MOUNTS_CONTROL_PASS','NATIVE_TMPFS_PERMISSION_PASS','NATIVE_TMPFS_CONTROL_PASS'):
+            if boot.count(marker)!=1:raise ValueError(f'missing/duplicate mount gate: {marker}')
+        if 'LINUX_MOUNTS_RESULT status=0\n' not in boot:
+            raise ValueError('native mount fixture did not exit zero')
     manager_result=None
     if process:
         diagnostic=re.search(r'^XNU_MANAGER_ATTEMPT_NATIVE_PARENT_RESULT=(\d+)$',boot,re.M)
@@ -105,27 +124,31 @@ def verify(name):
     match=re.fullmatch(r'ARCH_ELF_RESULT child=([1-9][0-9]*) status=0 parent=([1-9][0-9]*)\nARCH_ELF_COMMAND_PASS\n',stdout[len(expected):])
     if not match:raise ValueError('missing successful native-parent result or unexpected stdout')
     if stdout not in boot:raise ValueError('systemd stdout does not match the named boot log')
-    proof=ABI/'out'/('init' if subreaper else 'launch' if launch else 'reactor' if reactor else 'events' if events else 'interp' if interp else 'process' if process else 'paths' if paths else 'startup')/'runtime-proof';proof.mkdir(exist_ok=True)
+    proof=ABI/'out'/('mounts' if mounts else 'pid' if pid else 'init' if subreaper else 'launch' if launch else 'reactor' if reactor else 'events' if events else 'interp' if interp else 'process' if process else 'paths' if paths else 'startup')/'runtime-proof';proof.mkdir(exist_ok=True)
     evidence={}
     logs=[('boot',boot_path),('stdout',stdout_path),('stderr',stderr_path)]+interp_logs+reactor_logs
     if process:logs.append(('manager-attempt',RESULTS/f'{name}-manager-attempt.log'))
+    if pid:logs.append(('pid1-manager',RESULTS/f'{name}-pid1-manager.log'))
+    if mounts:logs.append(('mounts-live',RESULTS/f'{name}-mounts-live.log'))
+    if mounts:logs.append(('mount-errors',RESULTS/f'{name}-mount-errors.log'))
     for label,path in logs:
         frozen=proof/f'{name}-{label}.log';shutil.copy2(path,frozen)
         evidence[label]=dict(path=str(frozen.relative_to(ABI)),sha256=digest(frozen))
     return dict(kernel_uuid=staged['kernel_uuid'],collection_sha256=staged['sha256'],
-        staged_name=name,domain_membership_runtime_pass=bool(domain),subreaper_runtime_pass=bool(subreaper),launch_runtime_pass=bool(launch),reactor_runtime_pass=bool(reactor),arch_sd_event_loop_runtime_pass=bool(reactor),events_runtime_pass=bool(events),interp_runtime_pass=bool(interp),startup_runtime_pass=True,paths_runtime_pass=bool(paths),process_runtime_pass=bool(process),arch_child_exec_runtime_pass=bool(process),systemd_version_runtime_pass=True,
+        staged_name=name,device_mount_core_runtime_pass=bool(mounts),devpts_tty_core_runtime_pass=bool(mounts),full_tty_job_control_pass=False,tmpfs_mount_runtime_pass=bool(mounts),mount_path_runtime_pass=bool(mounts),proc_vfs_core_runtime_pass=bool(mounts),mount_reporting_runtime_pass=bool(mounts),sysfs_core_runtime_pass=bool(mounts),generic_remount_runtime_pass=bool(mounts),complete_mount_api_pass=False,full_mount_batch_pass=False,core_pid_identity_runtime_pass=bool(pid),complete_pid_namespace_pass=False,xnu_full_init_boot_pass=False,domain_membership_runtime_pass=bool(domain),subreaper_runtime_pass=bool(subreaper),launch_runtime_pass=bool(launch),reactor_runtime_pass=bool(reactor),arch_sd_event_loop_runtime_pass=bool(reactor),events_runtime_pass=bool(events),interp_runtime_pass=bool(interp),startup_runtime_pass=True,paths_runtime_pass=bool(paths),process_runtime_pass=bool(process),arch_child_exec_runtime_pass=bool(process),systemd_version_runtime_pass=True,
         native_parent=int(match[2]),linux_child=int(match[1]),
         manager_native_parent_result=manager_result,manager_runtime_pass=False,
+        pid1_manager_supervisor_result=int(attempt[1]) if pid else None,
         systemd_version=expected.splitlines()[0],stderr_present=bool(stderr),
         stderr=stderr,proof_logs=evidence,
-        limits=('Single-thread-per-process fork/exec/wait and systemd --version' if process else 'Single-thread startup and systemd --version only')+'; no PID 1, service-manager, complete filesystem isolation, or physical-driver qualification')
+        limits=('Bounded real Apple tmpfs mount/unmount, metadata, permissions, quotas, shared-file mappings, directory operations, core native proc/sys VFS, live mount reporting, generic remount flags, core device nodes and XNU-backed devpts/termios/controlling terminals; no complete procfs/sysfs device inventory, complete devtmpfs, caught signal frames/full job control, cgroup backend, mount namespace, bind/propagation or filesystem-specific remount options, full unit boot or physical-driver qualification' if mounts else 'Core owned-domain PID 1 identity, single-thread fork/exec/wait and systemd startup diagnostic; no complete PID namespace, init signal semantics, procfs, service-manager boot or physical-driver qualification' if pid else ('Single-thread-per-process fork/exec/wait and systemd --version' if process else 'Single-thread startup and systemd --version only')+'; no PID 1, service-manager, complete filesystem isolation, or physical-driver qualification'))
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('staged_name')
     args=parser.parse_args()
     result=verify(args.staged_name)
-    directory=ABI/'out'/('init' if result['subreaper_runtime_pass'] else 'launch' if result['launch_runtime_pass'] else 'reactor' if result['reactor_runtime_pass'] else 'events' if result['events_runtime_pass'] else 'interp' if result['interp_runtime_pass'] else 'process' if result['process_runtime_pass'] else 'startup')
+    directory=ABI/'out'/('mounts' if result['tmpfs_mount_runtime_pass'] else 'pid' if result['core_pid_identity_runtime_pass'] else 'init' if result['subreaper_runtime_pass'] else 'launch' if result['launch_runtime_pass'] else 'reactor' if result['reactor_runtime_pass'] else 'events' if result['events_runtime_pass'] else 'interp' if result['interp_runtime_pass'] else 'process' if result['process_runtime_pass'] else 'startup')
     (directory/'runtime-verification.json').write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result,indent=2))
 

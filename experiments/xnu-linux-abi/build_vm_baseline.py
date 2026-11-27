@@ -37,6 +37,8 @@ def main():
     parser.add_argument('--with-linux-launch', action='store_true', help='native service launch controls')
     parser.add_argument('--with-linux-subreaper', action='store_true', help='native orphan adoption; not an init domain')
     parser.add_argument('--with-linux-domain', action='store_true', help='owned domain lifetime and boundaries on native IDs')
+    parser.add_argument('--with-linux-mounts', action='store_true', help='native mount observation and Apple tmpfs')
+    parser.add_argument('--with-linux-pid', action='store_true', help='core Linux PID 1 identities over native domains')
     parser.add_argument('--with-linux-reactor', action='store_true', help='native epoll/timerfd/signalfd batch')
     parser.add_argument('--with-linux-events', action='store_true', help='native eventfd counter and bounded ppoll')
     parser.add_argument('--with-linux-interp', action='store_true', help='native direct ELF PT_INTERP execution')
@@ -45,6 +47,10 @@ def main():
     parser.add_argument('--startup-entry-mode', choices=('kdk-bridge','stock'), default='kdk-bridge',
                         help='startup diagnostic: preserve KDK entry with TLS hooks or use stock calls')
     args = parser.parse_args()
+    if args.with_linux_mounts:
+        args.with_linux_pid = True
+    if args.with_linux_pid:
+        args.with_linux_domain = True
     if args.with_linux_domain:
         args.with_linux_subreaper = True
     if args.with_linux_subreaper:
@@ -126,6 +132,10 @@ def main():
         target = target.with_name(target.name + '-subreaper')
     if args.with_linux_domain:
         target = target.with_name(target.name + '-domain')
+    if args.with_linux_pid:
+        target = target.with_name(target.name + '-pid')
+    if args.with_linux_mounts:
+        target = target.with_name(target.name + '-mounts')
     target.mkdir(parents=True, exist_ok=True)
     with (OUT / 'kernel-build.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -181,6 +191,12 @@ def main():
             if args.with_linux_domain:
                 import domain_prepare
                 extra_edits = domain_prepare.overlay(XNU, extra_edits)
+            if args.with_linux_pid:
+                import pid_prepare
+                extra_edits = pid_prepare.overlay(XNU, extra_edits)
+            if args.with_linux_mounts:
+                import mounts_prepare
+                extra_edits = mounts_prepare.overlay(XNU, extra_edits)
             build_source = build_source.replace(b'if (p && rdxnu_linux_probe(state, p))',
                 b'if (p && (rdxnu_linux_dispatch(state, p) || rdxnu_linux_probe(state, p)))')
             build_source = build_source.replace(b'#include \"rdxnu_linux_probe.h\"',
@@ -228,6 +244,8 @@ def main():
         report['linux_launch_experiment'] = args.with_linux_launch
         report['linux_subreaper_experiment'] = args.with_linux_subreaper
         report['linux_domain_experiment'] = args.with_linux_domain
+        report['linux_pid_experiment'] = args.with_linux_pid
+        report['linux_mounts_experiment'] = args.with_linux_mounts
         report['linux_reactor_experiment'] = args.with_linux_reactor
         report['linux_events_experiment'] = args.with_linux_events
         report['linux_interp_experiment'] = args.with_linux_interp

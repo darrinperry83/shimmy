@@ -1,0 +1,86 @@
+{
+  "kernel_uuid": "ACDAE487-CE2B-3714-A086-65AFEA0D0660",
+  "collection_sha256": "b8d1f34ac3cb92377b5ab11db4da8955953eb5877df061cdf4e782eaa7930912",
+  "staged_name": "mounts-acdae487-aba95d33",
+  "device_mount_core_runtime_pass": true,
+  "devpts_tty_core_runtime_pass": true,
+  "full_tty_job_control_pass": false,
+  "tmpfs_mount_runtime_pass": true,
+  "mount_path_runtime_pass": true,
+  "proc_vfs_core_runtime_pass": true,
+  "mount_reporting_runtime_pass": true,
+  "sysfs_core_runtime_pass": true,
+  "generic_remount_runtime_pass": true,
+  "complete_mount_api_pass": false,
+  "full_mount_batch_pass": false,
+  "core_pid_identity_runtime_pass": true,
+  "complete_pid_namespace_pass": false,
+  "xnu_full_init_boot_pass": false,
+  "domain_membership_runtime_pass": true,
+  "subreaper_runtime_pass": true,
+  "launch_runtime_pass": true,
+  "reactor_runtime_pass": true,
+  "arch_sd_event_loop_runtime_pass": true,
+  "events_runtime_pass": true,
+  "interp_runtime_pass": true,
+  "startup_runtime_pass": true,
+  "paths_runtime_pass": true,
+  "process_runtime_pass": true,
+  "arch_child_exec_runtime_pass": true,
+  "systemd_version_runtime_pass": true,
+  "native_parent": 1027,
+  "linux_child": 1028,
+  "manager_native_parent_result": 1,
+  "manager_runtime_pass": false,
+  "pid1_manager_supervisor_result": 124,
+  "systemd_version": "systemd 262 (262.2-1-arch)",
+  "stderr_present": false,
+  "stderr": "",
+  "proof_logs": {
+    "boot": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-boot.log",
+      "sha256": "4522ab3558fc0308fc15e2788ad3a5d3cb299218f7656cfdaac7c788350a2b19"
+    },
+    "stdout": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-stdout.log",
+      "sha256": "cac505e3e2dfd9b1a67d70553e254209d628e1c0e43c9baebbf655f12403413d"
+    },
+    "stderr": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "interp": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-interp.log",
+      "sha256": "b9201f90e6efc2f9bf3060a09819694cf861e5226c407548a026d535cc591c4c"
+    },
+    "interp-stderr": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-interp-stderr.log",
+      "sha256": "ba338deec5d8b7843a7f561fbe026977fed2fbfbab933df6a0294bae318540d0"
+    },
+    "sd-event": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-sd-event.log",
+      "sha256": "f2919f33c564ab499da62bee4d8f91ab1aa9e66c65d50c9f4a6af98a00152db8"
+    },
+    "sd-event-stderr": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-sd-event-stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "manager-attempt": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-manager-attempt.log",
+      "sha256": "22e6f9b0229138a5311747ae05ddd189502eedbaa4747e4ad786a0954b193928"
+    },
+    "pid1-manager": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-pid1-manager.log",
+      "sha256": "5168e0204499e97fb5fe31559091aa507b2a265f6fcb75c53b071160a8bf0346"
+    },
+    "mounts-live": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-mounts-live.log",
+      "sha256": "f6be34c44f55ca16b5b8231c3e387a40a3b549f6a11d898784ba4c0dbebb297d"
+    },
+    "mount-errors": {
+      "path": "out/mounts/runtime-proof/mounts-acdae487-aba95d33-mount-errors.log",
+      "sha256": "95754425a2338e61a05ec98ee61481fbfa70577ce7b95eee6e4d9a67fe34bc17"
+    }
+  },
+  "limits": "Bounded real Apple tmpfs mount/unmount, metadata, permissions, quotas, shared-file mappings, directory operations, core native proc/sys VFS, live mount reporting, generic remount flags, core device nodes and XNU-backed devpts/termios/controlling terminals; no complete procfs/sysfs device inventory, complete devtmpfs, caught signal frames/full job control, cgroup backend, mount namespace, bind/propagation or filesystem-specific remount options, full unit boot or physical-driver qualification"
+}

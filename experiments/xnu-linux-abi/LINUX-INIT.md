@@ -1,10 +1,42 @@
 # Native Linux init domain on XNU
 
-The immediate kernel milestone for full Arch init boot is a coherent Linux init
-domain. The current XNU tests retain native process identities; systemd is not
-PID 1 and its manager startup guard is still expected to reject that context.
-Owned membership/lifetime now has native proof. Linux PID namespace identity and
-full systemd init boot remain unimplemented.
+The core Linux PID 1 view now passes on XNU kernel
+`ADDD7F80-494C-317A-8776-5A4A220DFC5C`, staged as
+`pid-addd7f80-f3dc8c51`. The owned leader reports PID/TID/session/group 1 and
+parent 0; other members retain native allocated IDs. This maps identities at
+Linux interfaces while XNU remains authoritative for tasks, scheduling,
+parentage and wait status. Darwin identities stay unchanged. The original full
+init lifecycle ELF passes, including live/zombie adoption, nested subreapers,
+waitid/WNOWAIT/wait4, signal metadata, leader-death cleanup and fresh restart.
+The native supervisor also proves rejection of the real leader PID alias and a
+live same-UID process in another domain. All earlier regression gates pass.
+Evidence: [pid/evidence.json](pid/evidence.json).
+
+The new opt-in `--with-linux-pid` profile layers on domain ownership. Admission
+requires a childless private native session/group leader. Target operations hold
+native proc references and check membership; native session rules constrain
+process groups. Identity dispatch performs no additional domain lookup for
+ordinary read/write/mmap syscalls. No second PID allocator or task table is
+introduced. Complete PID namespaces, procfs, group signals, caught signal frames
+and full Linux init signal immunity remain unfinished. Leader signal delivery
+currently supports signal 0 and safely ignored/blocked signals; unsupported
+semantics return an error.
+
+The original Arch systemd now starts in system mode with Linux PID 1 in the
+small interpreter fixture root. It reports unsupported mount-point detection
+for `/proc`, `/sys` and `/dev`, then freezes; the native diagnostic supervisor
+terminates it after 20 seconds. This is a startup diagnostic, not a service-unit
+or installer boot. The next filesystem work must implement real mount identity
+and required runtime views, starting from this recorded failure.
+
+```sh
+python3 experiments/xnu-linux-abi/pid/verify.py --linux-reference
+python3 experiments/xnu-linux-abi/build_vm_baseline.py --no-lto --no-bti --with-linux-pid
+python3 experiments/xnu-linux-abi/link_vm_baseline.py --no-lto --no-bti --with-linux-pid
+python3 experiments/xnu-linux-abi/stage_vm_variant.py pid
+# Install the named stage in the disposable VM, boot, then:
+python3 experiments/xnu-linux-abi/startup/verify_runtime.py <staged-name>
+```
 
 The first isolated implementation step is `--with-linux-subreaper`, layered on
 the launch checkpoint. It adds Linux `PR_SET_CHILD_SUBREAPER` and
@@ -82,7 +114,7 @@ released at actual native reap and fork-construction failure. Shadow exec procs
 share their logical process's unique ID and do not create or destroy bindings;
 failed exec therefore leaves the original membership intact.
 
-This checkpoint retains native process IDs. The domain leader reports parent 0;
+The earlier domain-only checkpoint retains native process IDs. The domain leader reports parent 0;
 it does not report Linux PID 1. Positive-PID signal targeting checks membership
 while holding the native proc reference. Domain session/group/prlimit selectors
 reject outside targets; other-member queries remain explicitly unsupported

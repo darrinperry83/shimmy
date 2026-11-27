@@ -5,20 +5,28 @@ into a usable installer on the XNU Linux personality. Individual syscall tests,
 a callback loop, a tiny service target or an exported package root do not satisfy
 that target. They remain regressions and preparation steps.
 
-The immediate installation layout is a directory on the existing macOS Data
-volume. The installer root and installed Arch root have separate paths.
-XNU binds the selected directory as the Linux domain's root. Preserve
-numeric ownership and modes, and use actual XNU credentials/VFS enforcement.
-There is a concrete constraint on a plain directory: `check_directory.py` found
-64 filename collision candidates in the pinned archive, including ASCII pairs
-`usr/include/linux/netfilter/xt_CONNMARK.h` and `xt_connmark.h`, and distinct
-xtables libraries. A plain case-insensitive APFS directory cannot preserve this
-root. Keeping storage on the existing partition is still possible using a
-case-sensitive filesystem image stored there and mounted at the chosen root
-directory; a case-sensitive APFS volume in the same container is another option.
-Neither storage mechanism is implemented or selected by this preflight. Do not
-extract the full archive over a case-insensitive directory and silently lose
-files. Reproduce with `python3 experiments/xnu-linux-abi/installer/check_directory.py`.
+The selected persistent-storage design is a **native case-sensitive APFS volume
+inside the existing macOS APFS container**, mounted at the chosen Arch root
+location. It shares container free space with macOS and does not require a new
+partition or a filesystem image. The installer/recovery root and installed Arch
+root retain separate paths. No volume has been created or populated by this
+selection. Ordinary package updates remain in-place pacman transactions.
+
+The archive preflight found 64 ASCII case-colliding filename pairs, so a plain
+directory on case-insensitive Data cannot preserve this package root. Reproduce
+with `python3 experiments/xnu-linux-abi/installer/check_directory.py`. That
+preflight is archive evidence; the selected APFS storage still needs a native
+round-trip test for names, modes, numeric ownership, symlinks and hard links.
+Linux ACL/xattr/capability behavior needs separate ABI qualification.
+
+The installer must persist the APFS volume UUID and expected container identity.
+Boot/recovery must mount that exact volume, verify its case-sensitive format and
+actual mount identity at the root path, then bind the selected root to the Linux
+domain. A missing, wrong, or unmounted volume must stop root deployment/boot;
+never fall back to the directory underneath its mountpoint. The same check must
+protect reinstall operations, which must identify the Arch target separately
+from macOS System/Data/Preboot/Recovery volumes. This is a design requirement,
+not an implemented boot or installation gate.
 
 The usable milestone requires all of: full native systemd unit boot, interactive
 console input and job control, working network/DNS/HTTPS, a verified package
@@ -99,3 +107,47 @@ Those exit actions are absent from the installer archive.
 No Linux reference result promotes the native XNU, console-input, networking or
 installation gates. Root files are managed on writable storage; the separate
 XNU/Apple boot environment remains governed by [UPDATE-POLICY.md](../UPDATE-POLICY.md).
+
+
+## Disposable VM APFS root
+
+`vm_volume.py` verifies the development VM, its VirtIO Data device and the pinned
+Data/container UUID pair before preparing storage. `--create` creates a native
+case-sensitive APFS volume in that same container; it does not repartition the
+VM disk. The recorded volume UUID must be mounted at `/Library/RDXNU/arch-root`,
+with ownership enabled. Default operation verifies only; `--mount` explicitly
+mounts the recorded volume at that path. An absent/wrong volume is an error,
+including when only the underlying Data directory exists. Native case-distinct
+inode checks and an unmounted-target rejection have passed in the disposable VM.
+These tools are fixture-specific and reject a physical Mac.
+
+`prepare_vm_root.py` extracts the pinned installer archive only onto that verified
+volume. It validates the shared archive digest in the VM, checks the required
+file hashes and numeric owners/modes, and checks the 172-package database. Its
+intent record rejects an unreviewed partial deployment. `diagnose_vm_root.py`
+adds only the separately hashed diagnostic launcher and runs original systemd
+with a bounded native supervisor. It records entry, exit and mount cleanup
+separately from unit-boot success. The three tools share a process lock.
+
+```sh
+python3 experiments/xnu-linux-abi/installer/vm_volume.py --create
+# After a VM reboot, explicitly restore the recorded mount if necessary:
+python3 experiments/xnu-linux-abi/installer/vm_volume.py --mount
+python3 experiments/xnu-linux-abi/installer/prepare_vm_root.py
+python3 experiments/xnu-linux-abi/installer/diagnose_vm_root.py
+```
+
+Deployment on native APFS is not an installer-boot or installation-round-trip
+pass. Device filesystems, cgroups, mount isolation, the full unit graph, console
+input and networking still require their native qualification. Ordinary Arch
+updates remain pacman package transactions; this archive supplies the live and
+recovery/reinstallation environment.
+
+
+The core device/PTY backend is now implemented and natively exercised by the
+mounts profile. For the separate original Arch Bash PTY and native display/HID
+session, see [../terminal/README.md](../terminal/README.md). Run the scripted
+`diagnose_vm_tty.py` gate before starting the live console. The diagnostic tools
+reject a running live console so that a second test cannot tear down its mounts.
+Full systemd/installer boot, cgroup2, networking and complete job control remain
+separate qualification gates.

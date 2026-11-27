@@ -1,0 +1,172 @@
+{
+  "objective": "Core Linux PID 1 identity over owned native XNU domains",
+  "linux_reference": {
+    "linux_elf_sha256": "a8a151f37ed9e4f0eec25eb883dc0178f1e68f3f2ea8ecb45c7ee1399468bf25",
+    "native_supervisor_sha256": "299a0a1ad49b21e5d551c2a89f87c82c4a16a8b277fbb34fff5adc666d7ba03d",
+    "native_manager_supervisor_sha256": "0dbeb5a3115091be78ec6014ada1b26c9adcca87093d4dcb9ac92eb67c5c0b60",
+    "init_lifecycle_elf_sha256": "585f3c23c640de182cf2ecf3ed0075349994d0d31f1daa0efa62dfef8af21375",
+    "core_pid_identity_pass": false,
+    "complete_pid_namespace_pass": false,
+    "xnu_full_init_boot_pass": false,
+    "scope": "Core PID 1 identity and original init lifecycle ELF. Linux reference uses unavailable alias/outside PIDs; native supervisor supplies real native alias and same-UID external-domain target. No procfs or complete init signal semantics qualification.",
+    "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
+    "reference": [
+      {
+        "mode": "normal",
+        "exit_status": 0,
+        "output": "LINUX_PID_IDENTITY_PASS\nLINUX_INIT_LIFECYCLE_PASS\n",
+        "container_stopped": true,
+        "oom_killed": false
+      },
+      {
+        "mode": "ordinary",
+        "exit_status": 180,
+        "output": "PID_CHECK SC(172,0,0,0,0)==1&&SC(173,0,0,0,0)==0\n",
+        "container_stopped": true,
+        "oom_killed": false
+      },
+      {
+        "mode": "init-death",
+        "exit_status": 0,
+        "output": "LINUX_PID_IDENTITY_PASS\nLINUX_INIT_EXIT_WITH_LIVE_CHILD\n",
+        "container_stopped": true,
+        "oom_killed": false
+      }
+    ]
+  },
+  "native_pid": {
+    "kernel_uuid": "ADDD7F80-494C-317A-8776-5A4A220DFC5C",
+    "collection_sha256": "7ec80df19a570fa704991eed13d29ff7957ea9a50e2c47d13064297ac8add09c",
+    "staged_name": "pid-addd7f80-f3dc8c51",
+    "core_pid_identity_runtime_pass": true,
+    "complete_pid_namespace_pass": false,
+    "xnu_full_init_boot_pass": false,
+    "domain_membership_runtime_pass": true,
+    "subreaper_runtime_pass": true,
+    "launch_runtime_pass": true,
+    "reactor_runtime_pass": true,
+    "arch_sd_event_loop_runtime_pass": true,
+    "events_runtime_pass": true,
+    "interp_runtime_pass": true,
+    "startup_runtime_pass": true,
+    "paths_runtime_pass": true,
+    "process_runtime_pass": true,
+    "arch_child_exec_runtime_pass": true,
+    "systemd_version_runtime_pass": true,
+    "native_parent": 927,
+    "linux_child": 928,
+    "manager_native_parent_result": 1,
+    "manager_runtime_pass": false,
+    "pid1_manager_supervisor_result": 124,
+    "systemd_version": "systemd 262 (262.2-1-arch)",
+    "stderr_present": false,
+    "stderr": "",
+    "proof_logs": {
+      "boot": {
+        "path": "out/pid/runtime-proof/pid-addd7f80-f3dc8c51-boot.log",
+        "sha256": "0b4ce70b9cd842f680ff0d0659b6bde3f139f3e0ce8844fd9a6aea4e2ba43516"
+      },
+      "stdout": {
+        "path": "out/pid/runtime-proof/pid-addd7f80-f3dc8c51-stdout.log",
+        "sha256": "b90622e8084292bcf882295e2589d90c6591a63bc10d2d65fecdc06883d5ff87"
+      },
+      "stderr": {
+        "path": "out/pid/runtime-proof/pid-addd7f80-f3dc8c51-stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "interp": {
+        "path": "out/pid/runtime-proof/pid-addd7f80-f3dc8c51-interp.log",
+        "sha256": "b9201f90e6efc2f9bf3060a09819694cf861e5226c407548a026d535cc591c4c"
+      },
+      "interp-stderr": {
+        "path": "out/pid/runtime-proof/pid-addd7f80-f3dc8c51-interp-stderr.log",
+        "sha256": "ba338deec5d8b7843a7f561fbe026977fed2fbfbab933df6a0294bae318540d0"
+      },
+      "sd-event": {
+        "path": "out/pid/runtime-proof/pid-addd7f80-f3dc8c51-sd-event.log",
+        "sha256": "3b7ffe823234e94aab9692d9debf1db9bf2be0153d0b6f08d284b9b02e5676c0"
+      },
+      "sd-event-stderr": {
+        "path": "out/pid/runtime-proof/pid-addd7f80-f3dc8c51-sd-event-stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "manager-attempt": {
+        "path": "out/pid/runtime-proof/pid-addd7f80-f3dc8c51-manager-attempt.log",
+        "sha256": "8c387ac84a4d0f42526756e9ef6db214ea19203fc4717975acb18e60485b2188"
+      },
+      "pid1-manager": {
+        "path": "out/pid/runtime-proof/pid-addd7f80-f3dc8c51-pid1-manager.log",
+        "sha256": "6ac5aff953788eb38e3e5730111bb4815fa0f51a91d555f0518171fe87caa85d"
+      }
+    },
+    "limits": "Core owned-domain PID 1 identity, single-thread fork/exec/wait and systemd startup diagnostic; no complete PID namespace, init signal semantics, procfs, service-manager boot or physical-driver qualification"
+  },
+  "kernel_sha256": "24caf86bc441fc6bdd5c7f0b571f799e69bf29a2671f0e76827d8498f733f5d8",
+  "source_restored": true,
+  "compiled_overlay_count": 30,
+  "assembly_offsets": {
+    "control_definitions": 336,
+    "existing_definitions_unchanged": true,
+    "native_thread_size": "1696"
+  },
+  "exact_control_driver_uuids": true,
+  "source_sha256": {
+    "pid/dispatch.inc": "4582c58a7966822e6984a299fdae906d5a2b3359c4b76efb4da3181a5a1711b5",
+    "pid/manager.c": "fa688d38d9c3cfde81f11dfc752fce3fa20d700f470b4cb057bf4b497b50c536",
+    "pid/native.inc": "ca4db3321ad9fedc12682ceb44f6d9bb3cc3978977eee2899cff6043323e2ad4",
+    "pid/probe.c": "93b540ad57e160cdb36169932a6442ffa906272cf24f395d31a944fa3c1eba4c",
+    "pid/run.c": "f624baef5cf7e519827740851287f6da60127ed3758c8cedb8ffa1e0d1852836",
+    "pid/verify.py": "c80d24394177fe91ffcfeca9ad8e6e6d5219f192d7a45c4d76d473c8bdca575c",
+    "pid_prepare.py": "8c22c7d0af5a78630c4f8b7ab3dfa6d4686bed69bf3b701dc6669ecf7f9fd3be"
+  },
+  "compiled_overlay_sha256": {
+    "bsd/kern/kern_exec.c": "0800d9e982a8b9373262a5d03346b5d8acb44c1937bd6bac83734eb805e1f2b0",
+    "bsd/kern/kern_fork.c": "b2987c607970e4625d348bf567a9bc2d520ea35be832cee8e692314fcf8b20e7",
+    "bsd/sys/proc_internal.h": "390652f03c6f1fea018b4a0231f00b8b5bda39b62ee285479bfd2f9a21f62725",
+    "bsd/kern/rdxnu_elf_plan.h": "6179ed2ec315f8e215ea79285a2de56060dc43091588577691f1894ff4f00428",
+    "bsd/kern/rdxnu_linux_exec.h": "eb3bc3449d41ff172d457f0b29c3f67735bcd596979f2786f64e9fd2e0782ae6",
+    "osfmk/console/video_console.c": "97a88233315edb1c82be9ffc4c63458c4b5751a8b593b58f5a0c16985059d1c1",
+    "bsd/kern/kern_mman.c": "4482bcef867679b030d0c521c54e6c99ef75ad32f7e8148b520b8f6e1baada04",
+    "bsd/kern/kern_descrip.c": "7068d79b3a99261da02c82877cc49c66d9f33e2417babf70ec530b52d44f0ad0",
+    "bsd/vfs/vfs_syscalls.c": "2e44425fcf4687b55595d49d1b9ddde81944c245dc2f82ad63e0703886276ec1",
+    "bsd/kern/rdxnu_linux_stat.h": "e652b1151cfacbacf2e9d3f5d62f4000eaa165ae75997872e2f3287740793e67",
+    "bsd/vfs/rdxnu_linux_stat.h": "e652b1151cfacbacf2e9d3f5d62f4000eaa165ae75997872e2f3287740793e67",
+    "bsd/kern/kern_exit.c": "cd315e443ad6e3510cf1852547c194160c13a4fa455b1a9c4ab12c32ef5c648f",
+    "bsd/sys/resourcevar.h": "1c8390e42ecc05834d73fb2b4436af13b9aff86c7e5e0c2a0af1c61f85334fda",
+    "bsd/sys/user.h": "5c1c4f0f14fe2ad55cf073fe68e137451f4326a21426c7c28d3a63b4e445d4ec",
+    "osfmk/arm64/genassym.c": "a58d32b559b81b7d7a4421bf29d2465aca0ec125ffcb09736a5c87c8bd1f83cc",
+    "osfmk/conf/files.arm64": "1d0c6a5aa6c3b3d825605123b8d7282710724f21c31e0a3c87c234698dbb95ba",
+    "makedefs/MakeInc.def": "fb2036284f689edb88006d5e293aa955b97d164e597f772d2ade4f5b5e2e9fae",
+    "osfmk/arm64/rdxnu_linux_entry.s": "8a0a820bb2466ad174da83bb528354803565f7677b0f15e18ad905e692ae17de",
+    "bsd/kern/rdxnu_linux_machine.inc": "4cbcb5bea86b20c4bcd738d3e8574680c92202c575e96fe4639ec94967957722",
+    "bsd/kern/rdxnu_linux_state.h": "de1df0326d3bb757f13cd6d197ee457e52fd555f6be8d49b91901892aabe8a9a",
+    "bsd/kern/rdxnu_linux_statx.h": "8f15282d8c3881bd127f9c658146225e9b614fc48d3287b04d5f24f395df1fd7",
+    "bsd/vfs/rdxnu_linux_statx.h": "8f15282d8c3881bd127f9c658146225e9b614fc48d3287b04d5f24f395df1fd7",
+    "bsd/kern/rdxnu_interp_image.h": "7f2e1e71bf0758655a5884799852d1b444bfef687626fdbe0e57c967f64363f1",
+    "bsd/sys/file_internal.h": "ec235045612a75e9c7de7e6ac85e9c4436b298cb821e5ff896ed25577f6f7a78",
+    "bsd/sys/event_private.h": "1b9283a3c113704f42d417b22b73cc787f4adb22600a8dca6e1e408fb4ada2c6",
+    "bsd/kern/kern_event.c": "fcef0bb4003c151acc9c524530cedb93e990087c934b520f6e1792541ef9cffb",
+    "bsd/kern/sys_generic.c": "0b5bd5ab9facf375adfe9c0f2e0f513a712276ac67b55743c8a9d5be3b504ff9",
+    "bsd/kern/kern_proc.c": "c255309cd35653e370934d1740e9b7cca25a30dcc6a4cad5fca3cae15424309b",
+    "bsd/kern/kern_sig.c": "7c0e48ccdb7d567ad47b0dd1f98c43f11b85b38c7a6b3c3f602ae7a07b4683a5",
+    "bsd/kern/kern_resource.c": "ba41e02d8b509c2c33f18997c7bf589828f6e10a9e8e01b116b34ad00dcf8b88"
+  },
+  "manager_diagnostic": {
+    "entry_pid": 1,
+    "parent_pid": 0,
+    "root": "Existing small interpreter fixture, not the complete installer root",
+    "observed_errors": [
+      "Failed to determine whether /proc is a mount point: Operation not supported",
+      "Failed to determine whether /sys is a mount point: Operation not supported",
+      "Failed to determine whether /dev is a mount point: Operation not supported",
+      "Freezing execution."
+    ],
+    "supervisor_timeout": 124,
+    "next_step": "Trace and implement truthful mount detection, then required runtime filesystems; do not fabricate mounted proc/sys/dev or boot-complete markers"
+  },
+  "complete_pid_namespace_pass": false,
+  "xnu_full_init_boot_pass": false,
+  "installer_boot_pass": false,
+  "interactive_shell_pass": false,
+  "networking_pass": false
+}

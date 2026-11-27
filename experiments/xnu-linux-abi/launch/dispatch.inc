@@ -25,8 +25,8 @@ static int64_t rd_linux_launch(struct proc *p,arm_saved_state_t *state,uint64_t 
     else if(nr==164){if(!a1)return -14;error=rd_linux_prlimit(p,0,(unsigned)a0,a1,0);}
     else if(nr==261)error=rd_linux_prlimit(p,(int)a0,(unsigned)a1,a2,a3);
     else if(nr==260){
-        if(a2&~1ULL)return -95; /* Exited children, optional WNOHANG. */
-        struct wait4_nocancel_args args={.pid=(int)a0,.status=a1,.options=(a2&1)?WNOHANG:0,.rusage=a3};
+        if(a2&~0xbULL)return -95;
+        struct wait4_nocancel_args args={.pid=(int)a0,.status=a1,.options=((a2&1)?WNOHANG:0)|((a2&2)?WUNTRACED:0)|((a2&8)?WCONTINUED:0),.rusage=a3};
         error=wait4_nocancel(p,&args,&result);
     }else return -38;
     if(error==ERESTART)error=EINTR;
