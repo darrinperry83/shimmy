@@ -69,7 +69,7 @@ def main():
     for pkg in ('base','filesystem','systemd','bash','pacman','arch-install-scripts'):
         if not any(line.startswith(pkg+' ') for line in packages.splitlines()):raise RuntimeError(f'missing package {pkg}')
     archive=directory/'rootfs.tar.gz';temporary=directory/'rootfs.partial.tar.gz';raw=directory/'rootfs.partial.tar'
-    excludes=['dev','proc','sys','run','tmp','root','home','var/log/*',
+    excludes=['.dockerenv','.dockerinit','dev','proc','sys','run','tmp','root','home','var/log/*',
               'var/cache/pacman/pkg/*','etc/hosts','etc/hostname','etc/resolv.conf']
     command=['docker','run','--rm','--network','none',image,'tar','--sort=name','--numeric-owner',
              '--acls','--xattrs','--one-file-system','-C','/']
@@ -97,6 +97,7 @@ def main():
         for member in tar:
             path=member.name.removeprefix('./');count+=1
             if path.startswith('/') or '..' in Path(path).parts:raise RuntimeError('unsafe archive member')
+            if path in ('.dockerenv','.dockerinit','run/.containerenv'):raise RuntimeError('container build marker leaked into root archive: '+path)
             if path.startswith('var/lib/pacman/local/') and path.endswith('/desc'):package_records+=1
             if path.startswith('usr/lib/systemd/system/') and member.isfile():unit_count+=1
             if path in wanted:

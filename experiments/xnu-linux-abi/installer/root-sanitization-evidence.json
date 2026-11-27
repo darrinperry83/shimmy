@@ -1,0 +1,46 @@
+{
+  "kernel_uuid": "B1D9965F-8EFF-371E-A885-1F00868A49F0",
+  "root": {
+    "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
+    "container_uuid": "25CC0491-F8C9-4ADF-A689-B3A54F02B5BC",
+    "mountpoint": "/Library/RDXNU/arch-root",
+    "archive_sha256": "647f73a696cfd7a0c364303ee383ba22a92dea1e0db0c95e5c4b0a636cc181ae",
+    "state": "deployed",
+    "full_init_boot_pass": false,
+    "installer_pass": false,
+    "required_files_verified": 20,
+    "package_database_count": 172,
+    "native_apfs_root_deployed": true,
+    "container_build_markers_absent": true,
+    "removed_container_build_markers": [
+      ".dockerenv"
+    ]
+  },
+  "diagnostic": {
+    "kernel_uuid": "B1D9965F-8EFF-371E-A885-1F00868A49F0",
+    "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
+    "archive_sha256": "647f73a696cfd7a0c364303ee383ba22a92dea1e0db0c95e5c4b0a636cc181ae",
+    "fixture_sha256": {
+      "/Library/RDXNU/arch-root/usr/bin/pid-probe": "a8a151f37ed9e4f0eec25eb883dc0178f1e68f3f2ea8ecb45c7ee1399468bf25",
+      "/Library/RDXNU-P0/fullroot-manager-run": "7e883980c9935d6066561e86f2ece21a16971de438598ec0d5901af748eeca76"
+    },
+    "supervisor_status": 124,
+    "linux_entry_reached": true,
+    "diagnostic_cleanup_pass": true,
+    "stdout_sha256": "29b44b14a31fc8c330d1c2dc1b191a77d7b27c51d847855897eb4809a3087322",
+    "stderr_sha256": "92ee0ff945e3d44c2b8876a727e1c926c758287d692b34951f835b0274c3564c",
+    "full_init_boot_pass": false,
+    "installer_pass": false,
+    "scope": "Bounded original systemd attempt; diagnostic process identity/lifecycle and runtime filesystem failures only. No unit-boot success inferred from entry or timeout.",
+    "console_capture_requested": true,
+    "native_console_reopen_observed": false,
+    "observed_runtime_mounts": {
+      "/sys": "rdsysfs",
+      "/proc": "rdprocfs",
+      "/dev": "rddevfs"
+    },
+    "native_runtime_mount_subset_pass": false
+  },
+  "full_init_boot_pass": false,
+  "note": "Known empty Docker build marker removed from verified VM root; package files remain verified; uncontained systemd now requires missing /proc/cmdline"
+}

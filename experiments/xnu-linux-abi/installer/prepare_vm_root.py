@@ -2,11 +2,22 @@
 """Deploy the pinned live installer root to the UUID-verified disposable VM volume."""
 import hashlib,json,shutil
 from pathlib import Path
-from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock
+from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock,ensure_root_idle
 OUT=ABI/'out/installer'
 RECORD=OUT/'vm-root.json'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+def sanitize_build_markers(volume):
+    """Remove only known empty build sentinels, never follow an archive symlink."""
+    ensure_root_idle();verify(volume,container());removed=[]
+    for relative in ('.dockerenv','.dockerinit','run/.containerenv'):
+        path=TARGET+'/'+relative
+        metadata=rpc('/bin/sh','-c','if [ -e "$1" ] || [ -L "$1" ]; then /usr/bin/stat -f "%HT %z %u %g" "$1"; else echo absent; fi','sh',path).decode().strip()
+        if metadata=='absent':continue
+        if metadata!='Regular File 0 0 0':raise ValueError('unexpected build marker metadata; refusing removal: '+relative+' '+metadata)
+        verify(volume,container());rpc('/bin/rm','--',path);removed.append(relative)
+    return removed
 def main():
+    ensure_root_idle()
     volume=json.loads(MANIFEST.read_text());verify(volume,container())
     if not volume.get('case_probe_pass'):raise ValueError('case-sensitive volume probe required')
     artifact=json.loads((Path(__file__).parent/'evidence.json').read_text())['root_artifact']
@@ -38,7 +49,8 @@ def main():
     entries=rpc('/bin/ls','-1',TARGET+'/var/lib/pacman/local').decode().splitlines()
     packages=[name for name in entries if name!='ALPM_DB_VERSION']
     if len(packages)!=artifact['package_count']:raise ValueError('package database count mismatch')
-    record=json.loads(RECORD.read_text());record.update(required_files_verified=len(artifact['required_files']),package_database_count=len(packages),native_apfs_root_deployed=True)
+    removed=sanitize_build_markers(volume)
+    record=json.loads(RECORD.read_text());record.update(required_files_verified=len(artifact['required_files']),package_database_count=len(packages),native_apfs_root_deployed=True,container_build_markers_absent=True,removed_container_build_markers=sorted(set(record.get('removed_container_build_markers',[])+removed)))
     RECORD.write_text(json.dumps(record,indent=2)+'\n');print(json.dumps(record,indent=2))
 if __name__=='__main__':
     with volume_lock():main()
