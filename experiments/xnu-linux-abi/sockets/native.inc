@@ -17,6 +17,15 @@ static int rd_sock_close(struct fileglob *fg,vfs_context_t ctx)
  if(*link)*link=s->next;lck_spin_unlock(&rd_sock_lock);
  fg->fg_ops=&socketops;int error=socketops.fo_close(fg,ctx);kfree_type(struct rd_sock,s);os_atomic_dec(&rd_sock_live,relaxed);return error;
 }
+/* Darwin reports a datagram peer close as a queued reset. Linux keeps an
+ * empty receive queue usable, including blocking receives after peer exit. */
+bool rd_linux_socket_peer_reset(struct socket *so,int error)
+{
+ if(so->so_type!=SOCK_DGRAM||error!=ECONNRESET)return false;
+ bool owned=false;lck_spin_lock(&rd_sock_lock);
+ for(struct rd_sock *s=rd_socks[rd_sock_hash(so)];s;s=s->next)if(s->socket==so){owned=true;break;}
+ lck_spin_unlock(&rd_sock_lock);return owned;
+}
 /* Called with native Unix socket locks, after native control internalization.
  * Credentials are stamped at send time, never recovered from sender pathnames. */
 int rd_linux_socket_credentials(struct socket *receiver,proc_t sender,struct mbuf **control)
@@ -30,7 +39,7 @@ int rd_linux_socket_credentials(struct socket *receiver,proc_t sender,struct mbu
  struct mbuf *message=sbcreatecontrol((caddr_t)&cred,sizeof(cred),SCM_CREDS,SOL_SOCKET);if(!message)return ENOBUFS;
  message->m_next=*control;*control=message;return 0;
 }
-static int rd_sock_create(proc_t p,int family,uint32_t type,int protocol,int *result)
+static int rd_sock_prepare(proc_t p,int family,uint32_t type,int protocol,struct fileproc **out_fp,int *out_fd,struct rd_sock **out_socket)
 {
  if(family!=1)return EAFNOSUPPORT;
  if(type&~0x8080fU)return EINVAL;
@@ -49,8 +58,37 @@ static int rd_sock_create(proc_t p,int family,uint32_t type,int protocol,int *re
  fp->fp_glob->fg_ops=&s->ops;fp->fp_glob->fg_flag=FREAD|FWRITE;fp_set_data(fp,so);
  if(type&0x80000)fp->fp_flags|=FP_CLOEXEC;
  if(type&0x800){fp->fp_glob->fg_flag|=FNONBLOCK;socket_lock(so,1);so->so_state|=SS_NBIO;socket_unlock(so,1);}
- unsigned bucket=rd_sock_hash(so);lck_spin_lock(&rd_sock_lock);s->next=rd_socks[bucket];rd_socks[bucket]=s;lck_spin_unlock(&rd_sock_lock);
- os_atomic_inc(&rd_sock_live,relaxed);proc_fdlock(p);procfdtbl_releasefd(p,fd,NULL);fp_drop(p,fd,fp,1);proc_fdunlock(p);*result=fd;return 0;
+ *out_fp=fp;*out_fd=fd;*out_socket=s;return 0;
+}
+static void rd_sock_register(struct rd_sock *s)
+{
+ unsigned bucket=rd_sock_hash(s->socket);lck_spin_lock(&rd_sock_lock);s->next=rd_socks[bucket];rd_socks[bucket]=s;lck_spin_unlock(&rd_sock_lock);
+ os_atomic_inc(&rd_sock_live,relaxed);
+}
+static void rd_sock_abort(proc_t p,struct fileproc *fp,int fd,struct rd_sock *s)
+{
+ /* Still reserved and unpublished: fp_free does not call fo_close. */
+ fp_free(p,fd,fp);(void)soclose(s->socket);kfree_type(struct rd_sock,s);
+}
+static int rd_sock_create(proc_t p,int family,uint32_t type,int protocol,int *result)
+{
+ struct fileproc *fp=NULL;struct rd_sock *s=NULL;int fd=-1;
+ int error=rd_sock_prepare(p,family,type,protocol,&fp,&fd,&s);if(error)return error;
+ rd_sock_register(s);proc_fdlock(p);procfdtbl_releasefd(p,fd,NULL);fp_drop(p,fd,fp,1);proc_fdunlock(p);*result=fd;return 0;
+}
+static int rd_sock_pair(proc_t p,int family,uint32_t type,int protocol,user_addr_t address)
+{
+ struct fileproc *fp[2]={NULL,NULL};struct rd_sock *s[2]={NULL,NULL};int fds[2]={-1,-1};
+ int error=rd_sock_prepare(p,family,type,protocol,&fp[0],&fds[0],&s[0]);if(error)return error;
+ error=rd_sock_prepare(p,family,type,protocol,&fp[1],&fds[1],&s[1]);if(error)goto bad;
+ error=soconnect2(s[0]->socket,s[1]->socket);if(!error)error=soconnect2(s[1]->socket,s[0]->socket);
+ if(!error)error=copyout(fds,address,sizeof(fds));if(error)goto bad;
+ rd_sock_register(s[0]);rd_sock_register(s[1]);
+ /* Both endpoints, their descriptor flags and native connection are complete
+  * before either becomes visible in the caller's descriptor table. */
+ proc_fdlock(p);for(unsigned i=0;i<2;i++){procfdtbl_releasefd(p,fds[i],NULL);fp_drop(p,fds[i],fp[i],1);}proc_fdunlock(p);return 0;
+bad:
+ for(unsigned i=0;i<2;i++)if(fp[i])rd_sock_abort(p,fp[i],fds[i],s[i]);return error;
 }
 static int rd_sock_address(user_addr_t address,uint64_t length,struct sockaddr_un *out)
 {
@@ -103,7 +141,10 @@ static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,struct
   if(native_flags&MSG_TRUNC)msg->flags|=0x20;
   if(msg->name&&length_address)error=rd_sock_name(from,msg->name,length_address);
   /* Kernel-stamped credentials are the only accepted control in this batch. */
-  for(struct mbuf *m=control;!error&&m;m=m->m_next){
+  bool passcred=false;lck_spin_lock(&rd_sock_lock);
+  for(struct rd_sock *entry=rd_socks[rd_sock_hash(so)];entry;entry=entry->next)if(entry->socket==so){passcred=entry->passcred;break;}
+  lck_spin_unlock(&rd_sock_lock);
+  for(struct mbuf *m=passcred?control:NULL;!error&&m;m=m->m_next){
    if(m->m_len<(int)sizeof(struct cmsghdr)){error=EIO;break;}
    struct cmsghdr *c=mtod(m,struct cmsghdr *);
    if(c->cmsg_level!=SOL_SOCKET||c->cmsg_type!=SCM_CREDS||c->cmsg_len!=CMSG_LEN(12)){error=ENOTSUP;break;}
@@ -121,7 +162,8 @@ static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,struct
 int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
 {
  int error=0,result=0;if(nr==198){error=rd_sock_create(p,(int)a[0],(uint32_t)a[1],(int)a[2],&result);return error?-rd_linux_socket_errno(error):result;}
- if(nr==199||nr==201||nr==202)return -95;
+ if(nr==199){error=rd_sock_pair(p,(int)a[0],(uint32_t)a[1],(int)a[2],a[3]);return error?-rd_linux_socket_errno(error):0;}
+ if(nr==201||nr==202)return -95;
  struct fileproc *fp=NULL;error=fp_get_ftype(p,(int)a[0],DTYPE_SOCKET,ENOTSOCK,&fp);if(error)return -rd_linux_socket_errno(error);
  struct socket *so=fp_get_data(fp);if(fp->fp_glob->fg_ops->fo_close!=rd_sock_close){fp_drop(p,(int)a[0],fp,0);return -95;}
  struct rd_sock *s=__DECONST(struct rd_sock *,fp->fp_glob->fg_ops);int64_t value=0;

@@ -20,7 +20,7 @@ def main():
  report=dict(linux_elf_sha256=digest(OUT/'sockets-probe'),constraints_elf_sha256=digest(OUT/'sockets-constraints'),native_supervisor_sha256=digest(OUT/'sockets-run'),linux_reference_pass=False,xnu_runtime_pass=False)
  if args.linux_reference:
   log=run(['docker','run','--rm','--privileged','--network','none','-v',f'{HERE.parent}:/work:ro',IMAGE,'sh','-c','cc -O2 -Wall -Wextra -Werror /work/sockets/run.c -o /tmp/sockets-run && /tmp/sockets-run /work/out/sockets/sockets-probe && /tmp/sockets-run /work/out/sockets/sockets-probe nonroot'])
-  if log.count('LINUX_UNIX_DATAGRAM_CORE_PASS\n')!=2 or log.count('NATIVE_SOCKET_CONTROL_PASS\n')!=2:raise ValueError(log)
+  if log.count('NATIVE_DATAGRAM_PEER_CLOSE_CONTROL_PASS\n')!=2 or log.count('LINUX_UNIX_DATAGRAM_PAIR_PASS\n')!=2 or log.count('LINUX_UNIX_DATAGRAM_CORE_PASS\n')!=2 or log.count('NATIVE_SOCKET_CONTROL_PASS\n')!=2:raise ValueError(log)
   (OUT/'linux-reference.log').write_text(log);report.update(linux_reference_pass=True,linux_image=IMAGE,linux_reference_log_sha256=digest(OUT/'linux-reference.log'))
  (OUT/'verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
 if __name__=='__main__':main()

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <sys/mount.h>
 #ifndef __linux__
@@ -48,6 +49,15 @@ int main(int argc,char **argv)
 {
  if((argc!=2&&argc!=3)||geteuid()||(argc==3&&strcmp(argv[2],"nonroot")))return 2;
  setvbuf(stdout,NULL,_IONBF,0);
+ int control_pair[2];if(socketpair(AF_UNIX,SOCK_DGRAM,0,control_pair))return 2;
+ close(control_pair[1]);char byte;errno=0;ssize_t peer_result=recv(control_pair[0],&byte,1,MSG_DONTWAIT);int peer_error=errno;close(control_pair[0]);
+#ifdef __linux__
+ if(peer_result!=-1||peer_error!=EAGAIN)return 2;
+#else
+ if(peer_result!=-1||peer_error!=ECONNRESET)return 2;
+#endif
+ puts("NATIVE_DATAGRAM_PEER_CLOSE_CONTROL_PASS");
+
  atexit(cleanup);signal(SIGALRM,timeout);alarm(20);
  char template[]="/var/tmp/rdxnu-sockets-XXXXXX";char *root=mkdtemp(template);if(!root)return 2;
  if(chmod(root,0777))return 2;

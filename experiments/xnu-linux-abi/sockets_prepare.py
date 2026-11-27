@@ -23,11 +23,12 @@ def overlay(root,edits):
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/kern/uipc_syscalls.c');edits[p]=(before,s.encode()+b'\n'+(HERE/'sockets/native.inc').read_bytes())
  p,before,s=read('bsd/kern/uipc_usrreq.c')
- s=replace_once(s,'static int\nuipc_send(', 'int rd_linux_socket_credentials(struct socket *,proc_t,struct mbuf **);\nstatic int\nuipc_send(')
+ s=replace_once(s,'static int\nuipc_send(', 'bool rd_linux_socket_peer_reset(struct socket *,int);\nint rd_linux_socket_credentials(struct socket *,proc_t,struct mbuf **);\nstatic int\nuipc_send(')
  anchor='\t\tif (sbappendaddr(&so2->so_rcv, from, m, control, &error)) {'
  s=replace_once(s,anchor,'''        error=rd_linux_socket_credentials(so2,p,&control);
         if(error){if(so!=so2)socket_unlock(so2,1);if(nam)unp_disconnect(unp);break;}
 '''+anchor)
+ s=replace_once(s,'\tso->so_error = (u_short)errno;', '\tif(!rd_linux_socket_peer_reset(so,errno))so->so_error = (u_short)errno;')
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/kern/kern_event.c')
  s=replace_once(s,'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY)error=ENOTSUP;', 'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_SOCKET)error=ENOTSUP;')

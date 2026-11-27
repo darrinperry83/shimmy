@@ -24,11 +24,13 @@ def main():
  limits=subprocess.run([str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80','/Library/RDXNU-P0/sockets-run','/Library/RDXNU-P0/sockets-constraints'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30) if result.returncode==0 else subprocess.CompletedProcess([],125,b'',b'SOCKET_CONSTRAINTS_SKIPPED_AFTER_CORE_FAILURE\n')
  nonroot=subprocess.run([str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80','/Library/RDXNU-P0/sockets-run','/Library/RDXNU-P0/sockets-probe','nonroot'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30) if result.returncode==0 and limits.returncode==0 else subprocess.CompletedProcess([],125,b'',b'SOCKETS_NONROOT_SKIPPED_AFTER_FAILURE\n')
  stdout=OUT/'vm-stdout.log';stderr=OUT/'vm-stderr.log';stdout.write_bytes(result.stdout+limits.stdout+nonroot.stdout);stderr.write_bytes(result.stderr+limits.stderr+nonroot.stderr)
+ native_control=all(part.returncode==0 and part.stdout.count(b'NATIVE_DATAGRAM_PEER_CLOSE_CONTROL_PASS\n')==1 for part in (result,limits,nonroot))
+ pair_pass=all(part.returncode==0 and part.stdout.count(b'LINUX_UNIX_DATAGRAM_PAIR_PASS\n')==1 for part in (result,limits,nonroot))
  passed=result.returncode==0 and result.stdout.count(b'LINUX_UNIX_DATAGRAM_CORE_PASS\n')==1 and result.stdout.count(b'NATIVE_SOCKET_CONTROL_PASS\n')==1
  boundary=limits.returncode==0 and limits.stdout.count(b'LINUX_UNIX_DATAGRAM_CORE_PASS\n')==1 and limits.stdout.count(b'XNU_SOCKET_BOUNDARIES_PASS\n')==1
  unprivileged=nonroot.returncode==0 and nonroot.stdout.count(b'LINUX_UNIX_DATAGRAM_CORE_PASS\n')==1 and nonroot.stdout.count(b'NATIVE_SOCKET_CONTROL_PASS\n')==1
  live=int(rpc('/usr/sbin/sysctl','-n','kern.rdxnu_socket_live')) if passed and boundary and unprivileged else None
- report=dict(nonroot_status=nonroot.returncode,xnu_unprivileged_datagram_pass=unprivileged,native_socket_live_after_cleanup=live,kernel_uuid=uuid,fixture=fixture,source_audit=source,supervisor_status=result.returncode,constraints_status=limits.returncode,xnu_unix_datagram_core_pass=passed,xnu_sockets_constraints_pass=boundary,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),full_process_abi_pass=False,full_init_boot_pass=False)
+ report=dict(native_darwin_peer_close_control_pass=native_control,xnu_datagram_pair_core_pass=pair_pass,nonroot_status=nonroot.returncode,xnu_unprivileged_datagram_pass=unprivileged,native_socket_live_after_cleanup=live,kernel_uuid=uuid,fixture=fixture,source_audit=source,supervisor_status=result.returncode,constraints_status=limits.returncode,xnu_unix_datagram_core_pass=passed,xnu_sockets_constraints_pass=boundary,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),full_process_abi_pass=False,full_init_boot_pass=False)
  (OUT/'runtime-verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(stdout.read_text());print(stderr.read_text())
- if not (passed and boundary and unprivileged and live==0):raise SystemExit(1)
+ if not (passed and boundary and unprivileged and pair_pass and native_control and live==0):raise SystemExit(1)
 if __name__=='__main__':main()

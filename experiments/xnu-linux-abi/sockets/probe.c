@@ -8,8 +8,29 @@ struct iov {void *base;U size;};
 struct msg {void *name;unsigned namelen,pad;struct iov *iov;U count;void *control;U capacity;unsigned flags,pad2;};
 struct control {U length;int level,type,pid;unsigned uid,gid,pad;};
 struct event {unsigned events,pad;U data;};
+static void trace_value(long n)
+{char bytes[32];unsigned used=0;U v=n<0?0-(U)n:(U)n;do{bytes[used++]=(char)('0'+v%10);v/=10;}while(v);if(n<0)bytes[used++]='-';for(unsigned i=0;i<used/2;i++){char t=bytes[i];bytes[i]=bytes[used-i-1];bytes[used-i-1]=t;}bytes[used++]='\n';S(64,2,bytes,used,0,0,0);}
+static int pair_probe(void)
+{
+ long slot=S(56,-100,"/probe",0,0,0,0);CHECK(slot>=0&&S(57,slot,0,0,0,0,0)==0);
+ CHECK(S(199,1,0x80802,0,(void *)1,0,0)==-14);
+ long reused=S(56,-100,"/probe",0,0,0,0);CHECK(reused==slot&&S(57,reused,0,0,0,0,0)==0);
+ int pair[2]={-1,-1};CHECK(S(199,1,0x80802,0,pair,0,0)==0&&pair[0]>=0&&pair[1]>=0&&pair[0]!=pair[1]);
+ for(unsigned i=0;i<2;i++)CHECK(S(25,pair[i],1,0,0,0,0)==1&&(S(25,pair[i],3,0,0,0,0)&0x800));
+ int on=1;CHECK(S(208,pair[0],1,16,&on,4,0)==0);
+ long child=S(220,17,0,0,0,0,0);CHECK(child>=0);
+ if(!child){CHECK(S(57,pair[0],0,0,0,0,0)==0);CHECK(S(206,pair[1],0,0,0,0,0)==0);CHECK(S(64,pair[1],"PAIR",4,0,0,0)==4);CHECK(S(57,pair[1],0,0,0,0,0)==0);S(94,37,0,0,0,0,0);return 202;}
+ CHECK(S(57,pair[1],0,0,0,0,0)==0);int status=0;CHECK(S(260,child,&status,0,0,0,0)==child&&status==(37<<8));
+ char data[16]={0};struct iov iov={data,sizeof(data)};struct control control={0};struct msg message={0,0,0,&iov,1,&control,sizeof(control),0,0};
+ unsigned uid=(unsigned)S(174,0,0,0,0,0,0),gid=(unsigned)S(176,0,0,0,0,0,0);
+ CHECK(S(212,pair[0],&message,0,0,0,0)==0&&control.pid==child&&control.uid==uid&&control.gid==gid&&control.length==28);
+ message.capacity=sizeof(control);CHECK(S(212,pair[0],&message,0,0,0,0)==4&&data[0]=='P'&&data[3]=='R'&&control.pid==child);
+ message.capacity=sizeof(control);long empty=S(212,pair[0],&message,0x40,0,0,0);if(empty!=-11)trace_value(empty);CHECK(empty==-11);CHECK(S(57,pair[0],0,0,0,0,0)==0);
+ static const char pass[]="LINUX_UNIX_DATAGRAM_PAIR_PASS\n";CHECK(S(64,1,pass,sizeof(pass)-1,0,0,0)==sizeof(pass)-1);return 0;
+}
 static int main_probe(void)
 {
+ CHECK(pair_probe()==0);
  unsigned own_uid=(unsigned)S(174,0,0,0,0,0,0),own_gid=(unsigned)S(176,0,0,0,0,0,0);
  struct addr address={1,"/notify"};int on=1;long fd=S(198,1,0x80802,0,0,0,0);CHECK(fd>=0);
  CHECK(S(25,fd,1,0,0,0,0)==1);CHECK((S(25,fd,3,0,0,0,0)&0x800)!=0);
@@ -35,7 +56,9 @@ static int main_probe(void)
  struct event event={0};CHECK(S(22,ep,&event,1,1000,0,0)==1&&(event.events&1)&&event.data==0x12345678);
  char data[16]={0};struct iov parts[2]={{data,1},{data+1,15}};struct control control={0};struct msg message={0,0,0,parts,2,&control,sizeof(control),0,0};
  CHECK(S(212,fd,&message,2,0,0,0)==4&&data[0]=='O'&&data[3]=='!'&&control.length==28&&control.level==1&&control.type==2&&control.pid==child&&control.uid==own_uid&&control.gid==own_gid&&message.capacity==32&&message.flags==0);
- message.capacity=sizeof(control);CHECK(S(212,fd,&message,0,0,0,0)==4&&control.pid==child);
+ on=0;CHECK(S(208,fd,1,16,&on,4,0)==0);control.length=0xfeed;
+ message.capacity=sizeof(control);CHECK(S(212,fd,&message,0,0,0,0)==4&&message.capacity==0&&control.length==0xfeed);
+ on=1;CHECK(S(208,fd,1,16,&on,4,0)==0);
  message.capacity=sizeof(control);CHECK(S(212,fd,&message,0,0,0,0)==4&&data[0]=='T'&&data[2]=='O'&&control.pid==child);
  parts[0].size=1;parts[1].size=1;message.capacity=8;control.length=0xfeed;
  CHECK(S(212,fd,&message,0,0,0,0)==2&&(message.flags&0x28)==0x28&&message.capacity==0&&control.length==0xfeed);

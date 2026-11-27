@@ -1,7 +1,7 @@
 # Native Unix datagram sockets
 
 This batch implements Linux AF_UNIX/SOCK_DGRAM creation, pathname bind/connect,
-name queries, byte/scatter-gather sends and receives, shutdown, core integer
+datagram socketpairs, name queries, byte/scatter-gather sends and receives, shutdown, core integer
 socket options and SO_PASSCRED. XNU owns socket/fileglob lifetimes, Unix path
 lookup, credentials, socket buffers, blocking, wakeups and kqueue readiness.
 Linux epoll attaches to the native socket filter. No userspace broker or private
@@ -27,9 +27,14 @@ gather IO, sender identity after sender exit, peeking, payload/control truncatio
 and nonblocking empty reads. The core runs with root and unprivileged native
 credentials. A separate native-only ELF checks explicit unsupported boundaries.
 Runtime evidence is accepted only for an audited live kernel and matching ELF
-hashes. `kern.rdxnu_socket_live` must return to zero after cleanup.
+hashes. The pair tests additionally check failed-copyout descriptor slot reuse,
+atomic descriptor flags, zero-length messages, native write delivery and fork
+ownership. Receive-side SO_PASSCRED toggling is compared with Linux. Linux-owned datagrams
+suppress Darwin's peer-close reset so an empty nonblocking receive remains
+EAGAIN; a native supervisor control requires Darwin's ECONNRESET to remain intact.
+`kern.rdxnu_socket_live` must return to zero after cleanup.
 
-This does not qualify stream/seqpacket sockets, socketpair, abstract names,
+This does not qualify stream/seqpacket sockets, abstract names,
 SCM_RIGHTS, explicit credential messages, Internet/netlink transports, full Linux
 socket-buffer sizing, MSG_TRUNC input semantics, concurrent option changes,
 queue exhaustion or the full socket/networking ABI. Native pathname capacity
