@@ -149,4 +149,5 @@ def overlay(root,edits):
     import selfsignal_prepare
     import vfork_prepare
     import pidfd_prepare
-    return pidfd_prepare.overlay(root,vfork_prepare.overlay(root,selfsignal_prepare.overlay(root,ambient_prepare.overlay(root,sockets_prepare.overlay(root,lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits))))))))
+    import fdcleanup_prepare
+    return fdcleanup_prepare.overlay(root,pidfd_prepare.overlay(root,vfork_prepare.overlay(root,selfsignal_prepare.overlay(root,ambient_prepare.overlay(root,sockets_prepare.overlay(root,lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits)))))))))
