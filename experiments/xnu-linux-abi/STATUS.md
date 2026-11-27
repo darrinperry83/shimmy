@@ -1,5 +1,15 @@
 # Status — current checkpoint 28 November 2026
 
+Kernel `91F59AC7-4D3A-322B-AD24-1E03B68756D8` additionally passes native
+parent-death signal delivery, fork reset, ordinary exec preservation, clearing,
+default SIGKILL termination, and pending-mask queries including signals 16/64.
+All earlier regressions and Arch job control pass; live native domain and memfd
+counts return to zero. Original systemd takes its unsupported-mount-namespace
+fallback and reaches unit discovery. Notification socket creation is now fatal;
+generator helpers also report a missing PID-reference operation. Full init remains
+false. See [lifecycle/evidence.json](lifecycle/evidence.json) and
+[lifecycle/README.md](lifecycle/README.md).
+
 Kernel `1680BFEB-EE0F-3C4B-B032-4A72BEF582AE` passes anonymous native tmpfs
 serialization files, native positioned I/O and enforced descriptor-shared seals,
 including fork ownership and unprivileged creation after bootstrap initialization.

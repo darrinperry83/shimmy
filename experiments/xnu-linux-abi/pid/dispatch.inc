@@ -9,7 +9,7 @@ static bool rd_linux_pid_dispatch(struct proc *p,arm_saved_state_t *state,uint64
     if(nr==173){*value=rd_linux_pid_parent(p);return true;}
     if(nr==96){rd_linux_machine_set_clear_tid(current_thread(),a0);*value=rd_linux_pid_public(p,proc_getpid(p));return true;}
     if(nr==220){
-        if(!rd_linux_fork_flags(a0,a1,a3)){*value=-95;return true;}
+        if(!rd_linux_fork_flags(a0,a1,a3)){*value=(a0&0x20000)?-22:-95;return true;}
         if(rd_linux_domain_closing(p)){*value=-3;return true;}
         struct fork_args args={};error=fork(p,&args,result);
         if(!error){result[0]=rd_linux_pid_public(p,result[0]);

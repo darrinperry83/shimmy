@@ -139,4 +139,5 @@ def overlay(root,edits):
     edits[path]=(before,data+b'\n'+(HERE/'mounts/sysinfo.inc').read_bytes())
     import inotify_prepare
     import memfd_prepare
-    return memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits))
+    import lifecycle_prepare
+    return lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits)))

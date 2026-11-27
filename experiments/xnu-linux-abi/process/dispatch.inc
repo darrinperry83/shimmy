@@ -36,7 +36,7 @@ static int64_t rd_linux_process(struct proc *p,arm_saved_state_t *state,uint64_t
     int error=0;int32_t result[2]={0,0};
     if(nr==173)return proc_ppid(p);
     if(nr==220){
-        if(!rd_linux_fork_flags(a0,a1,a3))return -95;
+        if(!rd_linux_fork_flags(a0,a1,a3))return (a0&0x20000)?-22:-95;
         struct fork_args args={};error=fork(p,&args,result);
         if(!error&&(a0&0x100000))(void)copyout(&result[0],a2,sizeof(result[0]));
         return error ? -rd_linux_errno(error) : result[0];
