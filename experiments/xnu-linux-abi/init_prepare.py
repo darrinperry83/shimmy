@@ -9,8 +9,8 @@ def overlay(root, edits):
     root = Path(root)
     path = root / 'bsd/kern/rdxnu_linux_state.h'
     before, data = edits[path]
-    text = replace_once(data.decode(), '    uint64_t heap_base, heap_current;',
-                        '    uint64_t heap_base, heap_current;\n    uint32_t child_subreaper;')
+    text = replace_once(data.decode(), '    struct rd_linux_mm_state *mm;',
+                        '    struct rd_linux_mm_state *mm;\n    uint32_t child_subreaper;')
     text += '\nuint32_t rd_linux_subreaper_get(struct proc *);\nint rd_linux_subreaper_set(struct proc *,uint32_t);\n'
     edits[path] = (before, text.encode())
 
@@ -41,8 +41,8 @@ int rd_linux_subreaper_set(struct proc *p,uint32_t value)
     before, data = edits[path]
     text = replace_once(data.decode(), '    rd_linux_state_free(p);\n    uint64_t mask=0;',
                         '    uint32_t subreaper=rd_linux_subreaper_get(p);\n    rd_linux_state_free(p);\n    uint64_t mask=0;')
-    text = replace_once(text, '        s->heap_base = s->heap_current = base;',
-                        '        s->heap_base = s->heap_current = base;\n        s->child_subreaper=subreaper;')
+    text = replace_once(text, '        s->mm->base = s->mm->current = base;',
+                        '        s->mm->base = s->mm->current = base;\n        s->child_subreaper=subreaper;')
     text = replace_once(text, '    if (nr==167 && (a0==15 || a0==16)) {', '''    if (nr==167 && a0==36) {
         int error=rd_linux_subreaper_set(p,a1!=0);
         return error?-rd_linux_errno(error):0;

@@ -14,7 +14,7 @@ def overlay(root,edits):
     s=replace_once(s,'    else if(nr==279||','    else if(nr==136){int error=rd_linux_pending(p,get_saved_state_reg(state,0),get_saved_state_reg(state,1));value=error?-rd_linux_errno(error):0;}\n    else if(nr==167&&(get_saved_state_reg(state,0)==1||get_saved_state_reg(state,0)==2))value=rd_linux_lifecycle(p,state);\n    else if(nr==279||')
     edits[path]=(before,s.encode())
     path,before,s=read('bsd/kern/rdxnu_linux_state.h')
-    s=replace_once(s,'    uint64_t heap_base, heap_current;', '    uint64_t heap_base, heap_current;\n    uint32_t pdeath_signal;uint64_t pdeath_parent;')
+    s=replace_once(s,'    struct rd_linux_mm_state *mm;', '    struct rd_linux_mm_state *mm;\n    uint32_t pdeath_signal;uint64_t pdeath_parent;')
     s+='\nbool rd_linux_pdeath_deliver_locked(struct proc *,struct proc *);\nvoid rd_linux_pdeath_reparent(struct proc *,struct proc *);\n'
     edits[path]=(before,s.encode())
     path,before,s=read('bsd/kern/kern_sig.c')

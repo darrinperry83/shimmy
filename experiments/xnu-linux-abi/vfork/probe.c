@@ -89,11 +89,30 @@ static int check(const char *program,int mode){
  printf("VFORK_CASE mode=%d status=%d elapsed_ns=%llu error=%d\n",mode,status,(unsigned long long)elapsed,failed);
  return failed;
 }
+static int cow_control(void){
+ volatile unsigned long *mapping=mmap(NULL,SIZE,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+ if(mapping==MAP_FAILED)return 30;
+ uintptr_t initial=(uintptr_t)syscall(SYS_brk,0);
+ long pid=syscall(SYS_clone,17,0,0,0,0);
+ if(pid<0)return 31;
+ if(!pid){
+  if((uintptr_t)syscall(SYS_brk,0)!=initial)syscall(SYS_exit,32);
+  if((uintptr_t)syscall(SYS_brk,initial+SIZE)!=initial+SIZE)syscall(SYS_exit,33);
+  *mapping=MAGIC;syscall(SYS_exit,37);__builtin_trap();
+ }
+ int status=0;if(waitpid((pid_t)pid,&status,0)!=pid||!WIFEXITED(status)||WEXITSTATUS(status)!=37)return 34;
+ if(*mapping||(uintptr_t)syscall(SYS_brk,0)!=initial)return 35;
+ if((uintptr_t)syscall(SYS_brk,initial+SIZE)!=initial+SIZE)return 36;
+ if((uintptr_t)syscall(SYS_brk,initial)!=initial)return 38;
+ munmap((void *)mapping,SIZE);puts("LINUX_MM_COW_BOOKKEEPING_PASS");return 0;
+}
 int main(int argc,char **argv){
  if(argc==3&&!strcmp(argv[1],"exec-child")){
   char token=0;if(read(atoi(argv[2]),&token,1)!=1||token!=42)return 26;
   return 42;
  }
+ int control=cow_control();if(control)return control;
+ if(argc==2&&!strcmp(argv[1],"mm-only"))return 0;
  for(int mode=0;mode<4;mode++){int error=check(argv[0],mode);if(error)return error;}
  puts("LINUX_VFORK_SHARED_VM_PASS");return 0;
 }

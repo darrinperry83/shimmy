@@ -9,10 +9,27 @@ const uint64_t rd_linux_uthread_tail_offset = offsetof(struct uthread, rd_linux_
 
 static LCK_GRP_DECLARE(rd_linux_heap_group, "rdxnu_linux_heap");
 
+static uint64_t rd_linux_mm_live;
+SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_linux_mm_live,CTLFLAG_RD,&rd_linux_mm_live,"Live Linux VM bookkeeping objects");
+static struct rd_linux_mm_state *rd_linux_mm_new(void)
+{
+    struct rd_linux_mm_state *mm=kalloc_type(struct rd_linux_mm_state,Z_WAITOK|Z_ZERO|Z_NOFAIL);
+    lck_mtx_init(&mm->lock,&rd_linux_heap_group,LCK_ATTR_NULL);
+    os_ref_init(&mm->refs,NULL);os_atomic_inc(&rd_linux_mm_live,relaxed);
+    return mm;
+}
+static void rd_linux_mm_release(struct rd_linux_mm_state *mm)
+{
+    if(!mm||os_ref_release(&mm->refs))return;
+    lck_mtx_destroy(&mm->lock,&rd_linux_heap_group);
+    kfree_type(struct rd_linux_mm_state,mm);os_atomic_dec(&rd_linux_mm_live,relaxed);
+}
+
 static struct rd_linux_proc_state *rd_linux_state_new(void)
 {
     struct rd_linux_proc_state *s = kalloc_type(struct rd_linux_proc_state, Z_WAITOK | Z_ZERO | Z_NOFAIL);
     lck_mtx_init(&s->heap_lock, &rd_linux_heap_group, LCK_ATTR_NULL);
+    s->mm=rd_linux_mm_new();
     return s;
 }
 void rd_linux_state_free(struct proc *p)
@@ -20,6 +37,7 @@ void rd_linux_state_free(struct proc *p)
     struct rd_linux_proc_state *s = p->p_stats->ps_rd_linux;
     if (!s) return;
     p->p_stats->ps_rd_linux = NULL;
+    rd_linux_mm_release(s->mm);
     lck_mtx_destroy(&s->heap_lock, &rd_linux_heap_group);
     kfree_type(struct rd_linux_proc_state,s);
 }
@@ -29,7 +47,9 @@ void rd_linux_state_fork(struct proc *parent, struct proc *child)
     if (!old) return;
     struct rd_linux_proc_state *s = rd_linux_state_new();
     lck_mtx_lock(&old->heap_lock);
-    s->heap_base = old->heap_base; s->heap_current = old->heap_current;
+    lck_mtx_lock(&old->mm->lock);
+    s->mm->base=old->mm->base;s->mm->current=old->mm->current;
+    lck_mtx_unlock(&old->mm->lock);
     s->signal_trampoline=old->signal_trampoline;
     memcpy(s->signal_restorer,old->signal_restorer,sizeof(s->signal_restorer));
     memcpy(s->signal_flags,old->signal_flags,sizeof(s->signal_flags));
@@ -75,7 +95,7 @@ static void rd_linux_state_exec(struct proc *p, thread_t thread, bool linux, uin
     uint64_t mask=0;
     if (linux) {
         struct rd_linux_proc_state *s = rd_linux_state_new();
-        s->heap_base = s->heap_current = base;
+        s->mm->base = s->mm->current = base;
         p->p_stats->ps_rd_linux = s;
         struct uthread *ut = get_bsdthread_info(thread);
         mask=rd_linux_mask_from_native(ut->uu_sigmask);
@@ -88,10 +108,11 @@ static int64_t rd_linux_brk(struct proc *p, uint64_t want)
 {
     struct rd_linux_proc_state *s = p->p_stats->ps_rd_linux;
     if (!s) return 0;
-    lck_mtx_lock(&s->heap_lock);
-    uint64_t old = s->heap_current;
-    if (!want || want < s->heap_base || want > INT64_MAX - RD_ELF_PAGE) goto out;
-    if (want - s->heap_base > proc_limitgetcur(p,RLIMIT_DATA)) goto out;
+    struct rd_linux_mm_state *mm=s->mm;
+    lck_mtx_lock(&mm->lock);
+    uint64_t old = mm->current;
+    if (!want || want < mm->base || want > INT64_MAX - RD_ELF_PAGE) goto out;
+    if (want - mm->base > proc_limitgetcur(p,RLIMIT_DATA)) goto out;
     uint64_t before = (old + RD_ELF_PAGE - 1) & ~(RD_ELF_PAGE-1);
     uint64_t after = (want + RD_ELF_PAGE - 1) & ~(RD_ELF_PAGE-1);
     vm_map_t map = get_task_map(proc_task(p));
@@ -102,10 +123,10 @@ static int64_t rd_linux_brk(struct proc *p, uint64_t want)
     } else if (after < before) {
         kr = mach_vm_deallocate(map,after,before-after);
     }
-    if (kr == KERN_SUCCESS) s->heap_current = want;
+    if (kr == KERN_SUCCESS) mm->current = want;
 out:
-    old = s->heap_current;
-    lck_mtx_unlock(&s->heap_lock);
+    old = mm->current;
+    lck_mtx_unlock(&mm->lock);
     return old; /* Linux brk failure returns the old break, not -errno. */
 }
 

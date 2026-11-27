@@ -34,7 +34,7 @@ def overlay(root,edits):
     edits[path]=(before,s.encode())
     path=root/'bsd/kern/rdxnu_linux_state.h';before,data=edits[path];s=data.decode()
     s=replace_once(s,'struct rd_linux_proc_state {', 'struct rd_signal_meta {uint32_t pid,uid;int32_t code,status;};\n#define RD_LINUX_SIGNAL_QUEUE_MAX 128\nstruct rd_queued_signal {uint32_t signal;struct rd_signal_meta meta;};\nstruct rd_linux_proc_state {')
-    s=replace_once(s,'    uint64_t heap_base, heap_current;','    uint64_t heap_base, heap_current;\n    struct rd_signal_meta signals[32];\n    uint32_t queued_count;uint64_t queued_fallback;\n    struct rd_queued_signal queued[RD_LINUX_SIGNAL_QUEUE_MAX];')
+    s=replace_once(s,'    struct rd_linux_mm_state *mm;','    struct rd_linux_mm_state *mm;\n    struct rd_signal_meta signals[32];\n    uint32_t queued_count;uint64_t queued_fallback;\n    struct rd_queued_signal queued[RD_LINUX_SIGNAL_QUEUE_MAX];')
     s+='\nint rd_linux_queue_signal(struct proc *,struct proc *,unsigned);\nint rd_linux_signal_mask_set(struct proc *,uint64_t,bool);\nvoid rd_linux_signal_exec_transfer(struct proc *,struct proc *);\nstruct rd_linux_proc_state *rd_signal_state_detach(struct proc *);\nvoid rd_signal_state_assign(struct proc *,struct rd_linux_proc_state *);\n'
     edits[path]=(before,s.encode())
     path=root/'bsd/sys/file_internal.h';before,data=edits[path];s=data.decode().replace('DTYPE_RDXNU_EVENTFD = 12 /*','DTYPE_RDXNU_EVENTFD = 12, /*')

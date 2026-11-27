@@ -1,0 +1,27 @@
+{
+  "kernel_uuid": "4D6484CC-D3EF-3154-833F-F343CCDBA248",
+  "collection_sha256": "937c158d02c3ff367736787b454e8f9d0646b3e47e3372f54ea2d57e6d9215b5",
+  "source_audit_pass": true,
+  "native_offsets_unchanged": true,
+  "linux_reference_pass": true,
+  "fixture": {
+    "linux_reference_pass": true,
+    "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
+    "linux_elf_sha256": "6112a6c0cf76c760ab702aa82fefdd81712d3955570d58cba5294427f7c1a227",
+    "native_supervisor_sha256": "3bb99a46ae524281b25c46acc8c9b1927f00e73af8cfd23e9a11e8b899867a22",
+    "native_runtime_pass": false
+  },
+  "root_and_nonroot_mm_pass": true,
+  "native_cow_control_pass": true,
+  "cleanup_counts": {
+    "kern.rdxnu_linux_domains_live": 0,
+    "kern.rdxnu_memfd_live": 0,
+    "kern.rdxnu_socket_live": 0,
+    "kern.rdxnu_linux_mm_live": 0
+  },
+  "manager_wait_status": 9,
+  "qualification_directory": "out/qualification/1795804080981926000",
+  "contracts_pass": true,
+  "shared_vm_clone_pass": false,
+  "full_init_boot_pass": false
+}

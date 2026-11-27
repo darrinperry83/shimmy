@@ -28,6 +28,7 @@ CASES=[
  ('queue',['signals/diagnose_queued_vm.py']),
  ('signals',['signals/diagnose_vm.py']),
  ('volume',['installer/vm_volume.py','--mount']),
+ ('mm',['vfork/diagnose_vm.py','--mm-only']),
  ('entry',['entry/diagnose_vm.py']),
  ('systemd',['installer/diagnose_vm_root.py','--console']),
  ('tty',['installer/diagnose_vm_tty.py','--job-control']),
@@ -94,7 +95,7 @@ def main():
    report['manager_exit_expected']=wait_status in (0,9)
    if not data or not data['diagnostic_cleanup_pass']:raise RuntimeError('manager cleanup failed')
    save()
- live={k:int(rpc('/usr/sbin/sysctl','-n',k)) for k in ('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live')}
+ live={k:int(rpc('/usr/sbin/sysctl','-n',k)) for k in ('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live','kern.rdxnu_linux_mm_live')}
  report['cleanup_counts']=live
  report['contracts_pass']=not any(live.values()) and report['manager_exit_expected']
  save()

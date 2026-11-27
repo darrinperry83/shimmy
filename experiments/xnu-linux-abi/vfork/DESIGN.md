@@ -27,6 +27,10 @@ The clone trampoline supplies a separate aligned stack and SIGCHLD. Cases:
 3. Failed exec leaves ENOENT in shared memory; exit(127) wakes the parent.
 4. Child sends itself SIGKILL; parent resumes and reaps signal 9.
 
+The ordinary-fork control runs first: child and parent grow their own breaks,
+private bytes remain COW, and the parent shrinks back to its original break.
+`--mm-only` runs this prerequisite without claiming vfork support.
+
 ## Required native lifecycle changes
 
 The pinned sources are xnu-12377.121.6. `bsd/kern/kern_fork.c` creates a separate
@@ -54,13 +58,18 @@ including abnormal parent termination, and qualify cleanup and failed creation.
 The VMAPPLE proof does not qualify physical MTE fault delivery or Apple driver
 resource ownership for shared task maps.
 
-The Linux sidecar also holds heap_base/heap_current separately per process.
-Those values need a shared, independently referenced VM-state object under
-CLONE_VM, while signal dispositions, pending queues, PDEATHSIG, and PID-domain
-state remain per-process. Merely sharing the native map would fail the brk case.
+The Linux sidecar now owns an independently referenced VM bookkeeping object
+containing the heap base/current values and its own mutex. Ordinary fork copies
+those values into a fresh object. CLONE_VM will need to retain the same object,
+while signal dispositions, pending queues, PDEATHSIG, and PID-domain state
+remain per-process. Merely sharing the native map would fail the brk case.
 Exec must detach the old VM state only after commitment; failed exec keeps it.
-The current heap_lock also protects signal state, so it cannot simply become a
-shared lock or imply the entire process sidecar should be shared.
+The process-side heap_lock is retained separately for the existing disposition
+copy synchronization; the entire process sidecar must not become shared.
+`diagnose_vm.py --mm-only` checks independent break values and COW bytes across
+ordinary fork, parent growth/shrink, native COW behavior, root/nonroot execution,
+and zero live bookkeeping objects after cleanup. This is a prerequisite gate,
+not a shared-VM pass.
 
 Accept only implemented clone flag combinations and require the replacement
 stack for the vfork path. glibc currently falls back from clone3 ENOSYS to legacy

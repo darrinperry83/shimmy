@@ -1,8 +1,14 @@
 /* Private sidecar. Existing proc/task/thread field offsets are retained. */
 #include <kern/locks.h>
+#include <os/refcnt.h>
+struct rd_linux_mm_state {
+    lck_mtx_t lock;
+    os_refcnt_t refs;
+    uint64_t base,current;
+};
 struct rd_linux_proc_state {
     lck_mtx_t heap_lock;
-    uint64_t heap_base, heap_current;
+    struct rd_linux_mm_state *mm;
     uint64_t signal_trampoline,signal_restorer[32],signal_flags[32],signal_masks[32];
 };
 void rd_linux_state_fork(struct proc *, struct proc *);
