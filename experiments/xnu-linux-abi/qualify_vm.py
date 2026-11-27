@@ -28,6 +28,7 @@ CASES=[
  ('queue',['signals/diagnose_queued_vm.py']),
  ('signals',['signals/diagnose_vm.py']),
  ('volume',['installer/vm_volume.py','--mount']),
+ ('entry',['entry/diagnose_vm.py']),
  ('systemd',['installer/diagnose_vm_root.py','--console']),
  ('tty',['installer/diagnose_vm_tty.py','--job-control']),
 ]

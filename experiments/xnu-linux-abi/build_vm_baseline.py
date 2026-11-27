@@ -19,6 +19,29 @@ OUT = HERE / 'out'
 XNU = OUT / 'xnu'
 TARGET = OUT / 'vmapple/baseline'
 
+def elf_svc_source(source):
+    """Select the Linux ABI before interpreting Darwin's scratch x16 value."""
+    def once(old,new):
+        nonlocal source
+        if source.count(old)!=1:raise ValueError('unexpected SVC personality anchor')
+        source=source.replace(old,new,1)
+    once(b'if (p && rdxnu_linux_probe(state, p))',
+         b'if (p && (rdxnu_linux_dispatch(state, p) || rdxnu_linux_probe(state, p)))')
+    once(b'#include "rdxnu_linux_probe.h"',
+         b'#include "rdxnu_linux_probe.h"\nextern bool rdxnu_linux_dispatch(arm_saved_state_t *, struct proc *);')
+    block=b'''\t/* RDXNU P0: experimental, boot-gated Linux syscall entry. */
+\tp = get_bsdthreadtask_info(thread);
+\tif (p && (rdxnu_linux_dispatch(state, p) || rdxnu_linux_probe(state, p))) {
+\t\tthread->syscalls_unix++;
+\t\treturn;
+\t}
+
+'''
+    once(block,b'')
+    once(b'\tif (trap_no == (int)PLATFORM_SYSCALL_TRAP_NO) {',
+         block+b'\tif (trap_no == (int)PLATFORM_SYSCALL_TRAP_NO) {')
+    return source
+
 def personality_edits(root, args):
     extra_edits = {}
     if args.with_elf:
@@ -204,10 +227,7 @@ def main():
             raise ValueError('unexpected SVC source; refusing to replace it')
         extra_edits = personality_edits(XNU, args)
         if args.with_elf:
-            build_source = build_source.replace(b'if (p && rdxnu_linux_probe(state, p))',
-                b'if (p && (rdxnu_linux_dispatch(state, p) || rdxnu_linux_probe(state, p)))')
-            build_source = build_source.replace(b'#include \"rdxnu_linux_probe.h\"',
-                b'#include \"rdxnu_linux_probe.h\"\nextern bool rdxnu_linux_dispatch(arm_saved_state_t *, struct proc *);')
+            build_source = elf_svc_source(build_source)
         bti_header = XNU / 'pexpert/pexpert/arm64/apple_arm64_common.h'
         saved_bti = bti_header.read_bytes()
         changed_bti = saved_bti

@@ -1,0 +1,19 @@
+{
+  "kernel_uuid": "14CDCD38-C88B-349E-AC46-83B30682B4D6",
+  "collection_sha256": "10c7fa38d9fe022aaf1fcaa3680152e18ff56f7fe7f10a0177be897f4dd1648f",
+  "linux_reference_pass": true,
+  "native_root_and_nonroot_pass": true,
+  "native_platform_control_pass": true,
+  "entry_scratch_register_pass": true,
+  "qualification_directory": "out/qualification/1795803226076662000",
+  "contracts_pass": true,
+  "manager_wait_status": 9,
+  "full_init_boot_pass": false,
+  "physical_keyboard_qualified": false,
+  "remaining_executor_blocker": "glibc posix_spawn requires CLONE_VM|CLONE_VFORK; unsupported",
+  "cleanup_counts": {
+    "kern.rdxnu_linux_domains_live": 0,
+    "kern.rdxnu_memfd_live": 0,
+    "kern.rdxnu_socket_live": 0
+  }
+}

@@ -30,7 +30,8 @@ int clock_gettime(clockid_t id,struct timespec *ts){
  static int (*real_clock)(clockid_t,struct timespec *);
  if(!real_clock)real_clock=dlsym(RTLD_NEXT,"clock_gettime");
  int result=real_clock(id,ts),saved=errno;
- if(result){output=open("/rdxnu-clock.log",O_WRONLY|O_CREAT|O_TRUNC,0600);hex(id);hex(saved);hex(result);hex((uintptr_t)real_clock);
+ if(result){output=open("/rdxnu-clock.log",O_WRONLY|O_CREAT|O_TRUNC,0600);hex(getpid());hex(id);hex(saved);hex(result);hex((uintptr_t)real_clock);
+ for(unsigned i=0;i<32;i++)hex(((unsigned *)real_clock)[i]);
  Dl_info d={0};dladdr(real_clock,&d);
  uintptr_t global=*(uintptr_t *)((char *)d.dli_fbase+0x1bfe80);hex(global);hex(*(uintptr_t *)(global+0xe0));
  long retry=syscall(113,id,ts);hex(retry);hex(errno);}
