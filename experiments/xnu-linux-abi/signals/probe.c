@@ -10,7 +10,10 @@ static long sc(u64 n,u64 a,u64 b,u64 c,u64 d)
 #define CHECK(e) do{if(!(e)){static const char m[]="SIGNALS_CHECK " #e "\n";SC(64,2,m,sizeof(m)-1,0);return 201;}}while(0)
 struct action {u64 handler,flags,restorer,mask;};
 static volatile unsigned delivered,nested,failed,on_alternate;
-static volatile u64 expected_mask;
+static volatile u64 expected_mask,expected_extra,live_extra;
+static char *program_path;
+#define EXTRA_BITS ((1ULL<<63)|(1ULL<<40)|(1ULL<<29)|(1ULL<<15))
+#define ACTION_EXTRA (1ULL<<61)
 static unsigned char alternate[16384] __attribute__((aligned(16)));
 extern void restorer(void);
 static void second(int signal)
@@ -27,6 +30,7 @@ static void first(int signal,void *raw,struct rd_sig_ucontext *context)
  if(signal!=10||info[0]!=10||!context||context->machine.reserved[0]!=1)failed=2;
  if(SC(135,0,0,&current,8)||!(current&(1ULL<<9)))failed=3;
  if((context->mask&(1ULL<<9))!=expected_mask)failed=4;
+ if((context->mask&(EXTRA_BITS|ACTION_EXTRA))!=expected_extra||(current&(EXTRA_BITS|ACTION_EXTRA))!=live_extra)failed=8;
  if(SC(129,SC(172,0,0,0,0),12,0,0))failed=5;
  delivered++;
  __asm__ volatile("movi v9.16b,#0xa5":::"v9");
@@ -69,8 +73,31 @@ static int suspend_mask(void)
  int status=-1;CHECK(SC(260,child,&status,0,0)==child&&status==0);return 0;
 }
 extern long register_check(long);
-int signal_main(void)
+static int full_mask(void)
 {
+ u64 mask=EXTRA_BITS,observed=0;struct action one={(u64)first,4,0,ACTION_EXTRA},old={};
+ CHECK(SC(135,2,&mask,0,8)==0&&SC(135,0,0,&observed,8)==0&&observed==mask);
+ CHECK(SC(134,10,&one,0,8)==0&&SC(134,10,0,&old,8)==0&&old.mask==ACTION_EXTRA);
+ expected_extra=EXTRA_BITS;live_extra=EXTRA_BITS|ACTION_EXTRA;
+ CHECK(SC(129,SC(172,0,0,0,0),10,0,0)==0&&!failed);
+ CHECK(SC(135,0,0,&observed,8)==0&&observed==EXTRA_BITS);
+ long child=SC(220,17,0,0,0);CHECK(child>=0);
+ if(!child){
+  CHECK(SC(135,0,0,&observed,8)==0&&observed==EXTRA_BITS);
+  char *argv[]={program_path,"mask-exec",0};SC(221,program_path,argv,0,0);SC(94,202,0,0,0);for(;;){}
+ }
+ int status=-1;CHECK(SC(260,child,&status,0,0)==child&&status==0);
+ /* The temporary suspend mask omits the high bits; its saved frame and
+  * sigreturn must nevertheless restore the full pre-suspend mask. */
+ one.mask=0;CHECK(SC(134,10,&one,0,8)==0);live_extra=0;
+ CHECK(suspend_mask()==0);expected_extra=live_extra=0;mask=0;
+ CHECK(SC(135,2,&mask,0,8)==0);return 0;
+}
+int signal_main(u64 *entry_stack)
+{
+ program_path=(char *)entry_stack[1];
+ if(entry_stack[0]==2){u64 mask=0;CHECK(SC(135,0,0,&mask,8)==0&&mask==EXTRA_BITS);return 0;}
+
  struct action one={(u64)first,4|0x04000000,(u64)restorer,0};
  struct action two={(u64)second,0,0,0},old={};
  CHECK(SC(134,10,1,0,8)==-14);
@@ -95,7 +122,7 @@ int signal_main(void)
  CHECK(delivered==4&&nested==4&&!failed);on_alternate=0;
  CHECK(SC(132,0,&observed,0,0)==0&&observed.flags==0&&observed.sp==(u64)alternate&&observed.size==sizeof(alternate));
  stack.flags=2;CHECK(SC(132,&stack,0,0,0)==0);
- CHECK(interrupted_read(0)==0&&interrupted_read(1)==0&&suspend_mask()==0);
+ CHECK(interrupted_read(0)==0&&interrupted_read(1)==0&&suspend_mask()==0&&full_mask()==0);
  long child=SC(220,17,0,0,0);CHECK(child>=0);
  if(!child){SC(139,0,0,0,0);SC(94,99,0,0,0);for(;;){}}
  int status=0;CHECK(SC(260,child,&status,0,0)==child&&(status&0x7f)==11);
@@ -105,4 +132,4 @@ __asm__(".text\n.global restorer\nrestorer:\nmov x8,#139\nsvc #0\nbrk #0\n"
  ".global register_check\nregister_check:\nstp x19,x30,[sp,#-32]!\nstr d9,[sp,#16]\n"
  "mov x19,#0x123\nmovi v9.16b,#0x5a\nmov x1,#10\nmov x2,#0\nmov x3,#0\nmov x4,#0\nmov x5,#0\nmov x8,#129\nsvc #0\n"
  "cmp x19,#0x123\nb.ne 1f\numov x9,v9.d[1]\nmov x10,#0x5a5a\nmovk x10,#0x5a5a,lsl #16\nmovk x10,#0x5a5a,lsl #32\nmovk x10,#0x5a5a,lsl #48\ncmp x9,x10\nb.ne 1f\nmov x0,#0\nb 2f\n1: mov x0,#1\n2: ldr d9,[sp,#16]\nldp x19,x30,[sp],#32\nret\n"
- ".global _start\n_start:\nbl signal_main\nmov x8,#94\nsvc #0\nb .\n");
+ ".global _start\n_start:\nmov x0,sp\nbl signal_main\nmov x8,#94\nsvc #0\nb .\n");

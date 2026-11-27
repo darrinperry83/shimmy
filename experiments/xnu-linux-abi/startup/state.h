@@ -3,7 +3,7 @@
 struct rd_linux_proc_state {
     lck_mtx_t heap_lock;
     uint64_t heap_base, heap_current;
-    uint64_t signal_trampoline,signal_restorer[32],signal_flags[32];
+    uint64_t signal_trampoline,signal_restorer[32],signal_flags[32],signal_masks[32];
 };
 void rd_linux_state_fork(struct proc *, struct proc *);
 void rd_linux_state_free(struct proc *);

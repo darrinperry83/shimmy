@@ -33,6 +33,7 @@ void rd_linux_state_fork(struct proc *parent, struct proc *child)
     s->signal_trampoline=old->signal_trampoline;
     memcpy(s->signal_restorer,old->signal_restorer,sizeof(s->signal_restorer));
     memcpy(s->signal_flags,old->signal_flags,sizeof(s->signal_flags));
+    memcpy(s->signal_masks,old->signal_masks,sizeof(s->signal_masks));
     lck_mtx_unlock(&old->heap_lock);
     child->p_stats->ps_rd_linux = s;
 }
@@ -66,6 +67,10 @@ static void rd_linux_state_exec(struct proc *p, thread_t thread, bool linux, uin
 {
     /* Ordinary Darwin exec must not touch reserved machine state at all. */
     if (!linux && !p->p_stats->ps_rd_linux) return;
+    /* Exec constructs a new native thread; inherit the Linux-only bits
+     * from the calling thread, alongside XNU's native mask inheritance. */
+    uint64_t inherited_mask=rd_linux_machine_mask(current_thread());
+    bool inherited_linux=current_uthread()->rd_linux_enabled!=0;
     rd_linux_state_free(p);
     uint64_t mask=0;
     if (linux) {
@@ -74,6 +79,7 @@ static void rd_linux_state_exec(struct proc *p, thread_t thread, bool linux, uin
         p->p_stats->ps_rd_linux = s;
         struct uthread *ut = get_bsdthread_info(thread);
         mask=rd_linux_mask_from_native(ut->uu_sigmask);
+        if(inherited_linux)mask|=inherited_mask&~rd_linux_mask_from_native(~(sigset_t)0);
     }
     rd_linux_machine_exec(thread,linux,mask);
 }
@@ -148,7 +154,6 @@ static int64_t rd_linux_sigaction(struct proc *p, uint64_t number, user_addr_t a
     struct rd_linux_sigaction in = {}, out = {};
     if (action && copyin(action,&in,sizeof(in))) return -14;
     if(action&&in.handler>1){
-        if(in.mask>>31)return -95;
         int error=rd_linux_signal_trampoline(p);if(error)return -rd_linux_errno(error);
     }
     if (action && (in.flags & ~0xdc000007ULL)) return -22;
@@ -159,6 +164,7 @@ static int64_t rd_linux_sigaction(struct proc *p, uint64_t number, user_addr_t a
         struct rd_linux_proc_state *side=p->p_stats->ps_rd_linux;
         if(side){out.restorer=side->signal_restorer[number];out.flags=side->signal_flags[number]&0x04000000;}
         out.mask = rd_linux_mask_from_native(ps->ps_catchmask[sig]);
+        if(side)out.mask|=side->signal_masks[number]&~rd_linux_mask_from_native(~(sigset_t)0);
         if (!(ps->ps_sigintr & bit)) out.flags |= 0x10000000;
         if (ps->ps_sigonstack & bit) out.flags |= 0x08000000;
         if (ps->ps_siginfo & bit) out.flags |= 4;
@@ -182,6 +188,7 @@ static int64_t rd_linux_sigaction(struct proc *p, uint64_t number, user_addr_t a
     native.sa_tramp=p->p_stats->ps_rd_linux->signal_trampoline;
     int error = setsigvec(p,current_thread(),sig,&native,FALSE);
     if(!error){p->p_stats->ps_rd_linux->signal_flags[number]=in.flags;
+        p->p_stats->ps_rd_linux->signal_masks[number]=in.mask&~((1ULL<<8)|(1ULL<<18));
         p->p_stats->ps_rd_linux->signal_restorer[number]=(in.flags&0x04000000)?in.restorer:0;}
     return error ? -rd_linux_errno(error) : 0;
 }
@@ -288,7 +295,9 @@ static int64_t rd_linux_startup(struct proc *p, arm_saved_state_t *state, uint64
     }
     if(nr==133){
         if(a1!=8)return -22;uint64_t mask=0;if(copyin(a0,&mask,8))return -14;
-        if(mask>>31)return -95;
+        struct uthread *ut=current_uthread();
+        ut->rd_linux_saved_mask=ut->rd_linux_mask;ut->rd_linux_saved_mask_valid=1;
+        ut->rd_linux_mask=mask&~((1ULL<<8)|(1ULL<<18));
         struct sigsuspend_nocancel_args args={.mask=rd_linux_mask_native(mask)};int32_t result=0;
         int error=sigsuspend_nocancel(p,&args,&result);return error?-rd_linux_errno(error):0;
     }

@@ -38,6 +38,7 @@ static bool rd_linux_sendsig(struct proc *p,user_addr_t catcher,int native,int o
     uint64_t restorer=side&&signal?side->signal_restorer[signal]:0;
     if(!restorer&&side)restorer=side->signal_trampoline;
     uint64_t flags=side&&signal?side->signal_flags[signal]:0;
+    uint64_t action_mask=side&&signal?side->signal_masks[signal]:0;
     proc_unlock(p);
     struct rd_sig_frame *frame=kalloc_type(struct rd_sig_frame,Z_WAITOK|Z_ZERO);
     arm_thread_state64_t regs={};arm_neon_state64_t neon={};
@@ -49,7 +50,8 @@ static bool rd_linux_sendsig(struct proc *p,user_addr_t catcher,int native,int o
     uint64_t top=alternate?ut->uu_sigstk.ss_sp+ut->uu_sigstk.ss_size:regs.sp;
     uint64_t sp=(top-sizeof(*frame)-16)&~15ULL;
     if(ok){
-        frame->uc.mask=rd_sig_linux_mask((sigset_t)oldmask);
+        uint64_t old_linux=ut->rd_linux_saved_mask_valid?ut->rd_linux_saved_mask:ut->rd_linux_mask;
+        frame->uc.mask=(old_linux&~rd_sig_linux_mask(~(sigset_t)0))|rd_sig_linux_mask((sigset_t)oldmask);
         frame->uc.stack.sp=ut->uu_sigstk.ss_sp;frame->uc.stack.size=ut->uu_sigstk.ss_size;
         frame->uc.stack.flags=(ut->uu_flag&UT_ALTSTACK)?((ut->uu_sigstk.ss_flags&SA_ONSTACK)?1:0):2;
         memcpy(frame->uc.machine.regs,regs.x,sizeof(regs.x));
@@ -76,7 +78,9 @@ static bool rd_linux_sendsig(struct proc *p,user_addr_t catcher,int native,int o
     }
     if(frame)kfree_type(struct rd_sig_frame,frame);
     proc_lock(p);
-    if(ok){if(alternate)ut->uu_sigstk.ss_flags|=SA_ONSTACK;ut->rd_linux_mask=rd_sig_linux_mask(ut->uu_sigmask);}
+    if(ok){if(alternate)ut->uu_sigstk.ss_flags|=SA_ONSTACK;
+        ut->rd_linux_mask=((ut->rd_linux_mask|action_mask)&~rd_sig_linux_mask(~(sigset_t)0))|rd_sig_linux_mask(ut->uu_sigmask);
+        ut->rd_linux_saved_mask_valid=0;}
     else {
         /* Bad user stacks/restorers terminate this Linux task, never fall
          * through to a Darwin frame which the Linux handler cannot decode. */
@@ -107,7 +111,7 @@ int rd_linux_sigreturn(struct proc *p)
     }
     if(!error){
         struct uthread *ut=get_bsdthread_info(thread);proc_lock(p);
-        ut->uu_sigmask=rd_sig_native_mask(frame->uc.mask);ut->rd_linux_mask=rd_sig_linux_mask(ut->uu_sigmask);
+        ut->uu_sigmask=rd_sig_native_mask(frame->uc.mask);ut->rd_linux_mask=frame->uc.mask&~((1ULL<<8)|(1ULL<<18));
         if(frame->uc.stack.flags&2){ut->uu_flag&=~UT_ALTSTACK;ut->uu_sigstk.ss_flags=SA_DISABLE;}
         else{ut->uu_flag|=UT_ALTSTACK;ut->uu_sigstk.ss_sp=frame->uc.stack.sp;ut->uu_sigstk.ss_size=frame->uc.stack.size;ut->uu_sigstk.ss_flags=(frame->uc.stack.flags&1)?SA_ONSTACK:0;}
         proc_unlock(p);signal_setast(thread);

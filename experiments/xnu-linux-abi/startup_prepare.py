@@ -51,7 +51,7 @@ def overlay(root,edits,entry_mode='kdk-bridge'):
         'bsd/sys/resourcevar.h': [('\t} user_p_prof;\n#endif // XNU_KERNEL_PRIVATE',
             '\t} user_p_prof;\n\tstruct rd_linux_proc_state *ps_rd_linux; /* Private Linux sidecar; existing offsets unchanged. */\n#endif // XNU_KERNEL_PRIVATE')],
         'bsd/sys/user.h': [('#endif /* CONFIG_DEBUG_SYSCALL_REJECTION */\n};',
-            '#endif /* CONFIG_DEBUG_SYSCALL_REJECTION */\n\t/* Owned Linux tail; never reuse private machine reserved fields. */\n\tuint64_t rd_linux_tls, rd_linux_clear_tid, rd_linux_mask, rd_linux_enabled;\n};')],
+            '#endif /* CONFIG_DEBUG_SYSCALL_REJECTION */\n\t/* Owned Linux tail; never reuse private machine reserved fields. */\n\tuint64_t rd_linux_tls, rd_linux_clear_tid, rd_linux_mask, rd_linux_enabled;\n\tuint64_t rd_linux_saved_mask, rd_linux_saved_mask_valid;\n};')],
         'osfmk/arm64/genassym.c': [('\tDECLARE("TH_ARM_MACHINE_FLAGS", offsetof(struct thread, machine.arm_machine_flags));',
              '\tDECLARE("TH_ARM_MACHINE_FLAGS", offsetof(struct thread, machine.arm_machine_flags));\n'
              '\tDECLARE("ACT_RDXNU_THREAD_SIZE", sizeof(struct thread));')],

@@ -29,9 +29,16 @@ python3 experiments/xnu-linux-abi/installer/diagnose_vm_tty.py --job-control
 
 Synchronous fault payloads, SIGCHLD metadata, real-time signals, SS_AUTODISARM,
 SVE/SME contexts and complete signal/job-control qualification remain incomplete.
-Physical keyboard modifiers have not been tested. Full init remains blocked at
-cgroup2; a passing terminal fixture does not qualify full systemd boot.
+Physical keyboard modifiers have not been tested. Original systemd currently
+fails manager allocation with unsupported signal-mask/signalfd requirements;
+a passing terminal fixture does not qualify full systemd boot.
 
 ABI references: [Linux sigcontext](https://github.com/torvalds/linux/blob/master/arch/arm64/include/uapi/asm/sigcontext.h),
 [Linux ucontext](https://github.com/torvalds/linux/blob/master/arch/arm64/include/uapi/asm/ucontext.h),
 [Linux signal implementation](https://github.com/torvalds/linux/blob/master/arch/arm64/kernel/signal.c).
+
+The full-mask fixture also checks Linux's 64-bit blocked mask across ordinary
+and nested handlers, `sigaction` handler masks, `rt_sigreturn`, `rt_sigsuspend`,
+fork and ELF exec. XNU continues to own delivery for mapped native signals;
+the personality preserves the additional blocked bits in its owned thread tail.
+Preserving those bits does not qualify real-time signal generation or queues.
