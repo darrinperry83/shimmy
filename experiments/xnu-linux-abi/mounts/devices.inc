@@ -13,7 +13,7 @@ struct rd_dev_node {
     char name[256],link[256];struct timespec changed;
 };
 struct rd_dev_mount {bool pts;struct rd_pts_args pty;mount_t mp;vnode_t root;uint64_t domain,next_ino;unsigned capacity;
-    lck_mtx_t lock;struct rd_dev_node *nodes;};
+    lck_mtx_t lock;struct rd_dev_node *nodes;struct rd_linux_domain *console_domain;};
 static int (**rd_dev_ops)(void *);
 static struct rd_dev_node *rd_dev_allocate_locked(struct rd_dev_mount *,unsigned,const char *,size_t,enum vtype,mode_t,uid_t,gid_t);
 static int rd_pts_clone(struct rd_dev_mount *,vnode_t,struct componentname *,vnode_t *);
@@ -220,7 +220,7 @@ static struct vnodeopv_entry_desc rd_dev_entries[]={
 static struct vnodeopv_desc rd_dev_opv={&rd_dev_ops,rd_dev_entries};
 static struct vnodeopv_desc *rd_dev_opvs[]={&rd_dev_opv,NULL};
 static void rd_dev_free(struct rd_dev_mount *fs)
-{lck_mtx_destroy(&fs->lock,&rd_dev_group);kfree_data(fs->nodes,fs->capacity*sizeof(*fs->nodes));kfree_type(struct rd_dev_mount,fs);}
+{rd_linux_domain_release(fs->console_domain);lck_mtx_destroy(&fs->lock,&rd_dev_group);kfree_data(fs->nodes,fs->capacity*sizeof(*fs->nodes));kfree_type(struct rd_dev_mount,fs);}
 static int rd_dev_mount_native(mount_t mp,vnode_t device,user_addr_t data,vfs_context_t ctx)
 {
     (void)device;if(vfs_isupdate(mp))return 0;
@@ -245,7 +245,10 @@ static int rd_dev_mount_native(mount_t mp,vnode_t device,user_addr_t data,vfs_co
         {"stdout",NULL,"/proc/self/fd/1",VLNK,0,0,0777,false},{"stderr",NULL,"/proc/self/fd/2",VLNK,0,0,0777,false},
         {"ptmx",NULL,"pts/ptmx",VLNK,0,0,0777,false}};
     for(unsigned i=0;!pts&&i<sizeof(defaults)/sizeof(defaults[0]);i++){
-        dev_t dev=0;if(defaults[i].host){vnode_t backing=NULLVP;
+        dev_t dev=0;if(!strcmp(defaults[i].name,"console")&&(fs->console_domain=rd_linux_domain_console(vfs_context_proc(ctx),&dev))!=NULL){
+            /* The native domain holds this open terminal for the mount's
+             * lifetime through this mount's held domain reference. */
+        }else if(defaults[i].host){vnode_t backing=NULLVP;
             error=rd_dev_host_lookup(defaults[i].host,&backing);if(error)break;
             if(vnode_vtype(backing)!=VCHR)error=ENXIO;else dev=vnode_specrdev(backing);vnode_put(backing);if(error)break;
         }

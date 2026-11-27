@@ -4,6 +4,8 @@
  * Shadow exec procs share a logical ID and do not add/remove a binding. */
 #include <sys/sysctl.h>
 #include <pexpert/pexpert.h>
+#include <sys/file_internal.h>
+#include <sys/vnode_internal.h>
 static uint64_t rd_linux_domains_live;
 struct rd_linux_domain_binding {
     LIST_ENTRY(rd_linux_domain_binding) link;
@@ -76,6 +78,7 @@ void rd_linux_domain_release(struct rd_linux_domain *d)
     if(d&&os_ref_release(&d->references)==0){
         os_atomic_dec(&rd_linux_domains_live,relaxed);
         rd_cg_tree_destroy(d->cgroup);
+        if(d->console_file)(void)fg_drop(FG_NOPROC,d->console_file);
         kfree_type(struct rd_linux_domain,d);
     }
 }
@@ -84,6 +87,25 @@ uint64_t rd_linux_domain_id(struct proc *p)
     struct rd_linux_domain *d=rd_linux_domain_hold(p);
     uint64_t identity=d?d->identity:0;rd_linux_domain_release(d);return identity;
 }
+/* Capture only the bootstrap process's actual controlling terminal. Holding
+ * its open fileglob prevents PTY minor reuse after init rearranges stdio.
+ * Existing domain admission without a terminal retains the host-console path. */
+static void rd_linux_domain_capture_console(proc_t p,struct rd_linux_domain *domain)
+{
+    struct fileproc *fp=NULL;vnode_t vp=NULLVP;
+    if(fp_getfvp(p,0,&fp,&vp))return;
+    dev_t terminal_device=NODEV;
+    bool terminal=vnode_vtype(vp)==VCHR&&!proc_gettty_dev(p,&terminal_device)&&terminal_device==vnode_specrdev(vp);
+    if(terminal){proc_fdlock(p);fg_ref(p,fp->fp_glob);domain->console_file=fp->fp_glob;proc_fdunlock(p);}
+    fp_drop(p,0,fp,0);
+}
+struct rd_linux_domain *rd_linux_domain_console(proc_t p,dev_t *device)
+{
+    struct rd_linux_domain *domain=rd_linux_domain_hold(p);if(!domain)return NULL;
+    if(domain->console_file){*device=vnode_specrdev((vnode_t)fg_get_data(domain->console_file));return domain;}
+    rd_linux_domain_release(domain);return NULL;
+}
+
 bool rd_linux_domain_same(struct proc *a,struct proc *b)
 {
     struct rd_linux_domain *first=rd_linux_domain_hold(a),*second=rd_linux_domain_hold(b);
@@ -155,6 +177,7 @@ static int rd_linux_domain_sysctl SYSCTL_HANDLER_ARGS
         if(rd_linux_domain_id(p))return EBUSY;
         struct rd_linux_domain *d=kalloc_type(struct rd_linux_domain,Z_WAITOK|Z_ZERO|Z_NOFAIL);
         os_ref_init(&d->references,NULL);d->identity=proc_uniqueid(p);d->leader_pid=proc_getpid(p);
+        rd_linux_domain_capture_console(p,d);
         os_atomic_inc(&rd_linux_domains_live,relaxed);
         error=rd_linux_domain_bind(p,d);
         if(error){rd_linux_domain_release(d);return error;}

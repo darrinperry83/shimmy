@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Bounded original-systemd diagnostic on the verified VM APFS installer root."""
-import hashlib,json,os,shutil,subprocess,re
+import argparse,hashlib,json,os,shutil,subprocess,re
 from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock,ensure_root_idle
 OUT=ABI/'out/installer'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
-def main():
+def main(capture_console=False):
     ensure_root_idle()
     volume=json.loads(MANIFEST.read_text());verify(volume,container())
     root=json.loads((OUT/'vm-root.json').read_text())
@@ -21,12 +21,15 @@ def main():
         hashes[remote]=expected
     uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
     env=os.environ.copy();env['TART_HOME']=str(ABI/'out/vm')
-    result=subprocess.run([str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80','/Library/RDXNU-P0/fullroot-manager-run',TARGET],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45)
+    result=subprocess.run([str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80','/Library/RDXNU-P0/fullroot-manager-run',TARGET]+(['console'] if capture_console else []),env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45)
     stdout=OUT/'vm-systemd-stdout.log';stderr=OUT/'vm-systemd-stderr.log';stdout.write_bytes(result.stdout);stderr.write_bytes(result.stderr)
     report=dict(kernel_uuid=uuid,volume_uuid=volume['volume_uuid'],archive_sha256=root['archive_sha256'],fixture_sha256=hashes,supervisor_status=result.returncode,linux_entry_reached=b'LINUX_PID1_MANAGER_ENTRY_PASS' in result.stdout,diagnostic_cleanup_pass=b'PID1_MANAGER_MOUNT_CLEANUP_PASS' in result.stdout,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),full_init_boot_pass=False,installer_pass=False,scope='Bounded original systemd attempt; diagnostic process identity/lifecycle and runtime filesystem failures only. No unit-boot success inferred from entry or timeout.')
+    report['console_capture_requested']=capture_console
+    report['native_console_reopen_observed']=capture_console and b'0.1.0-rdxnu' in result.stdout and b'PID1_MANAGER_NATIVE_CONSOLE_CAPTURE_PASS' in result.stdout
     mounts=dict(re.findall(r'^PID1_MANAGER_RUNTIME_MOUNT path=(\S+) type=(\S+) ',result.stdout.decode(),re.M))
     report['observed_runtime_mounts']=mounts
     report['native_runtime_mount_subset_pass']=all(mounts.get(path)==kind for path,kind in {'/proc':'rdprocfs','/sys':'rdsysfs','/run':'tmpfs','/dev/shm':'tmpfs'}.items())
     (OUT/'vm-systemd-diagnostic.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(result.stdout.decode(errors='replace'));print(result.stderr.decode(errors='replace'))
 if __name__=='__main__':
-    with volume_lock():main()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--console",action="store_true");args=parser.parse_args()
+    with volume_lock():main(args.console)

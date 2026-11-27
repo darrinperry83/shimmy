@@ -157,3 +157,15 @@ signing/security limitation of the current proof, not a production trust model o
 physical-Mac qualification. The helper and root guards reject a physical Mac.
 The real Arch ELF processes still use XNU's native task/VM/PTY operations; the
 native HID frontend changes no Linux application binary.
+
+The domain-console checkpoint captures the bootstrap process's actual native
+controlling terminal when stdin refers to it. The domain holds an open fileglob;
+its devtmpfs console node retains the domain, so the underlying PTY cannot be
+reused while mounted. Processes without a bootstrap terminal retain the existing
+host-console path. Native terminal devices and line discipline handle all I/O.
+
+`installer/diagnose_vm_root.py --console` allocates a native PTY before domain
+admission and relays its output. Original systemd's later console reopen, version
+message and Arch welcome text are captured, followed by the actual manager
+allocation failure. This is a logging/console-lifetime gate, not full init boot.
+See [domain-console-evidence.json](domain-console-evidence.json).

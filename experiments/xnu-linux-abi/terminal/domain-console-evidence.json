@@ -1,0 +1,120 @@
+{
+  "kernel_uuid": "B1D9965F-8EFF-371E-A885-1F00868A49F0",
+  "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
+  "archive_sha256": "647f73a696cfd7a0c364303ee383ba22a92dea1e0db0c95e5c4b0a636cc181ae",
+  "fixture_sha256": {
+    "/Library/RDXNU/arch-root/usr/bin/pid-probe": "a8a151f37ed9e4f0eec25eb883dc0178f1e68f3f2ea8ecb45c7ee1399468bf25",
+    "/Library/RDXNU-P0/fullroot-manager-run": "7e883980c9935d6066561e86f2ece21a16971de438598ec0d5901af748eeca76"
+  },
+  "supervisor_status": 0,
+  "linux_entry_reached": true,
+  "diagnostic_cleanup_pass": true,
+  "stdout_sha256": "180d240ff92d849471259ea7d88e722c2bfe30f801ef24006ae8de406028ed2e",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "full_init_boot_pass": false,
+  "installer_pass": false,
+  "scope": "Bounded original systemd attempt; diagnostic process identity/lifecycle and runtime filesystem failures only. No unit-boot success inferred from entry or timeout.",
+  "console_capture_requested": true,
+  "native_console_reopen_observed": true,
+  "observed_runtime_mounts": {
+    "/dev/pts": "rddevpts",
+    "/dev/shm": "tmpfs",
+    "/run": "tmpfs",
+    "/sys": "rdsysfs",
+    "/proc": "rdprocfs",
+    "/dev": "rddevfs"
+  },
+  "native_runtime_mount_subset_pass": true,
+  "native_regressions": {
+    "kernel_uuid": "B1D9965F-8EFF-371E-A885-1F00868A49F0",
+    "collection_sha256": "ac27271c7e026ea9564f05a8be513c879185c8b012211783acc9d0abb2a56c1d",
+    "staged_name": "mounts-b1d9965f-889e8938",
+    "device_mount_core_runtime_pass": true,
+    "devpts_tty_core_runtime_pass": true,
+    "full_tty_job_control_pass": false,
+    "tmpfs_mount_runtime_pass": true,
+    "mount_path_runtime_pass": true,
+    "proc_vfs_core_runtime_pass": true,
+    "mount_reporting_runtime_pass": true,
+    "sysfs_core_runtime_pass": true,
+    "generic_remount_runtime_pass": true,
+    "complete_mount_api_pass": false,
+    "full_mount_batch_pass": false,
+    "core_pid_identity_runtime_pass": true,
+    "complete_pid_namespace_pass": false,
+    "xnu_full_init_boot_pass": false,
+    "domain_membership_runtime_pass": true,
+    "subreaper_runtime_pass": true,
+    "launch_runtime_pass": true,
+    "reactor_runtime_pass": true,
+    "arch_sd_event_loop_runtime_pass": true,
+    "events_runtime_pass": true,
+    "interp_runtime_pass": true,
+    "startup_runtime_pass": true,
+    "paths_runtime_pass": true,
+    "process_runtime_pass": true,
+    "arch_child_exec_runtime_pass": true,
+    "systemd_version_runtime_pass": true,
+    "native_parent": 1015,
+    "linux_child": 1016,
+    "manager_native_parent_result": 1,
+    "manager_runtime_pass": false,
+    "pid1_manager_supervisor_result": 124,
+    "systemd_version": "systemd 262 (262.2-1-arch)",
+    "stderr_present": false,
+    "stderr": "",
+    "proof_logs": {
+      "boot": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-boot.log",
+        "sha256": "031854623f027866de87f5845b24b0da01be30517ef156455f399ddb231bb8da"
+      },
+      "stdout": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-stdout.log",
+        "sha256": "0d8169aa536a979914db7848567f2deacc043e597b558f135eac6e2ce7e24177"
+      },
+      "stderr": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "interp": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-interp.log",
+        "sha256": "b9201f90e6efc2f9bf3060a09819694cf861e5226c407548a026d535cc591c4c"
+      },
+      "interp-stderr": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-interp-stderr.log",
+        "sha256": "ba338deec5d8b7843a7f561fbe026977fed2fbfbab933df6a0294bae318540d0"
+      },
+      "sd-event": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-sd-event.log",
+        "sha256": "8f9be1f391d4bddc401507df9d4f543e976feb955886887eb852327dfbe53776"
+      },
+      "sd-event-stderr": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-sd-event-stderr.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "manager-attempt": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-manager-attempt.log",
+        "sha256": "29044fdaeaaea2b3a962ae766d525d8c81fe6b98eef6b1a524b8eaa869b194c7"
+      },
+      "pid1-manager": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-pid1-manager.log",
+        "sha256": "61e1a0d2004ffcfe7f95c2a2edbc2087cabeaa841108df9b19266eb142d9aa76"
+      },
+      "mounts-live": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-mounts-live.log",
+        "sha256": "f3892692cadc55bc0e170a044b8ad42a955698ff8e56f4d15418b492eb9c07ca"
+      },
+      "mount-errors": {
+        "path": "out/mounts/runtime-proof/mounts-b1d9965f-889e8938-mount-errors.log",
+        "sha256": "00fa7e8e4726d330b07176793e523969307d8f8f8990ac2b703837356ad8c193"
+      }
+    },
+    "limits": "Bounded real Apple tmpfs mount/unmount, metadata, permissions, quotas, shared-file mappings, directory operations, core native proc/sys VFS, live mount reporting, generic remount flags, core device nodes and XNU-backed devpts/termios/controlling terminals; no complete procfs/sysfs device inventory, complete devtmpfs, caught signal frames/full job control, cgroup backend, mount namespace, bind/propagation or filesystem-specific remount options, full unit boot or physical-driver qualification"
+  },
+  "native_domains_remaining_after_cleanup": 0,
+  "limits": [
+    "Later systemd logs captured, but manager allocation fails with EOPNOTSUPP",
+    "Docker build marker is present in old root artifact; must sanitize before treating virtualization-dependent behavior as native",
+    "Full init, interactive init console and physical keyboard qualification remain false"
+  ]
+}

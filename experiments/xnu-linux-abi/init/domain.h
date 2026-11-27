@@ -7,10 +7,12 @@ struct rd_linux_domain {
     pid_t leader_pid;
     uint32_t closing;
     struct rd_cg_tree *cgroup;
+    struct fileglob *console_file;
 };
 struct rd_linux_domain *rd_linux_domain_hold(struct proc *);
 void rd_linux_domain_release(struct rd_linux_domain *);
 uint64_t rd_linux_domain_id(struct proc *);
+struct rd_linux_domain *rd_linux_domain_console(struct proc *,dev_t *);
 bool rd_linux_domain_same(struct proc *,struct proc *);
 bool rd_linux_domain_leader(struct proc *);
 bool rd_linux_domain_closing(struct proc *);
