@@ -1,14 +1,13 @@
 # Status — current checkpoint 28 November 2026
 
-Kernel `7FDBEEE4-FE9F-3DA4-BC26-F63F2814C8C9` additionally passes native
-datagram socketpairs, failed-copyout cleanup, zero-length messages, fork/native
-write delivery and receiver credential-option toggling. Linux peer close keeps
-empty datagram reads usable; a native control preserves Darwin's ECONNRESET.
-All earlier gates pass and native live counters return to zero. Original systemd
-now runs unit transactions, including console-getty start attempts. Full init is
-still false: cgroup-root creation reports EROFS, generator helpers lack PID
-references, and stream/netlink socket APIs remain incomplete. See
-[sockets/pair-evidence.json](sockets/pair-evidence.json).
+Kernel `7FDBEEE4-FE9F-3DA4-BC26-F63F2814C8C9` additionally passes native Unix
+datagram socketpairs, zero-length messages, native write/fork ownership, failed
+copyout cleanup, receive credential toggling and Linux peer-close behavior.
+Darwin's native reset behavior is preserved. All regressions pass; domain,
+memfd and socket counts return to zero. Original systemd now queues and executes
+a unit transaction, but repeated cgroup-root creation fails EROFS and prevents
+service spawning. PID references, stream sockets and other runtime contracts also
+remain incomplete. Full init remains false. See [sockets/pair-evidence.json](sockets/pair-evidence.json).
 
 Kernel `7C916177-C206-38D6-A294-34B1C8E0A60A` additionally passes native Unix
 datagram I/O, send-time credentials, epoll, descriptor alias/flag ownership,
