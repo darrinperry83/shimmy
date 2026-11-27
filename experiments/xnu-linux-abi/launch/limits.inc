@@ -7,7 +7,7 @@ int rd_linux_prlimit(struct proc *p,int pid,unsigned resource,user_addr_t addres
     if(resource>=sizeof(map)/sizeof(map[0]))return EINVAL;
     struct rlimit before=proc_limitget(p,map[resource]);int error=0;
     if(address){
-        if(resource!=4&&resource!=7)return ENOTSUP;
+        if(resource!=4&&resource!=6&&resource!=7)return ENOTSUP;
         uint64_t pair[2];if(copyin(address,pair,sizeof(pair)))return EFAULT;
         if(pair[0]>pair[1])return EINVAL;
         for(unsigned i=0;i<2;i++)if(pair[i]!=UINT64_MAX&&pair[i]>RLIM_INFINITY)return ENOTSUP;

@@ -127,7 +127,10 @@ def overlay(root,edits):
                 vnode_put(ndp->ni_vp);if(ndp->ni_dvp)vnode_put(ndp->ni_dvp);
                 ndp->ni_vp=target;
                 ndp->ni_dvp=(cnp->cn_flags&(WANTPARENT|LOCKPARENT))?target:NULLVP;
-                cnp->cn_flags&=~(ISSYMLINK|MAKEENTRY);cnp->cn_namelen=0;
+                /* Preserve the final component for native exec process naming.
+                 * An empty name also matches the development panic-on-exit
+                 * filter's empty default. No name-cache entry is published. */
+                cnp->cn_flags&=~(ISSYMLINK|MAKEENTRY);
             }
         }
 """)
@@ -144,4 +147,5 @@ def overlay(root,edits):
     import sockets_prepare
     import ambient_prepare
     import selfsignal_prepare
-    return selfsignal_prepare.overlay(root,ambient_prepare.overlay(root,sockets_prepare.overlay(root,lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits))))))
+    import vfork_prepare
+    return vfork_prepare.overlay(root,selfsignal_prepare.overlay(root,ambient_prepare.overlay(root,sockets_prepare.overlay(root,lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits)))))))

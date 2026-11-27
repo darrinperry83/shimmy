@@ -90,6 +90,14 @@ static int rd_rt_getattr(struct vnop_getattr_args *ap)
 }
 static bool rd_rt_name(struct componentname *cn,const char *name)
 {size_t length=strlen(name);return cn->cn_namelen==length&&!memcmp(cn->cn_nameptr,name,length);}
+/* XNU copies an exec shadow's file table without CLOEXEC entries before image
+ * lookup. Linux resolves the executable first, then closes those entries. Use
+ * the executing caller's table only for its same-identity unpublished shadow. */
+static proc_t rd_rt_fd_proc(vfs_context_t ctx)
+{
+    proc_t p=vfs_context_proc(ctx),caller=current_proc();
+    return proc_is_shadow(p)&&proc_uniqueid(p)==proc_uniqueid(caller)?caller:p;
+}
 static int rd_rt_lookup(struct vnop_lookup_args *ap)
 {
     *ap->a_vpp=NULLVP;struct rd_rt_node *parent=vnode_fsnode(ap->a_dvp);vfs_context_t ctx=ap->a_context;
@@ -145,8 +153,11 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
             unsigned digit=ap->a_cnp->cn_nameptr[i]-'0';if(digit>9||fd>(INT32_MAX-digit)/10)return ENOENT;fd=fd*10+digit;}
         if(fd>=(1U<<24)||parent->unique>=(1ULL<<39))return EOVERFLOW;
         proc_t target=rd_rt_target(parent,ctx);if(!target)return ENOENT;
-        if(target!=vfs_context_proc(ctx)){proc_rele(target);return EACCES;}proc_rele(target);
-        struct fileproc *fp=NULL;int error=fp_lookup(vfs_context_proc(ctx),(int)fd,&fp,0);
+        /* exec lookup uses XNU's unpublished shadow proc. It preserves the
+         * process unique ID but has a different proc pointer from proc_find.
+         * The identity checks above authorize self access across that handoff. */
+        proc_rele(target);
+        struct fileproc *fp=NULL;int error=fp_lookup(rd_rt_fd_proc(ctx),(int)fd,&fp,0);
         if(error)return ENOENT;fp_drop(vfs_context_proc(ctx),(int)fd,fp,0);
         error=rd_rt_node_get(parent->fs,RD_RT_FD_LINK,parent->pid,parent->unique,ap->a_dvp,ap->a_cnp,ap->a_vpp);
         if(!error){struct rd_rt_node *link=vnode_fsnode(*ap->a_vpp);link->fd=(int)fd;link->ino=(1ULL<<63)|(parent->unique<<24)|(uint64_t)fd;}
@@ -165,7 +176,7 @@ int rd_linux_procfd_resolve(vnode_t link,vnode_t *out,vfs_context_t ctx)
     struct rd_rt_node *node=vnode_fsnode(link);
     if(node->key!=RD_RT_FD_LINK)return ENOTSUP;
     int error=rd_rt_access(node->fs,ctx);if(error)return error;
-    proc_t p=vfs_context_proc(ctx);
+    proc_t p=rd_rt_fd_proc(ctx);
     if(proc_uniqueid(p)!=node->unique)return EACCES;
     struct fileproc *fp=NULL;vnode_t target=NULLVP;
     error=fp_getfvp(p,node->fd,&fp,&target);if(error)return error==EBADF?ENOENT:error;

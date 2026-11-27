@@ -25,12 +25,14 @@ gate and original libsystemd's event loop, with WindowServer absent. See
   file with mode 0666 under mask 027 and requires mode 0640; fork inheritance
   and parent independence are also checked.
 * `getrlimit`, bounded `setrlimit`, and `prlimit64` use native limit storage and
-  enforcement. Mutation currently covers CORE and NOFILE in the current process;
+  enforcement. Mutation currently covers CORE, NPROC and NOFILE in the current process;
   earlier read-only resource mappings remain. The fixture lowers a child's soft
   and hard NOFILE limit, requires descriptor-limit enforcement and failed hard
   limit elevation, and verifies the parent's limit is unchanged. Infinity is
   translated rather than passed as an unchecked native value. No reporting clamp
-  replaces actual enforcement.
+  replaces actual enforcement. NPROC uses XNU's actual per-UID process count
+  and platform limit caps; the unprivileged vfork rollback fixture inherits a
+  finite hard limit and requires native fork to fail with EAGAIN at soft zero.
 * `wait4` supports exited children and WNOHANG with native selectors/reaping.
   Linux signal numbers and maxrss in KiB are emitted; zeroed native timeval
   padding preserves the AArch64 64-bit timeval representation. Blocking waits

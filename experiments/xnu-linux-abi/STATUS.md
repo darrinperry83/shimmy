@@ -1,5 +1,22 @@
 # Status — current checkpoint 28 November 2026
 
+
+Kernel `A680AF15-E53F-3212-9898-4FD0147C932C` passes experimental shared-map
+vfork as root and UID 65534: shared mappings/brk, committed and failed exec,
+child SIGKILL, separate signal state, repeated outcomes and failed-creation
+rollback. Original glibc posix_spawn passes pathname, filled signal-mask and
+pinned O_PATH/CLOEXEC descriptor launches. Proc-fd exec now handles native shadow
+process identity/file-table timing and retains the final component for process
+naming. Two failed-candidate panic reports are preserved. The switch remains
+disabled by default pending abnormal-owner and physical accounting qualification.
+The complete regression batch, including TTY jobs and zero live counts, passes
+with the switch temporarily enabled. Iteration boots can defer the startup suite;
+qualification explicitly replays it, and that replay passed on this candidate.
+Original systemd reaches PID-reference creation and fails ENOSYS; full init,
+installer and physical hardware qualification remain false. See
+[vfork/evidence.json](vfork/evidence.json), [spawn/evidence.json](spawn/evidence.json)
+and [UPDATE-POLICY.md](UPDATE-POLICY.md).
+
 Kernel `0F1BDAE2-B348-3FE1-BA1B-2831951760F1` additionally accepts the Linux
 MAP_STACK hint. XNU owns the mapping. The complete qualification batch passes
 with zero native live counts. The isolated spawn probe now reaches clone3

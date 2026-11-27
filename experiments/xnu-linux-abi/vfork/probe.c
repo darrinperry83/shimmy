@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdint.h>
+#include <signal.h>
+#include <sys/resource.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,9 +30,13 @@ struct shared {
 };
 static uint64_t now(void){struct timespec t;if(syscall(SYS_clock_gettime,1,&t))return 0;return (uint64_t)t.tv_sec*1000000000ULL+t.tv_nsec;}
 static void delay(uint64_t ns){uint64_t end=now()+ns;while(now()<end){} }
+static void caught_usr1(int signal){(void)signal;}
 static __attribute__((noreturn)) void child(void *arg){
  struct shared *s=arg;
  if(s->mode==0){
+  struct sigaction ignored={.sa_handler=SIG_IGN};
+  sigset_t change;sigemptyset(&change);sigaddset(&change,SIGUSR2);
+  if(sigaction(SIGUSR1,&ignored,NULL)||sigprocmask(SIG_UNBLOCK,&change,NULL))s->child_error=4;
   *(volatile unsigned long *)s->mapping=MAGIC;
   s->new_break=(uintptr_t)syscall(SYS_brk,s->old_break+SIZE);
   if(s->new_break!=s->old_break+SIZE)s->child_error=3;
@@ -61,12 +67,22 @@ static int check(const char *program,int mode){
  if(stack==MAP_FAILED||mapping==MAP_FAILED)return 10;
  struct shared s={.mapping=mapping,.program=program,.mode=mode,.pipefd={-1,-1}};
  if(mode==1){if(pipe(s.pipefd))return 24;snprintf(s.fdtext,sizeof(s.fdtext),"%d",s.pipefd[0]);}
+ struct sigaction saved_action={0};sigset_t saved_mask;
+ if(mode==0){
+  struct sigaction action={.sa_handler=caught_usr1};sigemptyset(&action.sa_mask);
+  sigset_t change;sigemptyset(&change);sigaddset(&change,SIGUSR2);
+  if(sigaction(SIGUSR1,&action,&saved_action)||sigprocmask(SIG_BLOCK,&change,&saved_mask))return 40;
+ }
  if(mode==0)s.old_break=(uintptr_t)syscall(SYS_brk,0);
  uint64_t begin=now();long pid=rd_clone_vfork(0x4111,(char *)stack+SIZE*2,child,&s);uint64_t elapsed=now()-begin;
  if(pid<=0){printf("VFORK_CLONE_ERROR mode=%d raw=%ld\n",mode,pid);return 11;}
  int status=0,failed=0;
  if(s.marker!=MAGIC)failed=12;
  if(mode==0){
+  struct sigaction observed={0};sigset_t observed_mask;
+  if(sigaction(SIGUSR1,NULL,&observed)||observed.sa_handler!=caught_usr1)failed=41;
+  if(sigprocmask(SIG_SETMASK,NULL,&observed_mask)||sigismember(&observed_mask,SIGUSR2)!=1)failed=42;
+  if(sigaction(SIGUSR1,&saved_action,NULL)||sigprocmask(SIG_SETMASK,&saved_mask,NULL))failed=43;
   if((uintptr_t)syscall(SYS_brk,0)!=s.old_break+SIZE)failed=27;
   if((uintptr_t)syscall(SYS_brk,s.old_break)!=s.old_break)failed=28;
   if(elapsed<50000000ULL||s.child_error||!s.new_mapping||*(volatile unsigned long *)mapping!=MAGIC)failed=13;
@@ -106,6 +122,18 @@ static int cow_control(void){
  if((uintptr_t)syscall(SYS_brk,initial)!=initial)return 38;
  munmap((void *)mapping,SIZE);puts("LINUX_MM_COW_BOOKKEEPING_PASS");return 0;
 }
+static int creation_rollback(void){
+ if(geteuid()==0)return 0;
+ struct rlimit before;if(getrlimit(RLIMIT_NPROC,&before))return 44;
+ struct rlimit limited=before;limited.rlim_cur=0;if(setrlimit(RLIMIT_NPROC,&limited))return 45;
+ void *stack=mmap(NULL,SIZE,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+ if(stack==MAP_FAILED)return 46;
+ struct shared s={.mode=3};long result=rd_clone_vfork(0x4111,(char *)stack+SIZE,child,&s);
+ int error=setrlimit(RLIMIT_NPROC,&before);munmap(stack,SIZE);
+ printf("VFORK_CREATION_ROLLBACK result=%ld restore_error=%d marker=%lu\n",result,error,s.marker);
+ if(result!=-EAGAIN||error||s.marker)return 47;
+ puts("LINUX_VFORK_CREATION_ROLLBACK_PASS");return 0;
+}
 int main(int argc,char **argv){
  if(argc==3&&!strcmp(argv[1],"exec-child")){
   char token=0;if(read(atoi(argv[2]),&token,1)!=1||token!=42)return 26;
@@ -113,6 +141,8 @@ int main(int argc,char **argv){
  }
  int control=cow_control();if(control)return control;
  if(argc==2&&!strcmp(argv[1],"mm-only"))return 0;
- for(int mode=0;mode<4;mode++){int error=check(argv[0],mode);if(error)return error;}
+ for(int repeat=0;repeat<3;repeat++)
+  for(int mode=0;mode<4;mode++){int error=check(argv[0],mode);if(error)return error;}
+ int rollback=creation_rollback();if(rollback)return rollback;
  puts("LINUX_VFORK_SHARED_VM_PASS");return 0;
 }

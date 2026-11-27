@@ -3,7 +3,8 @@
 The target is genuine CLONE_VM | CLONE_VFORK for original Arch glibc and systemd.
 Ordinary COW fork is not a substitute: the child must write the parent's spawn
 error field, and parent wakeup must follow exec commitment or child exit. The
-current kernel still rejects this clone; no shared-VM implementation is claimed.
+experimental path is enabled only through `kern.rdxnu_linux_vfork=1`; the
+default remains disabled pending abnormal-owner and accounting qualification.
 
 ## Executable contract
 
@@ -11,8 +12,10 @@ current kernel still rejects this clone; no shared-VM implementation is claimed.
 runs that exact ELF on Linux. `diagnose_vm.py` deploys the hashed ELF and native
 supervisor to the guarded APFS VM root. It requires root and UID 65534 passes,
 retains failure output, checks native COW isolation, and checks domain cleanup.
-It returns nonzero while clone remains unsupported and is deliberately absent
-from the passing qualification batch until implemented.
+It returns nonzero if any contract fails. `--enable-vfork` temporarily enables
+the experimental path and restores its previous setting even after a failure.
+The standard qualification batch runs only the ordinary-fork prerequisite; a
+separate shared-vfork run is required to qualify that experimental path.
 
 The clone trampoline supplies a separate aligned stack and SIGCHLD. Cases:
 
@@ -60,7 +63,7 @@ resource ownership for shared task maps.
 
 The Linux sidecar now owns an independently referenced VM bookkeeping object
 containing the heap base/current values and its own mutex. Ordinary fork copies
-those values into a fresh object. CLONE_VM will need to retain the same object,
+those values into a fresh object. The implemented CLONE_VM path retains the same object,
 while signal dispositions, pending queues, PDEATHSIG, and PID-domain state
 remain per-process. Merely sharing the native map would fail the brk case.
 Exec must detach the old VM state only after commitment; failed exec keeps it.
@@ -80,3 +83,27 @@ Before enabling the new path, add abnormal owner termination, repeated exec/exit
 creation rollback, memory-ledger lifetime, parent/child signal state separation,
 and live-record cleanup checks. Then rerun original posix_spawn, the regression
 batch, and unmodified systemd. All existing full-init flags remain false.
+
+
+## Current implementation
+
+`vfork_prepare.py` composes the final mounts overlay. A private registry in
+`vfork/native.inc` holds the canonical map and its original owning task while a
+separate native child task borrows that map. It never changes stock structure
+layouts or shares CPU/energy ledgers. Only registered borrowers bypass the
+single-owner setup/assertions; ordinary Darwin and Linux COW forks keep the
+native map-copy path. Committed child exec and child termination detach and wake
+the parent. Final task destruction clears the weak borrower key before reuse.
+
+The gate accepts only legacy clone flags `0x4111`, an aligned nonzero replacement
+stack, no TLS replacement, and a single-threaded owner. Nested borrowing, other
+CLONE_VM combinations, clone3 and Linux threads remain unsupported. The parent
+wait holds no proc reference, so native exec can drain references normally.
+
+The fixture repeats all four child outcomes three times, checks separate signal
+masks/dispositions, and forces failed native fork creation with an unprivileged
+NPROC soft limit of zero. The native supervisor supplies a finite inherited hard
+limit so Darwin does not clamp an inherited root infinity during restoration.
+All native map-bookkeeping, domain and vfork-record counts must return to zero.
+Abnormal owner termination and physical-driver/MTE accounting are still pending;
+the gate must stay disabled by default until their contracts are qualified.

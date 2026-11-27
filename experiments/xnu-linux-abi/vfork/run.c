@@ -9,7 +9,7 @@
 #include <errno.h>
 #include <string.h>
 static pid_t child;
-static void timeout(int s){(void)s;kill(child,SIGKILL);}
+static void timeout(int s){(void)s;kill(-child,SIGKILL);kill(child,SIGKILL);}
 int main(int argc,char **argv){
  if((argc<2||argc>4)||geteuid())return 2;
  static volatile int cow;
@@ -25,7 +25,10 @@ int main(int argc,char **argv){
   unsigned command=1;unsigned long key;size_t size=sizeof(key);
   if(sysctlbyname("kern.rdxnu_linux_domain",&key,&size,&command,sizeof(command)))return 4;
   if(chroot(argv[1])||chdir("/"))return 5;
-  if(nonroot&&(setgid(65534)||setuid(65534)))return 14;
+  /* A finite inherited hard limit avoids Darwin clamping an inherited root
+   * NPROC infinity during the unprivileged rollback test. */
+  if(nonroot){struct rlimit processes={128,128};
+   if(setrlimit(RLIMIT_NPROC,&processes)||setgid(65534)||setuid(65534))return 14;}
   char *args[]={"/usr/bin/vfork-probe",mm_only?"mm-only":NULL,NULL},*env[]={NULL};execve(args[0],args,env);perror("exec");return 6;
  }
  alarm(20);int status;while(waitpid(child,&status,0)<0)if(errno!=EINTR)return 7;alarm(0);
