@@ -60,8 +60,13 @@ Linux eventfd source is also a useful ABI audit reference:
 [fs/eventfd.c](https://github.com/torvalds/linux/blob/v6.18/fs/eventfd.c).
 Kernel-version differences must be recorded rather than inferred from an image tag.
 
+The later native signal profile adds [atomic temporary ppoll masks](PPOLL.md),
+including pending-signal wakeups and restoration across signal handlers.
+The original checkpoint's evidence above predates that qualification.
+
 Limits: ppoll accepts at most 128 entries, POLLIN/POLLOUT with ordinary error
-bits, no temporary signal mask, and a timeout fitting INT_MAX milliseconds.
+bits, and a timeout fitting INT_MAX milliseconds. Temporary masks may change
+native mapped signals; unmapped signal bits must remain unchanged.
 Nonnegative entries without IN/OUT, priority/extended poll modes and larger
 timeouts return explicit errors. Pipe/eventfd readiness is the qualification
 scope; general descriptor classes are not established by these tests.
