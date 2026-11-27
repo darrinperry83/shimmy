@@ -6,6 +6,7 @@ static int rd_linux_statfs_copyout(const struct statfs64 *s,user_addr_t address)
     struct rd_linux_statfs out={};
     if((!strcmp(s->f_fstypename,"tmpfs")||!strcmp(s->f_fstypename,"rddevfs")))out.type=0x1021994;
     else if(!strcmp(s->f_fstypename,"rddevpts"))out.type=0x1cd1;
+    else if(!strcmp(s->f_fstypename,"rdcgroup"))out.type=0x63677270;
     else if(!strcmp(s->f_fstypename,"rdprocfs"))out.type=0x9fa0;
     else if(!strcmp(s->f_fstypename,"rdsysfs"))out.type=0x62656572;
     else if(!strcmp(s->f_fstypename,"apfs"))out.type=0x4253584e;

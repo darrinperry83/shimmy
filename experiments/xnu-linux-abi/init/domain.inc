@@ -9,6 +9,9 @@ struct rd_linux_domain_binding {
     LIST_ENTRY(rd_linux_domain_binding) link;
     uint64_t identity;
     struct rd_linux_domain *domain;
+    pid_t pid;
+    uint64_t cgroup;
+    bool alive;
 };
 static LIST_HEAD(rd_linux_domain_bucket,rd_linux_domain_binding) rd_linux_domain_bindings[128];
 static LCK_GRP_DECLARE(rd_linux_domain_group,"rd_linux_domain");
@@ -18,6 +21,7 @@ static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain)
 {
     struct rd_linux_domain_binding *fresh=kalloc_type(struct rd_linux_domain_binding,Z_WAITOK|Z_ZERO|Z_NOFAIL);
     fresh->identity=proc_uniqueid(p);fresh->domain=domain;
+    fresh->pid=proc_getpid(p);fresh->alive=true;
     struct rd_linux_domain_bucket *bucket=&rd_linux_domain_bindings[fresh->identity&127];
     lck_spin_lock(&rd_linux_domain_lock);
     struct rd_linux_domain_binding *entry;
@@ -44,6 +48,15 @@ int rd_linux_domain_inherit(struct proc *parent,struct proc *child)
     struct rd_linux_domain *domain=rd_linux_domain_hold(parent);
     if(!domain)return 0;
     int error=rd_linux_domain_bind(child,domain);
+    if(!error){
+        uint64_t parent_id=proc_uniqueid(parent),child_id=proc_uniqueid(child);
+        struct rd_linux_domain_binding *source=NULL,*target=NULL;
+        lck_spin_lock(&rd_linux_domain_lock);
+        LIST_FOREACH(source,&rd_linux_domain_bindings[parent_id&127],link)if(source->identity==parent_id)break;
+        LIST_FOREACH(target,&rd_linux_domain_bindings[child_id&127],link)if(target->identity==child_id)break;
+        if(source&&target)target->cgroup=source->cgroup;
+        lck_spin_unlock(&rd_linux_domain_lock);
+    }
     if(error)rd_linux_domain_release(domain);
     return error;
 }
@@ -62,6 +75,7 @@ void rd_linux_domain_release(struct rd_linux_domain *d)
 {
     if(d&&os_ref_release(&d->references)==0){
         os_atomic_dec(&rd_linux_domains_live,relaxed);
+        rd_cg_tree_destroy(d->cgroup);
         kfree_type(struct rd_linux_domain,d);
     }
 }
@@ -109,7 +123,9 @@ static int rd_linux_domain_filter(proc_t p,void *context)
 }
 void rd_linux_domain_exit(struct proc *p)
 {
-    if(proc_is_shadow(p)||!rd_linux_domain_leader(p))return;
+    if(proc_is_shadow(p))return;
+    rd_cg_mark_exit(p);
+    if(!rd_linux_domain_leader(p))return;
     struct rd_linux_domain *d=rd_linux_domain_hold(p);
     if(!d)return;
     os_atomic_store(&d->closing,1,release);

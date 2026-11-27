@@ -14,7 +14,11 @@ kernel includes that fix.
 
 The full-root systemd diagnostic creates real devtmpfs and devpts as well as
 proc/sys/run/shm. Its first fatal error remains the missing cgroup2 backend.
-The cgroup source prototype is not yet integrated or qualified.
+Kernel `761769EF-59FF-38C4-AEA7-6543581F7CF2` now passes native cgroup2
+hierarchy/membership, fork/exec inheritance and removal gates, plus all earlier
+regressions. No resource controllers are advertised. Original systemd advances
+past the previous cgroup2 error and asserts at the unimplemented Linux `chdir`.
+See [cgroup/evidence.json](cgroup/evidence.json). Full unit boot remains false.
 
 The active authorized plan continues: finish terminal/signal semantics; implement
 remaining real systemd runtime contracts; integrate boot/recovery/install; then

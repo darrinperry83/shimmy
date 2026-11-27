@@ -8,11 +8,11 @@ HERE=Path(__file__).resolve().parent
 def overlay(root,edits):
     root=Path(root)
     path=root/'bsd/kern/rdxnu_linux_state.h';before,data=edits[path]
-    text=data.decode()+'\n'+(HERE/'init/domain.h').read_text()
+    text=data.decode()+'\n'+(HERE/'init/domain.h').read_text()+'\n'+(HERE/'cgroup/state.h').read_text()
     edits[path]=(before,text.encode())
 
     path=root/'bsd/kern/kern_sig.c';before,data=edits[path]
-    edits[path]=(before,data+b'\n'+(HERE/'init/domain.inc').read_bytes())
+    edits[path]=(before,data+b'\n'+(HERE/'init/domain.inc').read_bytes()+b'\n'+(HERE/'cgroup/membership.inc').read_bytes())
 
     path=root/'bsd/kern/rdxnu_linux_exec.h';before,data=edits[path];text=data.decode()
     text=replace_once(text,'    if(nr==220){',

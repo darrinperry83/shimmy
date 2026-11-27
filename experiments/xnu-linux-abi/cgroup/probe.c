@@ -1,0 +1,46 @@
+/* Same raw Linux ELF on the reference kernel and native XNU personality. */
+typedef unsigned long U;
+static long sc(U n,U a,U b,U c,U d,U e)
+{register U x0 __asm__("x0")=a,x1 __asm__("x1")=b,x2 __asm__("x2")=c,x3 __asm__("x3")=d,x4 __asm__("x4")=e,x5 __asm__("x5")=0,x8 __asm__("x8")=n;
+ __asm__ volatile("svc #0":"+r"(x0):"r"(x1),"r"(x2),"r"(x3),"r"(x4),"r"(x5),"r"(x8):"memory","cc");return (long)x0;}
+#define S(n,a,b,c,d,e) sc(n,(U)(a),(U)(b),(U)(c),(U)(d),(U)(e))
+#define CHECK(e) do{if(!(e)){static const char m[]="CGROUP_CHECK " #e "\n";S(64,2,m,sizeof(m)-1,0,0);return 201;}}while(0)
+static U length(const char *s){U n=0;while(s[n])n++;return n;}
+static int same(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
+static int contains(const char *a,const char *b){for(;*a;a++){U i=0;while(b[i]&&a[i]==b[i])i++;if(!b[i])return 1;}return 0;}
+static long readfile(const char *path,char *text,U capacity)
+{long fd=S(56,-100,path,0,0,0);if(fd<0)return fd;long got=S(63,fd,text,capacity-1,0,0);S(57,fd,0,0,0,0);if(got>=0)text[got]=0;return got;}
+static long writefile(const char *path,const char *text)
+{long fd=S(56,-100,path,1,0,0);if(fd<0)return fd;long got=S(64,fd,text,length(text),0,0);S(57,fd,0,0,0,0);return got;}
+static int empty_group(void)
+{char text[4096];for(unsigned i=0;i<200;i++){if(readfile("/cg/rdxnu-test/cgroup.events",text,sizeof(text))>0&&contains(text,"populated 0\n"))return 1;
+ struct {long sec,nsec;} delay={0,10000000};S(73,0,0,&delay,0,0);}return 0;}
+static int child_check(void)
+{char text[4096];CHECK(readfile("/proc/self/cgroup",text,sizeof(text))>0&&same(text,"0::/rdxnu-test\n"));return 0;}
+int cgroup_main(long argc,char **argv)
+{
+ if(argc>1&&same(argv[1],"child"))return child_check();
+ CHECK(S(40,"proc","/proc","proc",0,0)==0);
+ CHECK(S(40,"cgroup2","/cg","cgroup2",14,"nsdelegate,memory_recursiveprot")==0);
+ U stat[16]={};CHECK(S(43,"/cg",stat,0,0,0)==0&&stat[0]==0x63677270);
+ char text[4096];CHECK(readfile("/proc/self/cgroup",text,sizeof(text))>0&&same(text,"0::/\n"));
+ CHECK(S(34,-100,"/cg/rdxnu-test",0755,0,0)==0);
+ CHECK(S(34,-100,"/cg/rdxnu-test/nested",0755,0,0)==0);
+ CHECK(readfile("/cg/cgroup.stat",text,sizeof(text))>0&&contains(text,"nr_descendants 2\n"));
+ CHECK(empty_group());
+ CHECK(writefile("/cg/rdxnu-test/cgroup.procs","0\n")==2);
+ CHECK(child_check()==0);
+ CHECK(readfile("/cg/rdxnu-test/cgroup.events",text,sizeof(text))>0&&contains(text,"populated 1\n"));
+ CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==-16);
+ long child=S(220,17,0,0,0,0);CHECK(child>=0);
+ if(!child){CHECK(child_check()==0);char *args[]={"/probe","child",0},*env[]={0};S(221,args[0],args,env,0,0);return 202;}
+ int status=-1;CHECK(S(260,child,&status,0,0,0)==child&&status==0);
+ CHECK(writefile("/cg/cgroup.procs","0\n")==2);
+ CHECK(empty_group());
+ CHECK(S(35,-100,"/cg/rdxnu-test/nested",0x200,0,0)==0);
+ CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==0);
+ CHECK(readfile("/cg/cgroup.stat",text,sizeof(text))>0&&contains(text,"nr_descendants 0\n"));
+ CHECK(S(39,"/cg",0,0,0,0)==0&&S(39,"/proc",0,0,0,0)==0);
+ static const char pass[]="LINUX_CGROUP_HIERARCHY_PASS\n";CHECK(S(64,1,pass,sizeof(pass)-1,0,0)==sizeof(pass)-1);return 0;
+}
+__asm__(".text\n.global _start\n_start:\nldr x0,[sp]\nadd x1,sp,#8\nbl cgroup_main\nmov x8,#94\nsvc #0\nb .\n");

@@ -83,7 +83,7 @@ def overlay(root,edits):
                 '        error=rd_mount_track(mp,ctx);if(error)goto out4;\n\t\tvnode_lock_spin(vp);\n\t\tCLR(vp->v_flag, VMOUNT);\n\t\tvp->v_mountedhere = mp;')
             s=replace_once(s,'out4:\n\t(void)VFS_UNMOUNT(mp, MNT_FORCE, ctx);','out4:\n    rd_mount_forget(mp);\n\t(void)VFS_UNMOUNT(mp, MNT_FORCE, ctx);')
             s=replace_once(s,'\tlck_rw_done(&mp->mnt_rwlock);\n\tmount_list_remove(mp);','    rd_mount_forget(mp);\n\tlck_rw_done(&mp->mnt_rwlock);\n\tmount_list_remove(mp);')
-            s+='\n#include <sys/mman.h>\nuint64_t rd_linux_domain_id(struct proc *);\n'+(HERE/'mounts/topology.inc').read_text()+'\n'+(HERE/'mounts/native.inc').read_text()+'\n'+(HERE/'mounts/readdir.inc').read_text()+'\n'+(HERE/'mounts/diagnostic.inc').read_text()+'\n'+(HERE/'mounts/runtime.inc').read_text()+'\n'+(HERE/'mounts/devices.inc').read_text()+'\n'+(HERE/'mounts/pty.inc').read_text()
+            s+='\n#include <sys/mman.h>\n#include <kern/rdxnu_linux_state.h>\nuint64_t rd_linux_domain_id(struct proc *);\n'+(HERE/'mounts/topology.inc').read_text()+'\n'+(HERE/'mounts/native.inc').read_text()+'\n'+(HERE/'mounts/readdir.inc').read_text()+'\n'+(HERE/'mounts/diagnostic.inc').read_text()+'\n'+(HERE/'mounts/runtime.inc').read_text()+'\n'+(HERE/'mounts/devices.inc').read_text()+'\n'+(HERE/'mounts/pty.inc').read_text()+'\n'+(HERE/'cgroup/vfs.inc').read_text()+'\n'+(HERE/'cgroup/mount.inc').read_text()
             header=root/'bsd/vfs/rdxnu_linux_statfs.h'
             if header.exists():raise ValueError(f'refusing to replace {header}')
             edits[header]=(None,(HERE/'mounts/statfs.h').read_bytes())

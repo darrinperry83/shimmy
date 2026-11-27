@@ -23,7 +23,7 @@ static int cleanup_mounts(const char *root){
  for(size_t i=0;i<sizeof(targets)/sizeof(targets[0]);i++){
   char path[PATH_MAX];if(snprintf(path,sizeof(path),"%s%s",root,targets[i])>=(int)sizeof(path))return -1;
   struct statfs fs;if(statfs(path,&fs)){if(errno==ENOENT)continue;perror("PID1_MANAGER_STATFS_ERROR");return -1;}
-  if(strcmp(fs.f_fstypename,"rdprocfs")&&strcmp(fs.f_fstypename,"tmpfs")&&strcmp(fs.f_fstypename,"rdsysfs")&&strcmp(fs.f_fstypename,"rddevfs")&&strcmp(fs.f_fstypename,"rddevpts"))continue;
+  if(strcmp(fs.f_fstypename,"rdprocfs")&&strcmp(fs.f_fstypename,"tmpfs")&&strcmp(fs.f_fstypename,"rdsysfs")&&strcmp(fs.f_fstypename,"rddevfs")&&strcmp(fs.f_fstypename,"rddevpts")&&strcmp(fs.f_fstypename,"rdcgroup"))continue;
   char parent[PATH_MAX];strlcpy(parent,path,sizeof(parent));char *slash=strrchr(parent,'/');if(!slash)return -1;*slash=0;
   struct statfs above;if(statfs(parent,&above)){perror("PID1_MANAGER_PARENT_STATFS_ERROR");return -1;}
   /* /sys/fs/cgroup can be an ordinary directory on sysfs. Only unmount

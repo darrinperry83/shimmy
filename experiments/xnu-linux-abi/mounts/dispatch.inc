@@ -10,6 +10,7 @@ int rd_linux_mount_pts(struct proc *,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_mount_devices(struct proc *,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_mount_tmpfs(struct proc *,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_mount_runtime(struct proc *,user_addr_t,user_addr_t,uint64_t,bool);
+int rd_linux_mount_cgroup(struct proc *,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_remount(struct proc *,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_unmount_tmpfs(struct proc *,user_addr_t,uint64_t);
 /* Linux pselect6's fd sets use 64-bit words; native select uses 32-bit
@@ -77,6 +78,7 @@ static int64_t rd_linux_mount_dispatch(struct proc *p,arm_saved_state_t *state,u
     char type[32];length=0;
     e=copyinstr(get_saved_state_reg(state,2),type,sizeof(type),&length);
     if(e)return -rd_linux_errno(e);
+    if(!strcmp(type,"cgroup2")){e=rd_linux_mount_cgroup(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}
     if(!strcmp(type,"proc")||!strcmp(type,"sysfs")){e=rd_linux_mount_runtime(p,a1,get_saved_state_reg(state,4),flags,!strcmp(type,"sysfs"));return e?-rd_linux_errno(e):0;}
     if(!strcmp(type,"devpts")){e=rd_linux_mount_pts(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}
     if(!strcmp(type,"devtmpfs")){e=rd_linux_mount_devices(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}

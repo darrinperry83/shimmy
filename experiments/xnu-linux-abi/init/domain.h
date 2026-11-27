@@ -6,6 +6,7 @@ struct rd_linux_domain {
     uint64_t identity;
     pid_t leader_pid;
     uint32_t closing;
+    struct rd_cg_tree *cgroup;
 };
 struct rd_linux_domain *rd_linux_domain_hold(struct proc *);
 void rd_linux_domain_release(struct rd_linux_domain *);

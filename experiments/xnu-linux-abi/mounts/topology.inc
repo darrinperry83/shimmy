@@ -65,7 +65,7 @@ static int rd_mount_report_one(mount_t mp,void *argument)
         flags&MNT_NOEXEC?",noexec":"",flags&MNT_NOATIME?",noatime":"",
         flags&MNT_STRICTATIME?",strictatime":"");
     const char *type=mp->mnt_vfsstat.f_fstypename;
-    if(!strcmp(type,"rdprocfs"))type="proc";else if(!strcmp(type,"rdsysfs"))type="sysfs";else if(!strcmp(type,"rddevfs"))type="devtmpfs";else if(!strcmp(type,"rddevpts"))type="devpts";
+    if(!strcmp(type,"rdprocfs"))type="proc";else if(!strcmp(type,"rdsysfs"))type="sysfs";else if(!strcmp(type,"rddevfs"))type="devtmpfs";else if(!strcmp(type,"rddevpts"))type="devpts";else if(!strcmp(type,"rdcgroup"))type="cgroup2";
     uint64_t id=vfs_mount_id(mp)+1,parent=id;
     if(mp->mnt_vnodecovered)parent=vfs_mount_id(vnode_mount(mp->mnt_vnodecovered))+1;
     dev_t device=mp->mnt_vfsstat.f_fsid.val[0];

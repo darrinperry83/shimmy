@@ -12,7 +12,7 @@ pid_t rd_linux_pid_parent(proc_t);
 proc_t rd_linux_pid_resolve(proc_t,pid_t);
 enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_RT_STATUS,RD_RT_COMM,RD_RT_UID_MAP,RD_RT_GID_MAP,RD_RT_MOUNTS_LINK,
-    RD_RT_MOUNTINFO,RD_RT_MOUNTS,RD_RT_FD_DIR,RD_RT_FD_LINK,
+    RD_RT_MOUNTINFO,RD_RT_MOUNTS,RD_RT_FD_DIR,RD_RT_FD_LINK,RD_RT_CGROUP,
     RD_SYS_FS=100,RD_SYS_CGROUP,RD_SYS_DEVICES,RD_SYS_SYSTEM,RD_SYS_CPU,
     RD_SYS_ONLINE,RD_SYS_POSSIBLE,RD_SYS_PRESENT,RD_SYS_KERNEL,RD_SYS_DEV,
     RD_SYS_CHAR,RD_SYS_BLOCK,RD_SYS_CLASS,RD_SYS_BUS};
@@ -118,6 +118,7 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
     }else if(parent->key==RD_RT_PROCESS){
         if(rd_rt_name(ap->a_cnp,"status"))key=RD_RT_STATUS;
         else if(rd_rt_name(ap->a_cnp,"comm"))key=RD_RT_COMM;
+        else if(rd_rt_name(ap->a_cnp,"cgroup"))key=RD_RT_CGROUP;
         else if(rd_rt_name(ap->a_cnp,"uid_map"))key=RD_RT_UID_MAP;
         else if(rd_rt_name(ap->a_cnp,"gid_map"))key=RD_RT_GID_MAP;
         else if(rd_rt_name(ap->a_cnp,"fd"))key=RD_RT_FD_DIR;
@@ -267,7 +268,7 @@ static int rd_rt_readdir(struct vnop_readdir_args *ap)
         kfree_data(items,capacity*sizeof(*items));
     }else{
         static const struct {const char *name;enum rd_rt_key key;} children[]={
-            {"status",RD_RT_STATUS},{"comm",RD_RT_COMM},{"uid_map",RD_RT_UID_MAP},{"gid_map",RD_RT_GID_MAP},
+            {"cgroup",RD_RT_CGROUP},{"status",RD_RT_STATUS},{"comm",RD_RT_COMM},{"uid_map",RD_RT_UID_MAP},{"gid_map",RD_RT_GID_MAP},
             {"mountinfo",RD_RT_MOUNTINFO},{"mounts",RD_RT_MOUNTS},{"fd",RD_RT_FD_DIR}};
         for(unsigned i=0;i<sizeof(children)/sizeof(children[0]);i++)if(offset<i+3){error=rd_rt_dirent(ap->a_uio,children[i].name,(node->unique<<8)|children[i].key,children[i].key==RD_RT_FD_DIR?DT_DIR:DT_REG,i+3,&count);if(error)goto done;}
         if(ap->a_eofflag)*ap->a_eofflag=1;
@@ -292,8 +293,11 @@ static int rd_rt_read(struct vnop_read_args *ap)
     if(node->key==RD_SYS_ONLINE||node->key==RD_SYS_POSSIBLE||node->key==RD_SYS_PRESENT){
         length=rd_linux_cpu_list(text,4096,node->key==RD_SYS_ONLINE);
         if(length<0){error=EOVERFLOW;goto done;}
-    }else if(node->key==RD_RT_FILESYSTEMS)length=snprintf(text,4096,"nodev\tproc\nnodev\ttmpfs\nnodev\tsysfs\n");
-    else if(node->key==RD_RT_UID_MAP||node->key==RD_RT_GID_MAP){
+    }else if(node->key==RD_RT_FILESYSTEMS)length=snprintf(text,4096,"nodev\tproc\nnodev\ttmpfs\nnodev\tsysfs\nnodev\tcgroup2\n");
+    else if(node->key==RD_RT_CGROUP){
+        error=rd_cg_process_path(target,text+3,4093);if(error)goto done;
+        memcpy(text,"0::",3);length=(int)strlen(text);if(length+1>=4096){error=EOVERFLOW;goto done;}text[length++]='\n';text[length]=0;
+    }else if(node->key==RD_RT_UID_MAP||node->key==RD_RT_GID_MAP){
         /* Linux user namespaces are not implemented: native UID/GID values
          * form this domain's unchanged initial identity mapping. */
         length=snprintf(text,4096,"         0          0 4294967295\n");
