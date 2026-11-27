@@ -2,12 +2,17 @@
 static int topology_mounts(void)
 {
  for(unsigned cycle=0;cycle<2;cycle++){
-  CHECK(S(40,"sysfs","/sys","sysfs",14,0)==0);
+  CHECK(S(40,"sysfs","/sys","sysfs",15,0)==0);
   long target=S(56,-100,"/sys/fs/cgroup",0x204000,0,0);CHECK(target>=0);
   char path[64]="/proc/self/fd/",reverse[24];unsigned at=14,count=0;U value=(U)target;
   do{reverse[count++]='0'+value%10;value/=10;}while(value);while(count)path[at++]=reverse[--count];path[at]=0;
   CHECK(S(40,"cgroup2",path,"cgroup2",14,"nsdelegate,memory_recursiveprot")==0);
   CHECK(S(57,target,0,0,0,0)==0);
+  CHECK(S(34,-100,"/sys/fs",0755,0,0)==-17);
+  CHECK(S(34,-100,"/sys/fs/cgroup",0755,0,0)==-17);
+  CHECK(S(34,-100,"/sys/fs/cgroup/",0755,0,0)==-17);
+  CHECK(S(34,-100,"/sys/fs/cgroup/.",0755,0,0)==-17);
+  CHECK(S(34,-100,"/sys/fs/rdxnu-absent",0755,0,0)==-30);
   U info[16]={};CHECK(S(43,"/sys/fs/cgroup",info,0,0,0)==0&&info[0]==0x63677270);
   long made=S(34,-100,"/sys/fs/cgroup/rdxnu-topology",0755,0,0);
   if(made<0){char error[]="TOPOLOGY_MKDIR_ERRNO=000\n";unsigned e=(unsigned)-made;error[21]='0'+e/100%10;error[22]='0'+e/10%10;error[23]='0'+e%10;S(64,2,error,sizeof(error)-1,0,0);}

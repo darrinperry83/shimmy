@@ -1,5 +1,13 @@
 # Status — current checkpoint 28 November 2026
 
+Kernel `9D0228B0-13B6-35F9-8D67-F2B7259081B0` additionally resolves existing
+sysfs entries for CREATE lookup. Native mkdir reports EEXIST for existing paths,
+including the mounted cgroup root, while missing sysfs final names remain EROFS.
+The expanded Linux/XNU comparison and all regressions pass; live counters return
+to zero. Original systemd now creates unit cgroups and reaches executor
+serialization; its next shared spawn failure is empty ambient-capability setup.
+Full init remains false. See [cgroup/root-mkdir-evidence.json](cgroup/root-mkdir-evidence.json).
+
 Kernel `7FDBEEE4-FE9F-3DA4-BC26-F63F2814C8C9` additionally passes native Unix
 datagram socketpairs, zero-length messages, native write/fork ownership, failed
 copyout cleanup, receive credential toggling and Linux peer-close behavior.

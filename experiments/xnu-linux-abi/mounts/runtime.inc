@@ -94,10 +94,11 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
 {
     *ap->a_vpp=NULLVP;struct rd_rt_node *parent=vnode_fsnode(ap->a_dvp);vfs_context_t ctx=ap->a_context;
     int error=rd_rt_access(parent->fs,ctx);if(error)return error;
-    /* A mutating namei operation traverses read-only parents before crossing
-     * into a mounted writable child. Reject mutation of this filesystem only
-     * at the last component; intermediate lookup must still find its graft. */
-    if(ap->a_cnp->cn_nameiop!=LOOKUP&&(ap->a_cnp->cn_flags&ISLASTCN))return EROFS;
+    /* CREATE must resolve an existing sysfs node before native mkdir can
+     * report EEXIST or cross its mounted writable child. Missing final names
+     * still fail EROFS; this does not enable writes to the sysfs view. */
+    if(ap->a_cnp->cn_nameiop!=LOOKUP&&(ap->a_cnp->cn_flags&ISLASTCN)&&
+        !(parent->fs->sysfs&&ap->a_cnp->cn_nameiop==CREATE))return EROFS;
     if(rd_rt_name(ap->a_cnp,".")){error=vnode_get(ap->a_dvp);if(!error)*ap->a_vpp=ap->a_dvp;return error;}
     if(parent->fs->sysfs){
         enum rd_rt_key key=0;
@@ -107,7 +108,7 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
                 if(rd_sys_entries[i].key==parent->key){key=rd_sys_entries[i].parent;break;}
         }else for(unsigned i=0;i<sizeof(rd_sys_entries)/sizeof(rd_sys_entries[0]);i++)
             if(rd_sys_entries[i].parent==parent->key&&rd_rt_name(ap->a_cnp,rd_sys_entries[i].name)){key=rd_sys_entries[i].key;break;}
-        if(!key)return ENOENT;
+        if(!key)return ap->a_cnp->cn_nameiop==CREATE&&(ap->a_cnp->cn_flags&ISLASTCN)?EROFS:ENOENT;
         return rd_rt_node_get(parent->fs,key,0,0,ap->a_dvp,ap->a_cnp,ap->a_vpp);
     }
     if(rd_rt_name(ap->a_cnp,"..")){
