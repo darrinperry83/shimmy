@@ -1,0 +1,37 @@
+{
+  "kernel_uuid": "C6D12A32-354D-3A25-81EC-71BD27A7A534",
+  "collection_sha256": "e8983d9c6cabcfaca99c7f2a1db81ce9ba7b9aef9f6bfbab1f1a06220717e821",
+  "linux_inotify_close_pass": true,
+  "reference": {
+    "linux_reference_pass": true,
+    "linux_reference_kernel": "6.8.0-117-generic",
+    "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
+    "linux_elf_sha256": "9c60a1c437cb48aec019a8eb568a83406831c2a5ddf9f27363353bc23e66f336",
+    "native_supervisor_sha256": "b427b47b9b34542f21b8b2f234c0be138d4d3d1867c6a1e56181db77a40c6952",
+    "reference_log_sha256": "6daffaba196ec8e44ef04687ba913f43af64ec0f8e689f654b65dfc13953ebc9",
+    "native_runtime_pass": false
+  },
+  "scope": "Non-directory native regular/character inode IN_CLOSE events, dup/fork, hard-link and rename identity, mask replacement/add/create, one-shot, epoll readiness, event-only references and unmount retirement. Existing cgroup notification and Bash job-control regressions pass.",
+  "full_inotify_abi_pass": false,
+  "systemd_getty_pass": false,
+  "full_init_boot_pass": false,
+  "next_observed_failure": "getty still exits 208/STDIN; its final diagnostic failure is ppoll (73) EOPNOTSUPP with a temporary signal mask. Exact systemd acquire_terminal source uses ppoll with poll_ss after TIOCSCTTY EPERM.",
+  "artifacts": {
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/candidate.json": "5a19e2894aa98e278e94233883b1a8f08907282622a0f6c740d45dc21e597a15",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/cgroup-regression.log": "48c042babd33711cded16a7db8de8b25edf33ce869e5249dcad74760bec8dfa7",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/inotify-close/dynamic": "9c60a1c437cb48aec019a8eb568a83406831c2a5ddf9f27363353bc23e66f336",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/inotify-close/linux-reference.log": "6daffaba196ec8e44ef04687ba913f43af64ec0f8e689f654b65dfc13953ebc9",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/inotify-close/run": "b427b47b9b34542f21b8b2f234c0be138d4d3d1867c6a1e56181db77a40c6952",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/inotify-close/runtime-verification.json": "471f1d40e7dfdec545f0c51544053da86bb31ac014dc24dfb5304ae32f04e2a9",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/inotify-close/verification.json": "e08aa23a2dfdeee5fddc29b374e958fe4b108cd39ef9e3a8558a586b12fd46e3",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/inotify-close/vm-case-1.log": "614ce31c3682e9d5d791a4b0b902168322d3b0f25ff24f674955cb9912d760c6",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/inotify-close/vm-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/inotify-close/vm-stdout.log": "614ce31c3682e9d5d791a4b0b902168322d3b0f25ff24f674955cb9912d760c6",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/source-audit.json": "13d36245aaf9f8d5f8d0c3f5735bfc0a25a80376b1fdb72a1d222e05b99b2e5c",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/systemd-errors.log": "deb33a411ec9caa7eded432bacf557068e4770114d610dcbb44aa713109d58a9",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/tty-regression.log": "bee73e18ebfc957b085cf2dc99e2695acd41dc174307788ace9b2cd74cd68ee5",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/vm-systemd-diagnostic.json": "4bd2f0f100d3ddbf2aa11c282a70b4082d51e2a2c619cc77a8edf131490ea554",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/vm-systemd-stderr.log": "92ee0ff945e3d44c2b8876a727e1c926c758287d692b34951f835b0274c3564c",
+    "out/checkpoints/c6d12a32-354d-3a25-81ec-71bd27a7a534/vm-systemd-stdout.log": "a4b21ab0f31810dd8c1f8927813040a4d47a600f05d3e4c5389ba5d277b4643a"
+  }
+}

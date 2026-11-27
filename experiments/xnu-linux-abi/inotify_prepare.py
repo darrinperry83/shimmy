@@ -24,4 +24,13 @@ def overlay(root,edits):
     edits[path]=(before,s.encode())
     path=root/'bsd/kern/kern_descrip.c';before,data=edits[path]
     s=replace_once(data.decode(),'\tcase DTYPE_RDXNU_SIGNALFD:', '\tcase DTYPE_RDXNU_INOTIFY:\n\tcase DTYPE_RDXNU_SIGNALFD:');edits[path]=(before,s.encode())
+    path=root/'bsd/vfs/vfs_vnops.c';before,data=edits[path]
+    s=replace_once(data.decode(),'\terror = VNOP_CLOSE(vp, flags, ctx);',
+        '\terror = VNOP_CLOSE(vp, flags, ctx);\n\textern void rd_linux_inotify_vnode_close(vnode_t,int);\n\trd_linux_inotify_vnode_close(vp,flags);')
+    edits[path]=(before,s.encode())
+    path=root/'bsd/vfs/vfs_subr.c'
+    before,data=edits[path] if path in edits else (path.read_bytes(),path.read_bytes())
+    s=replace_once(data.decode(),'\tOSAddAtomicLong(1, &num_recycledvnodes);',
+        '\textern void rd_linux_inotify_vnode_reclaim(vnode_t);\n\trd_linux_inotify_vnode_reclaim(vp);\n\tOSAddAtomicLong(1, &num_recycledvnodes);')
+    edits[path]=(before,s.encode())
     return edits

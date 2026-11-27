@@ -1,0 +1,65 @@
+#define _GNU_SOURCE
+#include <sys/inotify.h>
+#include <sys/epoll.h>
+#include <sys/mount.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#define CHECK(e) do{if(!(e)){fprintf(stderr,"INOTIFY_CLOSE_CHECK line=%d errno=%d: %s\n",__LINE__,errno,#e);return 201;}}while(0)
+static int empty(int fd){char buffer[64];errno=0;return read(fd,buffer,sizeof(buffer))==-1&&errno==EAGAIN;}
+static int event(int fd,int wd,uint32_t mask){
+ struct inotify_event e;ssize_t n=read(fd,&e,sizeof(e));
+ if(n!=sizeof(e)||e.wd!=wd||e.mask!=mask||e.cookie||e.len){fprintf(stderr,"EVENT n=%ld wd=%d mask=%x expected=%d:%x\n",(long)n,e.wd,e.mask,wd,mask);return 0;}
+ return 1;
+}
+int main(void){
+ CHECK(mount("tmpfs","/tmp","tmpfs",MS_NOSUID|MS_NODEV,"mode=1777,size=4m")==0);
+ const char *path="/tmp/close-file",*alias="/tmp/close-alias";
+ int fd=open(path,O_CREAT|O_EXCL|O_RDWR,0600);CHECK(fd>=0&&close(fd)==0);
+ int ino=inotify_init1(IN_NONBLOCK|IN_CLOEXEC),ep=epoll_create1(EPOLL_CLOEXEC);CHECK(ino>=0&&ep>=0);
+ CHECK(fcntl(ino,F_GETFD)==FD_CLOEXEC&&(fcntl(ino,F_GETFL)&O_NONBLOCK));
+ int wd=inotify_add_watch(ino,path,IN_CLOSE);CHECK(wd>0&&empty(ino));
+ struct epoll_event poll={.events=EPOLLIN,.data.u64=19};CHECK(epoll_ctl(ep,EPOLL_CTL_ADD,ino,&poll)==0);
+ fd=open(path,O_RDONLY);CHECK(fd>=0);int copy=dup(fd);CHECK(copy>=0&&close(fd)==0&&empty(ino));
+ CHECK(close(copy)==0&&epoll_wait(ep,&poll,1,1000)==1&&poll.data.u64==19);
+ char small[15];errno=0;CHECK(read(ino,small,sizeof(small))==-1&&errno==EINVAL);
+ CHECK(event(ino,wd,IN_CLOSE_NOWRITE)&&empty(ino));
+ fd=open(path,O_WRONLY);CHECK(fd>=0&&close(fd)==0&&event(ino,wd,IN_CLOSE_WRITE));
+ CHECK(inotify_add_watch(ino,path,IN_CLOSE_NOWRITE)==wd);
+ fd=open(path,O_WRONLY);CHECK(fd>=0&&close(fd)==0&&empty(ino));
+ errno=0;CHECK(inotify_add_watch(ino,path,IN_CLOSE|IN_MASK_CREATE)==-1&&errno==EEXIST);
+ CHECK(inotify_add_watch(ino,path,IN_CLOSE_WRITE|IN_MASK_ADD)==wd);
+ CHECK(link(path,alias)==0&&inotify_add_watch(ino,alias,IN_CLOSE)==wd);
+ CHECK(rename(path,"/tmp/close-renamed")==0);
+ fd=open(alias,O_RDONLY);CHECK(fd>=0&&close(fd)==0&&event(ino,wd,IN_CLOSE_NOWRITE));
+ int other=inotify_init1(IN_NONBLOCK),ow=inotify_add_watch(other,alias,IN_CLOSE_WRITE);CHECK(other>=0&&ow>0);
+ pid_t child=fork();CHECK(child>=0);
+ if(!child){int f=open(alias,O_WRONLY);if(f<0||close(f))_exit(202);_exit(0);}
+ int status=0;CHECK(waitpid(child,&status,0)==child&&WIFEXITED(status)&&WEXITSTATUS(status)==0);
+ CHECK(event(ino,wd,IN_CLOSE_WRITE)&&event(other,ow,IN_CLOSE_WRITE));
+ CHECK(inotify_rm_watch(other,ow)==0&&event(other,ow,IN_IGNORED)&&close(other)==0);
+ CHECK(inotify_add_watch(ino,alias,IN_CLOSE_NOWRITE|IN_ONESHOT)==wd);
+ fd=open(alias,O_RDONLY);CHECK(fd>=0&&close(fd)==0);
+ CHECK(event(ino,wd,IN_CLOSE_NOWRITE)&&event(ino,wd,IN_IGNORED)&&empty(ino));
+ errno=0;CHECK(inotify_rm_watch(ino,wd)==-1&&errno==EINVAL);
+ wd=inotify_add_watch(ino,alias,IN_CLOSE);CHECK(wd>0);
+ /* An event-only watch must not make an otherwise idle mount busy. */
+ CHECK(umount("/tmp")==0);
+ CHECK(event(ino,wd,IN_UNMOUNT)&&event(ino,wd,IN_IGNORED)&&empty(ino));
+ CHECK(mount("devtmpfs","/dev","devtmpfs",MS_NOSUID|MS_NOEXEC,"mode=0755,size=4m")==0);
+ CHECK(mount("devpts","/dev/pts","devpts",MS_NOSUID|MS_NOEXEC,"newinstance,gid=5,mode=0620,ptmxmode=0666")==0);
+ int master=open("/dev/ptmx",O_RDWR|O_NOCTTY);CHECK(master>=0);
+ int unlocked=0,index=-1;CHECK(ioctl(master,TIOCSPTLCK,&unlocked)==0&&ioctl(master,TIOCGPTN,&index)==0);
+ char terminal[64];CHECK(snprintf(terminal,sizeof(terminal),"/dev/pts/%d",index)>0);
+ wd=inotify_add_watch(ino,terminal,IN_CLOSE);CHECK(wd>0);
+ fd=open(terminal,O_RDWR|O_NOCTTY);CHECK(fd>=0&&isatty(fd));
+ CHECK(close(fd)==0&&event(ino,wd,IN_CLOSE_WRITE));
+ CHECK(inotify_rm_watch(ino,wd)==0&&event(ino,wd,IN_IGNORED)&&close(master)==0);
+ CHECK(close(ep)==0&&close(ino)==0);
+ puts("LINUX_INOTIFY_CLOSE_PASS");return 0;
+}

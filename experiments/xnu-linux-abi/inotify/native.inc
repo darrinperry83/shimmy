@@ -1,5 +1,5 @@
 /* Bounded inotify objects with native descriptors, wait queues and knotes.
- * This backend accepts owned cgroup.events IN_MODIFY watches only. */
+ * Owned cgroup.events IN_MODIFY and native non-directory IN_CLOSE watches. */
 #include <sys/select.h>
 #include <sys/namei.h>
 #include <sys/eventvar.h>
@@ -15,6 +15,7 @@ struct rd_ino_watch {
     struct rd_ino_watch *retired;
     struct rd_inotify *owner;
     struct rd_linux_domain *domain;
+    vnode_t vnode;
     uint64_t group,epoch,generation;
     uint32_t mask;int wd;unsigned slot;
 };
@@ -27,6 +28,7 @@ struct rd_inotify {
 static LCK_GRP_DECLARE(rd_ino_group,"rd_linux_inotify");
 static LCK_MTX_DECLARE(rd_ino_registry_lock,&rd_ino_group);
 static LIST_HEAD(,rd_ino_watch) rd_ino_watches;
+static uint64_t rd_ino_vnode_watches;
 static void rd_ino_wake(struct rd_inotify *object)
 {wakeup(object);selwakeup(&object->select);KNOTE(&object->select.si_note,1);}
 /* Caller holds object->lock. Consecutive identical unread events coalesce. */
@@ -47,6 +49,7 @@ static void rd_ino_retire(struct rd_ino_watch *watch,uint32_t cause,bool ignored
 {
     struct rd_inotify *object=watch->owner;
     LIST_REMOVE(watch,link);object->watches[watch->slot]=NULL;
+    if(watch->vnode)os_atomic_dec(&rd_ino_vnode_watches,relaxed);
     lck_mtx_lock(&object->lock);
     if(cause)rd_ino_push(object,watch->wd,cause);
     if(ignored)rd_ino_push(object,watch->wd,0x8000);
@@ -56,13 +59,38 @@ static void rd_ino_retire(struct rd_ino_watch *watch,uint32_t cause,bool ignored
 static void rd_ino_free_retired(struct rd_ino_watch *watch)
 {
     while(watch){struct rd_ino_watch *next=watch->retired;
+        if(watch->vnode)vnode_rele_ext(watch->vnode,O_EVTONLY,0);
         rd_linux_domain_release(watch->domain);kfree_type(struct rd_ino_watch,watch);watch=next;}
+}
+/* vn_close holds an iocount. Watch references use O_EVTONLY: they preserve
+ * identity without keeping a mount busy or counting as a terminal opener.
+ * Reclaim runs with the vnode unlocked, before its identity is destroyed. */
+void rd_linux_inotify_vnode_close(vnode_t vp,int flags)
+{
+    if(!os_atomic_load(&rd_ino_vnode_watches,relaxed))return;
+    uint32_t event=(flags&FWRITE)?8:16;
+    struct rd_ino_watch *watch,*next,*retired=NULL;
+    lck_mtx_lock(&rd_ino_registry_lock);
+    LIST_FOREACH_SAFE(watch,&rd_ino_watches,link,next)if(watch->vnode==vp&&(watch->mask&event)){
+        lck_mtx_lock(&watch->owner->lock);rd_ino_push(watch->owner,watch->wd,event);lck_mtx_unlock(&watch->owner->lock);
+        if(watch->mask&0x80000000U)rd_ino_retire(watch,0,true,&retired);
+    }
+    lck_mtx_unlock(&rd_ino_registry_lock);rd_ino_free_retired(retired);
+}
+void rd_linux_inotify_vnode_reclaim(vnode_t vp)
+{
+    if(!os_atomic_load(&rd_ino_vnode_watches,relaxed))return;
+    mount_t mp=vnode_mount(vp);uint32_t cause=mp&&vfs_isunmount(mp)?0x2000:0;
+    struct rd_ino_watch *watch,*next,*retired=NULL;
+    lck_mtx_lock(&rd_ino_registry_lock);
+    LIST_FOREACH_SAFE(watch,&rd_ino_watches,link,next)if(watch->vnode==vp)rd_ino_retire(watch,cause,true,&retired);
+    lck_mtx_unlock(&rd_ino_registry_lock);rd_ino_free_retired(retired);
 }
 void rd_linux_inotify_cgroup_changed(struct rd_linux_domain *domain)
 {
     struct rd_ino_watch *watch,*next,*retired=NULL;
     lck_mtx_lock(&rd_ino_registry_lock);
-    LIST_FOREACH_SAFE(watch,&rd_ino_watches,link,next)if(watch->domain==domain){
+    LIST_FOREACH_SAFE(watch,&rd_ino_watches,link,next)if(!watch->vnode&&watch->domain==domain){
         struct rd_cg_tree *tree=domain->cgroup;lck_mtx_lock(&tree->lock);
         struct rd_cg_group *group=rd_cg_find(tree,watch->group);
         bool gone=!group||group->removed;uint64_t generation=group?group->event_generation:0;
@@ -77,7 +105,7 @@ void rd_linux_inotify_cgroup_changed(struct rd_linux_domain *domain)
 void rd_linux_inotify_cgroup_unmount(struct rd_linux_domain *domain,uint64_t epoch)
 {
     struct rd_ino_watch *watch,*next,*retired=NULL;lck_mtx_lock(&rd_ino_registry_lock);
-    LIST_FOREACH_SAFE(watch,&rd_ino_watches,link,next)if(watch->domain==domain&&watch->epoch==epoch)rd_ino_retire(watch,0x2000,true,&retired);
+    LIST_FOREACH_SAFE(watch,&rd_ino_watches,link,next)if(!watch->vnode&&watch->domain==domain&&watch->epoch==epoch)rd_ino_retire(watch,0x2000,true,&retired);
     lck_mtx_unlock(&rd_ino_registry_lock);rd_ino_free_retired(retired);
 }
 static int rd_ino_read(struct fileproc *fp,struct uio *uio,int flags,vfs_context_t ctx)
@@ -152,29 +180,39 @@ int rd_linux_inotify_watch(proc_t p,int fd,user_addr_t path,uint32_t mask,int32_
     struct fileproc *fp=NULL;int error=fp_lookup(p,fd,&fp,0);if(error)return error;
     if(fp->fp_glob->fg_ops!=&rd_ino_ops){fp_drop(p,fd,fp,0);return EINVAL;}
     if(!(mask&0xfff)){error=EINVAL;goto out;}
-    if((mask&~0xb3000002U)||(mask&0xfff)!=2){error=ENOTSUP;goto out;}
+    if(mask&~0xb300001aU){error=ENOTSUP;goto out;}
     struct nameidata nd;vfs_context_t ctx=vfs_context_current();
     NDINIT(&nd,LOOKUP,OP_LOOKUP,(mask&0x2000000U)?NOFOLLOW:FOLLOW,UIO_USERSPACE,path,ctx);
     error=namei(&nd);if(error)goto out;
-    vnode_t vp=nd.ni_vp;struct rd_ino_watch *fresh=NULL;struct rd_linux_domain *domain=NULL;
+    vnode_t vp=nd.ni_vp;struct rd_ino_watch *fresh=NULL;struct rd_linux_domain *domain=NULL;bool node_ref=false;
     if((mask&0x1000000U)&&!vnode_isdir(vp)){error=ENOTDIR;goto put;}
     error=vnode_authorize(vp,NULL,KAUTH_VNODE_READ_DATA,ctx);if(error)goto put;
     fresh=kalloc_type(struct rd_ino_watch,Z_WAITOK|Z_ZERO);if(!fresh){error=ENOMEM;goto put;}
-    struct rd_inotify *object=fp_get_data(fp);lck_mtx_lock(&rd_ino_registry_lock);
     uint64_t group=0,epoch=0,generation=0;
-    error=rd_linux_inotify_cgroup_snapshot(vp,&domain,&group,&epoch,&generation,ctx);
+    bool native=strcmp(vnode_mount(vp)->mnt_vfsstat.f_fstypename,"rdcgroup")!=0;
+    if(native){
+        if((mask&0xfff)&~0x18U||(!vnode_isreg(vp)&&!vnode_ischr(vp)))error=ENOTSUP;
+        else{
+            domain=rd_linux_domain_hold(p);error=domain?vnode_ref_ext(vp,O_EVTONLY,0):EPERM;
+            node_ref=!error;
+        }
+    }else if((mask&0xfff)!=2)error=ENOTSUP;
+    struct rd_inotify *object=fp_get_data(fp);lck_mtx_lock(&rd_ino_registry_lock);
+    if(!native&&!error)error=rd_linux_inotify_cgroup_snapshot(vp,&domain,&group,&epoch,&generation,ctx);
     if(!error){
         unsigned slot=0;struct rd_ino_watch *existing=NULL;
-        for(unsigned i=0;i<RD_INO_WATCHES;i++)if(object->watches[i]&&object->watches[i]->domain==domain&&object->watches[i]->group==group&&object->watches[i]->epoch==epoch){existing=object->watches[i];break;}
+        for(unsigned i=0;i<RD_INO_WATCHES;i++)if(object->watches[i]&&
+            (native?object->watches[i]->vnode==vp:(!object->watches[i]->vnode&&object->watches[i]->domain==domain&&object->watches[i]->group==group&&object->watches[i]->epoch==epoch))){existing=object->watches[i];break;}
         if(existing){if(mask&0x10000000U)error=EEXIST;else{existing->mask=(mask&0x20000000U)?existing->mask|mask:mask;*result=existing->wd;}}
         else{
             for(;slot<RD_INO_WATCHES&&object->watches[slot];slot++){}
             if(slot==RD_INO_WATCHES||object->next_wd==INT_MAX)error=ENOSPC;
             else{fresh->owner=object;fresh->domain=domain;domain=NULL;fresh->group=group;fresh->epoch=epoch;fresh->generation=generation;fresh->mask=mask;fresh->wd=object->next_wd++;fresh->slot=slot;
+                if(native){fresh->vnode=vp;node_ref=false;os_atomic_inc(&rd_ino_vnode_watches,relaxed);}
                 object->watches[slot]=fresh;LIST_INSERT_HEAD(&rd_ino_watches,fresh,link);*result=fresh->wd;fresh=NULL;}
         }
     }
-    lck_mtx_unlock(&rd_ino_registry_lock);if(domain)rd_linux_domain_release(domain);if(fresh)kfree_type(struct rd_ino_watch,fresh);
+    lck_mtx_unlock(&rd_ino_registry_lock);if(node_ref)vnode_rele_ext(vp,O_EVTONLY,0);if(domain)rd_linux_domain_release(domain);if(fresh)kfree_type(struct rd_ino_watch,fresh);
 put:vnode_put(vp);nameidone(&nd);
 out:fp_drop(p,fd,fp,0);return error;
 }

@@ -25,6 +25,8 @@ CASES=[
  ('timers',['timers/diagnose_vm.py']),
  ('topology',['cgroup/diagnose_vm.py','--mount-topology']),
  ('inotify',['cgroup/diagnose_vm.py','--notifications']),
+ ('inotify-close',['inotify/diagnose_close_vm.py']),
+ ('inotify-close',['inotify/diagnose_close_vm.py']),
  ('queue',['signals/diagnose_queued_vm.py']),
  ('signals',['signals/diagnose_vm.py']),
  ('signal-pstate',['signals/diagnose_pstate_vm.py']),
