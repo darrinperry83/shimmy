@@ -13,7 +13,7 @@ def overlay(root,edits):
     s=replace_once(s,'    if(flags&0x6000)return -95;', '    if((flags&0x6000)==0x2000)return -95;')
     s=replace_once(s,'static int64_t rd_linux_memory(', (HERE/'mounts/paths.inc').read_text()+'\n'+(HERE/'mounts/dispatch.inc').read_text()+'\nstatic int64_t rd_linux_memory(')
     s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
-        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if(nr==32||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||(nr>=52&&nr<=55)||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
+        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if(nr==32||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||(nr>=52&&nr<=55)||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==179||nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
     s=replace_once(s,'if ((flags & ~0x1832ULL) || !(flags & 2)) return -95;',
         'if ((flags & ~0x1833ULL) || ((flags & 3)!=1 && (flags & 3)!=2) || ((flags & 1)&&(flags & 0x20))) return -95;')
     s=replace_once(s,'args.flags = MAP_PRIVATE;', 'args.flags = (flags & 1) ? MAP_SHARED : MAP_PRIVATE;')
@@ -135,4 +135,6 @@ def overlay(root,edits):
     before,data=edits.get(path,(path.read_bytes(),path.read_bytes()))
     data+=b"\n#include <kern/misc_protos.h>\nint rd_linux_cpu_list(char *out,size_t capacity,bool online)\n{\n    size_t used=0;\n    for(processor_t cpu=processor_list;cpu;cpu=cpu->processor_list){\n        if(online&&os_atomic_load(&cpu->state,relaxed)<PROCESSOR_IDLE)continue;\n        int n=snprintf(out+used,capacity-used,\"%s%d\",used?\",\":\"\",cpu->cpu_id);\n        if(n<0||(size_t)n>=capacity-used)return -1;used+=n;\n    }\n    if(used+1>=capacity)return -1;out[used++]=\"\\n\"[0];out[used]=0;return (int)used;\n}\n"
     edits[path]=(before,data)
+    path=root/'bsd/kern/kern_sig.c';before,data=edits[path]
+    edits[path]=(before,data+b'\n'+(HERE/'mounts/sysinfo.inc').read_bytes())
     return edits

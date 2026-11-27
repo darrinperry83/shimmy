@@ -9,6 +9,7 @@
 #include <poll.h>
 #else
 #include <sys/vfs.h>
+#include <sys/sysinfo.h>
 #endif
 #include <unistd.h>
 #include <signal.h>
@@ -94,6 +95,14 @@ int main(int argc,char **argv){
  puts("MOUNT_NATIVE_FILES_READY");if(native_control())return 2;
  struct statfs before,after;if(statfs(directory,&before))return 2;
  puts("MOUNT_NATIVE_STATFS_READY");
+ uint64_t physical=0;
+#ifdef __linux__
+ struct sysinfo host;if(sysinfo(&host))return 2;physical=(uint64_t)host.totalram*host.mem_unit;
+#else
+ size_t physical_size=sizeof(physical);
+ if(sysctlbyname("hw.memsize_usable",&physical,&physical_size,NULL,0)){
+  physical_size=sizeof(physical);if(sysctlbyname("hw.memsize",&physical,&physical_size,NULL,0))return 2;}
+#endif
  pid_t parent=getpid();int output[2],release[2];if(pipe(output)||pipe(release))return 2;fflush(NULL);child=fork();if(child<0)return 2;
  if(!child){
   puts("MOUNT_NATIVE_CHILD_BEGIN");
@@ -120,6 +129,8 @@ int main(int argc,char **argv){
  if(after.f_type!=before.f_type||memcmp(&before.f_fsid,&after.f_fsid,sizeof(before.f_fsid)))return 1;
 #endif
  if(!WIFEXITED(status)||WEXITSTATUS(status)||!strstr(bytes,"LINUX_TMPFS_MOUNT_PASS\n")||getpid()!=parent||!released)return 1;
+ const char *reported=strstr(bytes,"SYSINFO_TOTAL_BYTES=");
+ if(!reported||strtoull(reported+strlen("SYSINFO_TOTAL_BYTES="),NULL,10)!=physical){fprintf(stderr,"SYSINFO_NATIVE_TOTAL_MISMATCH expected=%llu\n",(unsigned long long)physical);return 1;}
  snprintf(path,sizeof(path),"%s/tmp/underlying",directory);unlink(path);
  for(unsigned i=0;i<5;i++){snprintf(path,sizeof(path),"%s/%s",directory,dirs[i]);rmdir(path);}
  snprintf(path,sizeof(path),"%s/probe",directory);unlink(path);rmdir(directory);*directory=0;

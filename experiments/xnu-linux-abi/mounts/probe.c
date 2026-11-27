@@ -13,6 +13,8 @@ static void number(const char *label,unsigned size,long value){char text[32];uns
 struct stamp{long sec;unsigned nsec;int pad;};
 struct statx{unsigned mask,blksize;u64 attributes;unsigned nlink,uid,gid;unsigned short mode,pad;u64 ino,size,blocks,attributes_mask;struct stamp atime,btime,ctime,mtime;unsigned rmaj,rmin,dmaj,dmin;u64 mount;unsigned dio_mem,dio_off;u64 spare[12];};
 struct statfs{long type,bsize;u64 blocks,bfree,bavail,files,ffree;int fsid[2];long namelen,frsize,flags,spare[4];};
+struct sysinfo_data {long uptime;u64 loads[3],totalram,freeram,sharedram,bufferram,totalswap,freeswap;unsigned short procs,pad;unsigned alignment;u64 totalhigh,freehigh;unsigned mem_unit,reserved;};
+_Static_assert(sizeof(struct sysinfo_data)==112,"Linux sysinfo layout");
 _Static_assert(sizeof(struct statx)==256,"statx");
 _Static_assert(sizeof(struct statfs)==120,"statfs");
 static long statx(const char *path,struct statx *s){return sc(291,-100,(u64)path,0x4000,0x17ff,(u64)s,0);}
@@ -331,6 +333,11 @@ static int proc_batch(void){
 long probe_main(void){
  PROGRESS("MOUNT_PHASE_BEGIN");
  int stage=190;struct statx before,root,sx,other;struct statfs fs,byfd;char buffer[8]={0};
+ struct {u64 left;struct sysinfo_data info;u64 right;} host={.left=0x123,.right=0x456};
+ CHECK(SC(179,&host.info,0,0,0)==0&&host.left==0x123&&host.right==0x456);
+ CHECK(host.info.uptime>=0&&host.info.procs>0&&host.info.mem_unit>0&&host.info.totalram>0&&host.info.freeram<=host.info.totalram&&host.info.freeswap<=host.info.totalswap);
+ CHECK(SC(179,1,0,0,0)==-14&&SC(179,0,0,0,0)==-14);
+ number("SYSINFO_TOTAL_BYTES=",sizeof("SYSINFO_TOTAL_BYTES=")-1,(long)(host.info.totalram*host.info.mem_unit));
  CHECK(statx("/tmp",&before)==0&&(before.attributes_mask&0x2000)&&!(before.attributes&0x2000));
  PROGRESS("MOUNT_PHASE_STATX_PASS");
  long mounted=mount("/tmp","size=1m,nr_inodes=64,mode=1777",6);

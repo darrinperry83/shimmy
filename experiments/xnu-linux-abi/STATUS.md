@@ -1,5 +1,13 @@
 # Status — current checkpoint 27 November 2026
 
+Kernel `E7D954F1-04D4-3C8E-AA88-36C1E5542E84` passes native sysinfo layout,
+fault and bound tests, exact usable-RAM comparison against XNU's sysctl, and
+all earlier gates. Linux-specific shared/buffer accounting remains unavailable.
+Original systemd now exits 255 after early setup rather than entering the earlier
+assertion/abort loop. Its later console log must be captured before selecting the
+next fix. See [mounts/sysinfo-evidence.json](mounts/sysinfo-evidence.json).
+
+
 Kernel `75925721-8E03-374C-997E-1475FC1E1190` also passes the Linux uname
 layout and fault gates, native file-lock contention/dup/unlock/O_PATH gates,
 and all earlier regressions. The personality identifies itself as

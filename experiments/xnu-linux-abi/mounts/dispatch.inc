@@ -6,6 +6,7 @@ int rd_linux_terminal_ioctl(struct proc *,int,uint32_t,user_addr_t);
 void rd_linux_mount_error(struct proc *,uint64_t,int64_t);
 int rd_linux_getdents(struct proc *,int,user_addr_t,size_t,user_ssize_t *);
 int rd_linux_mount_authorize(struct proc *);
+int rd_linux_sysinfo(struct proc *,user_addr_t);
 int rd_linux_mount_pts(struct proc *,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_mount_devices(struct proc *,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_mount_tmpfs(struct proc *,user_addr_t,user_addr_t,uint64_t);
@@ -51,6 +52,7 @@ static int64_t rd_linux_terminal_select(proc_t p,arm_saved_state_t *state)
 static int64_t rd_linux_mount_dispatch(struct proc *p,arm_saved_state_t *state,uint64_t nr)
 {
     user_addr_t a0=get_saved_state_reg(state,0),a1=get_saved_state_reg(state,1);
+    if(nr==179){int e=rd_linux_sysinfo(p,a0);return e?-rd_linux_errno(e):0;}
     if(nr==169){
         int e=0;if(a0){struct timeval native;microtime(&native);struct {int64_t sec,usec;} now={native.tv_sec,native.tv_usec};e=copyout(&now,a0,sizeof(now));}
         if(!e&&a1){struct gettimeofday_args args={.tp=0,.tzp=a1,.mach_absolute_time=0};int32_t result=0;e=gettimeofday(p,&args,&result);}

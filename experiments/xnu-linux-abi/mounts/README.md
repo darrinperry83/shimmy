@@ -120,3 +120,12 @@ explicit failures. Full job control and full devtmpfs compatibility stay false.
 
 See [../terminal/README.md](../terminal/README.md) for the separate original Arch
 Bash and Apple display/HID integration gates.
+
+The sysinfo candidate projects XNU host VM statistics, usable RAM, allocated
+swap, continuous uptime and scaled native load averages into Linux's 112-byte
+AArch64 layout. Owned domains count their live native members. XNU has no Linux
+buffer pool or NR_SHMEM accounting; those fields are zero rather than estimates
+of file cache or all shared mappings. ARM64's separate HIGHMEM fields are zero.
+This is a bounded native statistics view, not complete Linux memory-accounting
+compatibility. The reference fixture checks layout, copy faults and bounds;
+its native supervisor also compares reported usable RAM with XNU's sysctl.
