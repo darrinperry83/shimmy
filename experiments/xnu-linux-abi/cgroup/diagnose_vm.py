@@ -17,8 +17,9 @@ OUT=ABI/'out/cgroup'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def main():
     global OUT
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--notifications',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--notifications',action='store_true');parser.add_argument('--mount-topology',action='store_true');args=parser.parse_args()
     if args.notifications:OUT=ABI/'out/cgroup-notify'
+    if args.mount_topology:OUT=ABI/'out/cgroup-topology'
     uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
     candidates=[p.parent for p in (ABI/'out/vmapple').glob('*mounts/collection-result.json')
                 if json.loads(p.read_text())['kernel_uuid']==uuid]
@@ -36,7 +37,8 @@ def main():
     stdout=OUT/'vm-stdout.log';stderr=OUT/'vm-stderr.log';stdout.write_bytes(result.stdout);stderr.write_bytes(result.stderr)
     passed=result.returncode==0 and result.stdout.count(b'LINUX_CGROUP_HIERARCHY_PASS\n')==1 and result.stdout.count(b'NATIVE_CGROUP_CONTROL_PASS\n')==1
     if args.notifications:passed=passed and result.stdout.count(b'LINUX_CGROUP_INOTIFY_PASS\n')==1
-    report=dict(notification_fixture=args.notifications,xnu_cgroup_inotify_core_pass=passed if args.notifications else False,kernel_uuid=uuid,fixture=fixture,source_audit=source,supervisor_status=result.returncode,
+    if args.mount_topology:passed=passed and result.stdout.count(b'LINUX_SYSFS_CGROUP_MOUNT_PASS\n')==1
+    report=dict(mount_topology_fixture=args.mount_topology,xnu_sysfs_cgroup_mount_pass=passed if args.mount_topology else False,notification_fixture=args.notifications,xnu_cgroup_inotify_core_pass=passed if args.notifications else False,kernel_uuid=uuid,fixture=fixture,source_audit=source,supervisor_status=result.returncode,
         xnu_cgroup_hierarchy_core_pass=passed,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),
         resource_controllers_pass=False,full_cgroup_abi_pass=False,full_init_boot_pass=False)
     (OUT/'runtime-verification.json').write_text(json.dumps(report,indent=2)+'\n')

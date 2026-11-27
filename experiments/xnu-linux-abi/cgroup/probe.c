@@ -37,10 +37,16 @@ static int child_check(void)
 #ifdef RD_CGROUP_NOTIFY
 #include "notify_probe.h"
 #endif
+#ifdef RD_CGROUP_TOPOLOGY
+#include "topology_probe.h"
+#endif
 int cgroup_main(long argc,char **argv)
 {
  if(argc>1&&same(argv[1],"child"))return child_check();
  CHECK(S(40,"proc","/proc","proc",0,0)==0);
+#ifdef RD_CGROUP_TOPOLOGY
+ CHECK(topology_mounts()==0);
+#endif
  CHECK(S(40,"cgroup2","/cg","cgroup2",14,"nsdelegate,memory_recursiveprot")==0);
  U stat[16]={};CHECK(S(43,"/cg",stat,0,0,0)==0&&stat[0]==0x63677270);
  char text[4096];CHECK(readfile("/proc/self/cgroup",text,sizeof(text))>0&&same(text,"0::/\n"));

@@ -51,3 +51,24 @@ Run `python3 cgroup/verify.py --notifications --linux-reference`, then
 The notification fixture has separate output in `out/cgroup-notify`; it does not
 replace the hierarchy-only fixture. Evidence qualifies only exercised behavior;
 queue-pressure, one-shot and unmount event ordering need their own runtime gates.
+
+The `--mount-topology --linux-reference` verifier and matching `--mount-topology`
+VM diagnostic exercise sysfs → cgroup2 nesting through `/proc/self/fd` O_PATH
+mount targets, fresh path lookups, writable group creation, parent EBUSY,
+unmount exposure of the underlying sysfs inode, concurrent lookups and two
+complete mount cycles. Static sysfs vnodes use a weak per-mount identity index
+with native vnode generation checks; native reclamation removes entries and
+normal unmount holds no additional use references. Intermediate lookup of a
+mutating operation may traverse sysfs into a writable mounted child.
+
+The sysfs mount topology regression is separate:
+`python3 cgroup/verify.py --mount-topology --linux-reference`, followed by
+`python3 cgroup/diagnose_vm.py --mount-topology` on its audited candidate.
+It mounts cgroup2 through an O_PATH proc-fd target, verifies fresh path lookup,
+creates and reads a group, exercises concurrent sysfs lookups, rejects unmount
+of a parent with a child mount, and repeats teardown/remount. Static sysfs nodes
+use a generation-checked weak vnode index; native reclamation clears entries.
+No extra vnode use references pin these entries against normal unmount.
+The tested checkpoint is recorded in `topology-evidence.json`. Original systemd
+passes cgroup setup there, then stops at its unsupported realtime time-change
+timerfd. This does not qualify full unit boot.

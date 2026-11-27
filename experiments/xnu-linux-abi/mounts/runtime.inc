@@ -16,7 +16,9 @@ enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_SYS_FS=100,RD_SYS_CGROUP,RD_SYS_DEVICES,RD_SYS_SYSTEM,RD_SYS_CPU,
     RD_SYS_ONLINE,RD_SYS_POSSIBLE,RD_SYS_PRESENT,RD_SYS_KERNEL,RD_SYS_DEV,
     RD_SYS_CHAR,RD_SYS_BLOCK,RD_SYS_CLASS,RD_SYS_BUS};
-struct rd_rt_mount {mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;bool sysfs;struct timespec created;};
+#define RD_SYS_NODE_COUNT (RD_SYS_BUS-RD_SYS_FS+1)
+static LCK_GRP_DECLARE(rd_rt_nodes_group,"rd_linux_runtime_nodes");
+struct rd_rt_mount {lck_mtx_t nodes_lock;vnode_t sysnodes[RD_SYS_NODE_COUNT];uint32_t sysvid[RD_SYS_NODE_COUNT];mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;bool sysfs;struct timespec created;};
 struct rd_rt_node {struct rd_rt_mount *fs;enum rd_rt_key key;pid_t pid;uint64_t unique,ino;enum vtype type;mode_t mode;int fd;};
 static const struct rd_sys_entry {enum rd_rt_key parent,key;const char *name;bool file;} rd_sys_entries[]={
     {RD_RT_ROOT,RD_SYS_FS,"fs",false},{RD_SYS_FS,RD_SYS_CGROUP,"cgroup",false},
@@ -57,10 +59,17 @@ static int rd_rt_open(struct vnop_open_args *ap)
 static int rd_rt_reclaim(struct vnop_reclaim_args *ap)
 {
     struct rd_rt_node *node=vnode_fsnode(ap->a_vp);
+    if(node->fs->sysfs&&node->key>=RD_SYS_FS&&node->key<=RD_SYS_BUS){
+        struct rd_rt_mount *fs=node->fs;unsigned slot=(unsigned)(node->key-RD_SYS_FS);
+        lck_mtx_lock(&fs->nodes_lock);if(fs->sysnodes[slot]==ap->a_vp)fs->sysnodes[slot]=NULLVP;lck_mtx_unlock(&fs->nodes_lock);
+    }
     vnode_clearfsnode(ap->a_vp);kfree_type(struct rd_rt_node,node);return 0;
 }
 static int rd_rt_inactive(struct vnop_inactive_args *ap)
-{if(!vnode_isvroot(ap->a_vp))vnode_recycle(ap->a_vp);return 0;}
+{/* Static sysfs identities remain discoverable while inactive. Native vnode
+   * reclamation removes weak entries; no use reference can pin an unmount. */
+ struct rd_rt_node *node=vnode_fsnode(ap->a_vp);
+ if(!vnode_isvroot(ap->a_vp)&&!node->fs->sysfs)vnode_recycle(ap->a_vp);return 0;}
 static int rd_rt_getattr(struct vnop_getattr_args *ap)
 {
     struct rd_rt_node *node=vnode_fsnode(ap->a_vp);struct vnode_attr *va=ap->a_vap;
@@ -85,7 +94,10 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
 {
     *ap->a_vpp=NULLVP;struct rd_rt_node *parent=vnode_fsnode(ap->a_dvp);vfs_context_t ctx=ap->a_context;
     int error=rd_rt_access(parent->fs,ctx);if(error)return error;
-    if(ap->a_cnp->cn_nameiop!=LOOKUP)return EROFS;
+    /* A mutating namei operation traverses read-only parents before crossing
+     * into a mounted writable child. Reject mutation of this filesystem only
+     * at the last component; intermediate lookup must still find its graft. */
+    if(ap->a_cnp->cn_nameiop!=LOOKUP&&(ap->a_cnp->cn_flags&ISLASTCN))return EROFS;
     if(rd_rt_name(ap->a_cnp,".")){error=vnode_get(ap->a_dvp);if(!error)*ap->a_vpp=ap->a_dvp;return error;}
     if(parent->fs->sysfs){
         enum rd_rt_key key=0;
@@ -320,6 +332,19 @@ done:
 static int rd_rt_node_get(struct rd_rt_mount *fs,enum rd_rt_key key,pid_t pid,uint64_t unique,vnode_t parent,struct componentname *cn,vnode_t *out)
 {
     if(key==RD_RT_ROOT&&fs->root){int error=vnode_getwithref(fs->root);if(!error)*out=fs->root;return error;}
+    bool cached=fs->sysfs&&key>=RD_SYS_FS&&key<=RD_SYS_BUS;
+    unsigned slot=cached?(unsigned)(key-RD_SYS_FS):0;
+retry:
+    if(cached){
+        lck_mtx_lock(&fs->nodes_lock);vnode_t vp=fs->sysnodes[slot];uint32_t vid=fs->sysvid[slot];lck_mtx_unlock(&fs->nodes_lock);
+        if(vp){
+            /* Never hold the index mutex over vnode_get/create/recycle: native
+             * reclamation can re-enter this filesystem's reclaim operation. */
+            if(!vnode_getwithvid(vp,vid)){*out=vp;return 0;}
+            lck_mtx_lock(&fs->nodes_lock);if(fs->sysnodes[slot]==vp&&fs->sysvid[slot]==vid)fs->sysnodes[slot]=NULLVP;lck_mtx_unlock(&fs->nodes_lock);
+            goto retry;
+        }
+    }
     if(unique>(UINT64_MAX>>9)||(key==RD_RT_FD_LINK&&unique>=(1ULL<<39)))return EOVERFLOW;
     struct rd_rt_node *node=kalloc_type(struct rd_rt_node,Z_WAITOK|Z_ZERO);if(!node)return ENOMEM;
     node->fs=fs;node->key=key;node->pid=pid;node->unique=unique;node->ino=(unique<<8)|key;
@@ -331,7 +356,13 @@ static int rd_rt_node_get(struct rd_rt_mount *fs,enum rd_rt_key key,pid_t pid,ui
         .vnfs_dvp=parent,.vnfs_fsnode=node,.vnfs_vops=rd_rt_vnode_ops,.vnfs_markroot=key==RD_RT_ROOT,
         .vnfs_cnp=cn,.vnfs_flags=VNFS_NOCACHE|VNFS_CANTCACHE};
     int error=vnode_create(VNCREATE_FLAVOR,VCREATESIZE,&args,out);
-    if(error)kfree_type(struct rd_rt_node,node);return error;
+    if(error){kfree_type(struct rd_rt_node,node);return error;}
+    if(cached){
+        lck_mtx_lock(&fs->nodes_lock);bool publish=fs->sysnodes[slot]==NULLVP;
+        if(publish){fs->sysnodes[slot]=*out;fs->sysvid[slot]=vnode_vid(*out);}lck_mtx_unlock(&fs->nodes_lock);
+        if(!publish){vnode_recycle(*out);vnode_put(*out);*out=NULLVP;goto retry;}
+    }
+    return 0;
 }
 static struct vnodeopv_entry_desc rd_rt_entries[]={
     {&vnop_default_desc,(rd_rt_vop_fn)rd_rt_default},{&vnop_lookup_desc,(rd_rt_vop_fn)rd_rt_lookup},
@@ -351,10 +382,11 @@ static int rd_rt_mount_native(mount_t mp,vnode_t device,user_addr_t data,vfs_con
     struct rd_rt_mount *fs=kalloc_type(struct rd_rt_mount,Z_WAITOK|Z_ZERO);if(!fs)return ENOMEM;
     fs->owner=rd_linux_domain_hold(vfs_context_proc(ctx));
     if(!fs->owner){kfree_type(struct rd_rt_mount,fs);return EPERM;}
+    lck_mtx_init(&fs->nodes_lock,&rd_rt_nodes_group,LCK_ATTR_NULL);
     fs->mp=mp;fs->domain=domain;fs->sysfs=!strcmp(mp->mnt_vfsstat.f_fstypename,"rdsysfs");nanotime(&fs->created);
     vnode_t root=NULLVP;int error=rd_rt_node_get(fs,RD_RT_ROOT,0,0,NULLVP,NULL,&root);
-    if(error){rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
-    error=vnode_ref(root);if(error){vnode_recycle(root);vnode_put(root);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
+    if(error){lck_mtx_destroy(&fs->nodes_lock,&rd_rt_nodes_group);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
+    error=vnode_ref(root);if(error){vnode_recycle(root);vnode_put(root);lck_mtx_destroy(&fs->nodes_lock,&rd_rt_nodes_group);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
     fs->root=root;vnode_put(root);vfs_setfsprivate(mp,fs);vfs_getnewfsid(mp);
     strlcpy(mp->mnt_vfsstat.f_mntfromname,fs->sysfs?"sysfs":"proc",sizeof(mp->mnt_vfsstat.f_mntfromname));return 0;
 }
@@ -368,7 +400,7 @@ static int rd_rt_unmount(mount_t mp,int flags,vfs_context_t ctx)
     if(!error&&!(flags&MNT_FORCE)&&vnode_isinuse(root,1))error=EBUSY;
     if(error){vnode_put(root);return error;}
     vnode_rele(root);vnode_recycle(root);vnode_put(root);vfs_setfsprivate(mp,NULL);
-    rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return 0;
+    lck_mtx_destroy(&fs->nodes_lock,&rd_rt_nodes_group);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return 0;
 }
 static int rd_rt_statfs(mount_t mp,struct vfs_attr *va,vfs_context_t ctx)
 {
