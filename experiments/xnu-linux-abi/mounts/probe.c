@@ -92,6 +92,24 @@ static int pts_batch(void){
  mask_record.bytes=7;CHECK(sc(72,0,0,0,0,(u64)&instant,(u64)&mask_record)==-22);
  mask_record.bytes=8;mask_record.address=1;CHECK(sc(72,0,0,0,0,(u64)&instant,(u64)&mask_record)==-14);
  CHECK(SC(135,2,&original,0,8)==0);
+ /* A readable pipe with events=0 must not disturb a writable PTY's poll. */
+ int idle_pipe[2]={-1,-1};CHECK(SC(59,idle_pipe,0x80000,0,0)==0);
+ CHECK(SC(64,idle_pipe[1],"P",1,0)==1);
+ struct {int fd;short events,revents;} mixed[2]={{(int)master,5,0},{idle_pipe[0],0,0}};
+ instant.sec=instant.nsec=0;
+ long mixed_result=sc(73,(u64)mixed,2,(u64)&instant,0,8,0);
+ number("TTY_MIXED_POLL_RESULT=",21,mixed_result);number("TTY_MIXED_POLL_MASTER=",21,mixed[0].revents);number("TTY_MIXED_POLL_PIPE=",19,mixed[1].revents);
+ CHECK(mixed_result==1&&(mixed[0].revents&4)&&mixed[1].revents==0);
+ long watch_child=SC(220,17,0,0,0);CHECK(watch_child>=0);
+ if(!watch_child){
+  CHECK(close(idle_pipe[0])==0);struct {long sec,nsec;} pause={0,200000000};
+  CHECK(sc(73,0,0,(u64)&pause,0,8,0)==0&&close(idle_pipe[1])==0);
+  SC(94,0,0,0,0);for(;;){}
+ }
+ CHECK(close(idle_pipe[1])==0);mixed[0].fd=-1;mixed[1].revents=0;instant.sec=2;instant.nsec=0;
+ CHECK(sc(73,(u64)mixed,2,(u64)&instant,0,8,0)==1&&(mixed[1].revents&16));
+ int watch_status=-1;CHECK(SC(260,watch_child,&watch_status,0,0)==watch_child&&watch_status==0);
+ CHECK(close(idle_pipe[0])==0);
  PROGRESS("TTY_PHASE_SELECT");
  unsigned short size[4]={37,99,640,480},observed[4]={};CHECK(tty_ioctl(master,0x5414,size)==0&&tty_ioctl(slave,0x5413,observed)==0);
  for(unsigned i=0;i<4;i++)CHECK(size[i]==observed[i]);

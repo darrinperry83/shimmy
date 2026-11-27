@@ -1,22 +1,18 @@
 {
-  "kernel_uuid": "FF61BE46-A1CC-3411-96DC-D8360E848B70",
+  "kernel_uuid": "71C9DDFC-F6F3-3E65-A1B8-27C01FE57DD4",
   "fixture": {
-    "linux_elf_sha256": "96fe71e48f9841d8919b54cdb7ab692db41178f97b97923bb2b4b6684eb164de",
+    "linux_elf_sha256": "8923e95337073f954c755ba8612929010ebe7abcc475a72a6b7db38e4450c161",
     "native_supervisor_sha256": "6ebfd25f47f35f64cd3fbeee0f52546a3003a01ec0236b0a9aea1303be68dc9d",
     "linux_reference_pass": true,
     "xnu_runtime_pass": false,
     "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
     "linux_reference_log_sha256": "945deb6ea78ec24b6dcac8e78b1ddf846b16e4b6b6fc3cc748a0207a96a3bf9a"
   },
-  "supervisor_status": 0,
-  "xnu_signal_frame_core_pass": true,
-  "stdout_sha256": "140d5c50da1ee97631e8242cf83051374f27479bcc05c82b455c62f61c7faa18",
-  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "source_audit": {
-    "kernel_uuid": "FF61BE46-A1CC-3411-96DC-D8360E848B70",
+    "kernel_uuid": "71C9DDFC-F6F3-3E65-A1B8-27C01FE57DD4",
     "source_restored": true,
     "all_compiled_overlays_match": true,
-    "overlay_count": 35,
+    "overlay_count": 36,
     "startup_assembly_offsets": {
       "control_definitions": 336,
       "existing_definitions_unchanged": true,
@@ -27,7 +23,7 @@
       "bsd/kern/kern_fork.c": "b2987c607970e4625d348bf567a9bc2d520ea35be832cee8e692314fcf8b20e7",
       "bsd/sys/proc_internal.h": "390652f03c6f1fea018b4a0231f00b8b5bda39b62ee285479bfd2f9a21f62725",
       "bsd/kern/rdxnu_elf_plan.h": "6179ed2ec315f8e215ea79285a2de56060dc43091588577691f1894ff4f00428",
-      "bsd/kern/rdxnu_linux_exec.h": "31f14dd5d62843e2946310232450a639516de5b5f8d5a480e62f0a5b936d4a8b",
+      "bsd/kern/rdxnu_linux_exec.h": "d3bfa478e4dfc114f0a9082b4563cdf69d6f19b4da7ce5cbbf3e542d5e580e3d",
       "osfmk/console/video_console.c": "97a88233315edb1c82be9ffc4c63458c4b5751a8b593b58f5a0c16985059d1c1",
       "bsd/kern/kern_mman.c": "4482bcef867679b030d0c521c54e6c99ef75ad32f7e8148b520b8f6e1baada04",
       "bsd/kern/kern_descrip.c": "5d7d552c88d7f07f669cfe6d3291728065bf6918808903c2313ef4b21cccf302",
@@ -41,7 +37,8 @@
       "osfmk/conf/files.arm64": "1d0c6a5aa6c3b3d825605123b8d7282710724f21c31e0a3c87c234698dbb95ba",
       "makedefs/MakeInc.def": "fb2036284f689edb88006d5e293aa955b97d164e597f772d2ade4f5b5e2e9fae",
       "osfmk/arm64/rdxnu_linux_entry.s": "8a0a820bb2466ad174da83bb528354803565f7677b0f15e18ad905e692ae17de",
-      "bsd/dev/arm/unix_signal.c": "4d65d003c1db8a8d77dd65243d0938ddf1550da2ee59956e8c255a35022a72ac",
+      "bsd/kern/kern_sig.c": "f47710795ae44d3fb2a2780c97793628407d8e5d159b8345189f6ef4073b6ce5",
+      "bsd/dev/arm/unix_signal.c": "2b58cc66a419466b656241d5ed6454ef5635f1d3522cb0dd7d0d39c4bf12a30d",
       "bsd/kern/rdxnu_linux_signal_abi.h": "0a00390cb25ebb9f299b61febff6d416bb2a5a5ed80fd49c0364bc11dd2fdf44",
       "bsd/kern/rdxnu_linux_machine.inc": "4cbcb5bea86b20c4bcd738d3e8574680c92202c575e96fe4639ec94967957722",
       "bsd/kern/rdxnu_linux_state.h": "8cc34f4cfcaa6a105504e050bc62f85c6ff1d202e18360f887c386f27cad32dd",
@@ -51,26 +48,33 @@
       "bsd/sys/file_internal.h": "ec235045612a75e9c7de7e6ac85e9c4436b298cb821e5ff896ed25577f6f7a78",
       "bsd/sys/event_private.h": "1b9283a3c113704f42d417b22b73cc787f4adb22600a8dca6e1e408fb4ada2c6",
       "bsd/kern/kern_event.c": "fcef0bb4003c151acc9c524530cedb93e990087c934b520f6e1792541ef9cffb",
-      "bsd/kern/sys_generic.c": "027b7ece95b02a1e56421ab9db1cae927b88986364a7b803581defdc6152aa93",
+      "bsd/kern/sys_generic.c": "7bdb3a7492c6a7581f7575009acd77c9a7575bc0f791379f890cfd5f723c77ad",
+      "bsd/kern/sys_pipe.c": "c31ee171032b156ec27c32b04e8d3a23364abf50de1dfb579252eb730a2bf55d",
       "bsd/kern/kern_proc.c": "c255309cd35653e370934d1740e9b7cca25a30dcc6a4cad5fca3cae15424309b",
-      "bsd/kern/kern_sig.c": "9f5c7105411bc273a959b0d77c4a25da2b69bd7ebf400c45a680822def453b5b",
       "bsd/kern/kern_resource.c": "ba41e02d8b509c2c33f18997c7bf589828f6e10a9e8e01b116b34ad00dcf8b88",
       "bsd/vfs/rdxnu_linux_statfs.h": "df170e35a9e7a7ed311d45f3329ecdcc2410d567ed257e9ae26bc5486bc8d2e3",
       "bsd/vfs/vfs_lookup.c": "6c7c0f1a1511b15521115989894d702ed2568a2affc7b8336f1db1263b1017fa",
       "osfmk/kern/processor.c": "03075f8fd87f2f33bf71268bccc2cd941cfbbcb441f9942764f14bbf363e01d6"
     }
   },
+  "supervisor_status": 0,
+  "xnu_signal_frame_core_pass": true,
+  "stdout_sha256": "140d5c50da1ee97631e8242cf83051374f27479bcc05c82b455c62f61c7faa18",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "full_signal_abi_pass": false,
+  "full_job_control_pass": false,
+  "full_init_boot_pass": false,
   "arch_job_control": {
-    "kernel_uuid": "FF61BE46-A1CC-3411-96DC-D8360E848B70",
+    "kernel_uuid": "71C9DDFC-F6F3-3E65-A1B8-27C01FE57DD4",
     "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
     "archive_sha256": "647f73a696cfd7a0c364303ee383ba22a92dea1e0db0c95e5c4b0a636cc181ae",
     "fixture_sha256": {
-      "/Library/RDXNU/arch-root/usr/bin/rdxnu-tty-session": "1c9474768fd6085c81b2bf8d4af753f32d622e3c88d416edaa2ed9195926c872",
+      "/Library/RDXNU/arch-root/usr/bin/rdxnu-tty-session": "39a6d4bc51c6d7de79a2dcfa47e2fa75172132f6c5cf4fa16d1066867e618468",
       "/Library/RDXNU-P0/arch-tty-session-run": "e97c5082b5bf9d3643767048fc1fc991b9a798ed63555bd90348369144201cc3"
     },
     "supervisor_status": 0,
     "native_arch_pty_shell_core_pass": false,
-    "stdout_sha256": "208d850297bbc888820065a537de8ca7abab14651bc3060fd90ba8e21c1e1090",
+    "stdout_sha256": "9d91edb88a62716a7ca7c8806ef1d23a7f9562701a3068370fb2d53a0d4d6421",
     "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "full_job_control_pass": false,
     "physical_keyboard_input_pass": false,
@@ -78,12 +82,14 @@
     "scope": "Original Arch Bash foreground cat: PTY Ctrl-Z stop, fg/SIGCONT, Ctrl-C interrupt and shell survival",
     "native_arch_job_control_core_pass": true
   },
-  "full_init_boot_pass": false,
-  "full_job_control_pass": false,
+  "alternate_stack_core_pass": true,
+  "malformed_sigreturn_fatal_pass": true,
+  "interrupted_read_restart_core_pass": true,
+  "sigsuspend_mask_core_pass": true,
   "limits": [
-    "Async standard-signal core only; alternate stack setup, fault/child siginfo and realtime signals still incomplete",
-    "PTY Ctrl-Z/fg/Ctrl-C core passes; physical modifier-key delivery unverified",
-    "Polling events=0 pipe regression remains failing on this checkpoint",
-    "systemd full-root attempt reaches real devtmpfs/devpts, then exits at missing cgroup2"
+    "Synchronous fault/child siginfo and realtime signals remain incomplete",
+    "SS_AUTODISARM and SVE/SME contexts unsupported",
+    "Physical keyboard modifiers unverified",
+    "Full init still blocked at cgroup2"
   ]
 }

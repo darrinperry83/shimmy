@@ -52,6 +52,5 @@ static bool rd_linux_pid_dispatch(struct proc *p,arm_saved_state_t *state,uint64
     }else if(nr==157){struct setsid_args args={};error=setsid(p,&args,result);if(!error)result[0]=rd_linux_pid_public(p,result[0]);}
     else return false;
     if(target)proc_rele(target);
-    if(error==ERESTART)error=EINTR;
     *value=error?-rd_linux_errno(error):result[0];return true;
 }

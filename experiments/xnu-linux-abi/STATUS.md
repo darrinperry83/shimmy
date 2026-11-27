@@ -1,5 +1,27 @@
 # Status — current checkpoint 27 November 2026
 
+Kernel `71C9DDFC-F6F3-3E65-A1B8-27C01FE57DD4` passes the ARM64 Linux signal
+fixture on native XNU: nested handlers, mask and GPR/FPSIMD restoration, alternate
+stack, fatal malformed sigreturn, interrupted reads with and without SA_RESTART,
+and rt_sigsuspend mask restoration. Original Arch Bash passes foreground
+stop/resume/interrupt, background terminal-read stopping and wait status.
+Physical keyboard modifiers remain unverified. See [signals/evidence.json](signals/evidence.json).
+
+The pipe EOF-only poll regression passed on native kernel
+`8CE3ED7B-E7E9-33A9-85F1-9501C340316F`: buffered unread data does not wake a
+poll with no requested events, but closing the writer reports HUP. The current
+kernel includes that fix.
+
+The full-root systemd diagnostic creates real devtmpfs and devpts as well as
+proc/sys/run/shm. Its first fatal error remains the missing cgroup2 backend.
+The cgroup source prototype is not yet integrated or qualified.
+
+The active authorized plan continues: finish terminal/signal semantics; implement
+remaining real systemd runtime contracts; integrate boot/recovery/install; then
+qualify isolated XNU/Arch update combinations. Full init/installer/networking and
+physical-hardware gates remain false.
+
+
 Current console checkpoint (27 November): original Arch interactive Bash now runs
 on Linux-created devpts backed by XNU PTYs on kernel
 `ACDAE487-CE2B-3714-A086-65AFEA0D0660`. Typed keyboard input, Backspace editing,

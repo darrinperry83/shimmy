@@ -20,11 +20,29 @@ def overlay(root,edits):
     # Do not modify generic poll's descriptor snapshot before copyin. Validate
     # that snapshot once; native core poll bits match AArch64 Linux exactly.
     replacements['bsd/kern/sys_generic.c']=[('\t/* JMM - all this P_SELECT stuff is bogus */', '''\tif(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX){
-\t\tfor(u_int i=0;i<nfds;i++)if(fds[i].fd>=0 && ((fds[i].events&~0x3d) || !(fds[i].events&5))){
-\t\t\terror=ENOTSUP;goto out;
+\t\tfor(u_int i=0;i<nfds;i++)if(fds[i].fd>=0){
+\t\t\tif(fds[i].events&~0x3d){error=ENOTSUP;goto out;}
+            if(!(fds[i].events&5)){
+                struct fileproc *fp=NULL;int found=fp_lookup(p,fds[i].fd,&fp,0);
+                if(!found){bool supported=fp->f_type==DTYPE_PIPE;fp_drop(p,fds[i].fd,fp,0);
+                    if(!supported){error=ENOTSUP;goto out;}}
+            }
 \t\t}
 \t}
-\t/* JMM - all this P_SELECT stuff is bogus */''')]
+\t/* JMM - all this P_SELECT stuff is bogus */'''),
+        ('\t\tif (events & (POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND | POLLHUP)) {','''
+        if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&!(events&5)){
+            /* Private kernel-only marker: attach the native pipe drain-only
+             * filter, so buffered data does not consume its one-shot watch. */
+            kev.filter=EVFILT_READ;kev.fflags=0x80000000U;
+            rc=kevent_register(kq,&kev,NULL);assert((rc&FILTER_REGISTER_WAIT)==0);
+        }else if (events & (POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND | POLLHUP)) {''')]
+    replacements['bsd/kern/sys_pipe.c']=[('\tswitch (kn->kn_filter) {\n\tcase EVFILT_READ:','''
+    if((kn->kn_flags&EV_POLL)&&(kn->kn_sfflags&0x80000000U)&&
+       (os_atomic_load(&current_proc()->p_ladvflag,relaxed)&P_RDXNU_LINUX)){
+        kn->kn_filtid=EVFILTID_PIPE_N;res=filt_pipe_draincommon(kn,rpipe);
+    }else switch (kn->kn_filter) {
+    case EVFILT_READ:''')]
     for relative,changes in replacements.items():
         path=root/relative;before=path.read_bytes()
         if before!=subprocess.check_output(['git','-C',str(root),'show',f'HEAD:{relative}']):raise ValueError(relative)

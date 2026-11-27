@@ -29,6 +29,5 @@ static int64_t rd_linux_launch(struct proc *p,arm_saved_state_t *state,uint64_t 
         struct wait4_nocancel_args args={.pid=(int)a0,.status=a1,.options=((a2&1)?WNOHANG:0)|((a2&2)?WUNTRACED:0)|((a2&8)?WCONTINUED:0),.rusage=a3};
         error=wait4_nocancel(p,&args,&result);
     }else return -38;
-    if(error==ERESTART)error=EINTR;
     return error?-rd_linux_errno(error):result;
 }

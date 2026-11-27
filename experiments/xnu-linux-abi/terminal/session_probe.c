@@ -35,12 +35,23 @@ static int job_control(long master,long child)
   }else if(phase==3&&foreground!=child){
    CHECK(SC(64,master,"\003",1,0)==1);phase=4;start=used;
   }else if(phase==4&&contains(output+start,"rdxnu-arch# ")){
-   const char finish[]="printf 'ARCH_JOB_CONTROL_DONE\\n'; exit 37\n";
-   CHECK(SC(64,master,finish,sizeof(finish)-1,0)==sizeof(finish)-1);phase=5;
+   const char background[]="/usr/bin/cat &\n";
+   CHECK(SC(64,master,background,sizeof(background)-1,0)==sizeof(background)-1);phase=5;start=used;
+  }else if(phase==5&&contains(output+start,"rdxnu-arch# ")){
+   CHECK(SC(64,master,"jobs\n",5,0)==5);phase=6;start=used;
+  }else if(phase==6&&contains(output+start,"rdxnu-arch# ")){
+   if(contains(output+start,"Stopped")){CHECK(SC(64,master,"fg\n",3,0)==3);phase=7;}
+   else CHECK(SC(64,master,"jobs\n",5,0)==5);
+   start=used;
+  }else if(phase==7&&foreground!=child){
+   CHECK(SC(64,master,"\003",1,0)==1);phase=8;start=used;
+  }else if(phase==8&&contains(output+start,"rdxnu-arch# ")){
+   const char finish[]="false & wait $!; printf 'ARCH_BG_WAIT_STATUS=%s\\n' \"$?\"; printf 'ARCH_JOB_CONTROL_DONE\\n'; exit 37\n";
+   CHECK(SC(64,master,finish,sizeof(finish)-1,0)==sizeof(finish)-1);phase=9;
   }
   got=SC(260,child,&status,1,0);CHECK(got==0||got==child);if(got==child)break;
  }
- CHECK(phase==5&&got==child&&status==(37<<8)&&contains(output,"ARCH_JOB_CONTROL_DONE\r\n"));
+ CHECK(phase==9&&got==child&&status==(37<<8)&&contains(output,"ARCH_BG_WAIT_STATUS=1\r\n")&&contains(output,"ARCH_JOB_CONTROL_DONE\r\n"));
  CHECK(SC(57,master,0,0,0)==0&&SC(39,"/dev/pts",0,0,0)==0&&SC(39,"/proc",0,0,0)==0&&SC(39,"/dev",0,0,0)==0);
  const char pass[]="ARCH_TTY_JOB_CONTROL_CORE_PASS\n";CHECK(SC(64,1,pass,sizeof(pass)-1,0)==sizeof(pass)-1);return 0;
 }

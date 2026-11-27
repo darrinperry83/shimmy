@@ -12,10 +12,14 @@ def overlay(root,edits,entry_mode='kdk-bridge'):
     before,data=edits[path]
     text=replace_once(data.decode(),'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
         (HERE/'startup/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
+    text=replace_once(text,'    case EPERM: return 1;',
+        '    case ERESTART: return 512; /* internal dispatcher restart marker */\n    case EPERM: return 1;')
+    text=replace_once(text,'    set_saved_state_reg(state, 0, (uint64_t)value);',
+        '    if(value==-512){add_user_saved_state_pc(state,-4);return true;}\n    set_saved_state_reg(state, 0, (uint64_t)value);')
     text=replace_once(text,'    int64_t value = -38;',
         '    int64_t value = -38;\n    if(nr==139){int error=rd_linux_sigreturn(p);if(!error)return true;set_saved_state_reg(state,0,(uint64_t)-rd_linux_errno(error));return true;}')
     text=replace_once(text,'    if (nr == 25 || nr == 56',
-        '    if (nr == 48 || nr == 96 || nr == 113 || nr == 114 || nr == 134 || nr == 135 || nr == 167 || nr == 178 || nr == 214 || nr == 261 || nr == 278) value = rd_linux_startup(p,state,nr);\n    else if (nr == 25 || nr == 56')
+        '    if (nr == 48 || nr == 96 || nr == 113 || nr == 114 || nr == 132 || nr == 133 || nr == 134 || nr == 135 || nr == 167 || nr == 178 || nr == 214 || nr == 261 || nr == 278) value = rd_linux_startup(p,state,nr);\n    else if (nr == 25 || nr == 56')
     text=replace_once(text,'if ((flags & ~0x32ULL) || !(flags & 2))',
         'if ((flags & ~0x1832ULL) || !(flags & 2))') # Linux ignores DENYWRITE/EXECUTABLE.
     text=replace_once(text,'        struct exit_args args = {};',
@@ -72,6 +76,11 @@ def overlay(root,edits,entry_mode='kdk-bridge'):
         path=root/'osfmk/arm64/rdxnu_linux_entry.s'
         if path.exists():raise ValueError(f'refusing to replace {path}')
         edits[path]=(None,(HERE/'startup/entry.s').read_bytes())
+    path=root/'bsd/kern/kern_sig.c'
+    before,data=edits.get(path,(path.read_bytes(),path.read_bytes()))
+    text=replace_once(data.decode(),'"pause", 0, sigcontinue);',
+        '"pause", 0, (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)?NULL:sigcontinue);')
+    edits[path]=(before,text.encode())
     path=root/'bsd/dev/arm/unix_signal.c'
     before=path.read_bytes();text=before.decode()
     text=replace_once(text,'/*\n * Send an interrupt to process.',

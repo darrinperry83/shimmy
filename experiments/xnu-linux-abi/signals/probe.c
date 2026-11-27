@@ -9,19 +9,64 @@ static long sc(u64 n,u64 a,u64 b,u64 c,u64 d)
 #define SC(n,a,b,c,d) sc(n,(u64)(a),(u64)(b),(u64)(c),(u64)(d))
 #define CHECK(e) do{if(!(e)){static const char m[]="SIGNALS_CHECK " #e "\n";SC(64,2,m,sizeof(m)-1,0);return 201;}}while(0)
 struct action {u64 handler,flags,restorer,mask;};
-static volatile unsigned delivered,nested,failed;
+static volatile unsigned delivered,nested,failed,on_alternate;
+static volatile u64 expected_mask;
+static unsigned char alternate[16384] __attribute__((aligned(16)));
 extern void restorer(void);
 static void second(int signal)
 {if(signal!=12)failed=1;nested++;}
 static void first(int signal,void *raw,struct rd_sig_ucontext *context)
 {
  u64 current=0;int *info=raw;
+ if(on_alternate){
+  struct rd_sig_stack observed={},disable={.flags=2};
+  u64 here=(u64)&observed;
+  if(here<(u64)alternate||here>=(u64)alternate+sizeof(alternate))failed=6;
+  if(SC(132,0,&observed,0,0)||observed.flags!=1||SC(132,&disable,0,0,0)!=-1)failed=7;
+ }
  if(signal!=10||info[0]!=10||!context||context->machine.reserved[0]!=1)failed=2;
  if(SC(135,0,0,&current,8)||!(current&(1ULL<<9)))failed=3;
- if(context->mask&(1ULL<<9))failed=4;
+ if((context->mask&(1ULL<<9))!=expected_mask)failed=4;
  if(SC(129,SC(172,0,0,0,0),12,0,0))failed=5;
  delivered++;
  __asm__ volatile("movi v9.16b,#0xa5":::"v9");
+}
+static void diagnostic(long value)
+{
+ char bytes[24];unsigned n=0;u64 positive=value<0?-value:value;
+ do{bytes[n++]='0'+positive%10;positive/=10;}while(positive);
+ if(value<0)SC(64,2,"-",1,0);while(n)SC(64,2,&bytes[--n],1,0);SC(64,2,"\n",1,0);
+}
+static int interrupted_read(int restart)
+{
+ struct action action={(u64)first,4|(restart?0x10000000:0),0,0};
+ CHECK(SC(134,10,&action,0,8)==0);
+ int descriptors[2];CHECK(SC(59,descriptors,0x80000,0,0)==0);
+ long parent=SC(172,0,0,0,0),child=SC(220,17,0,0,0);CHECK(child>=0);
+ if(!child){
+  CHECK(SC(57,descriptors[0],0,0,0)==0);
+  struct {long sec,nsec;} pause={0,100000000};CHECK(SC(73,0,0,&pause,0)==0);
+  CHECK(SC(129,parent,10,0,0)==0);pause.sec=0;pause.nsec=100000000;CHECK(SC(73,0,0,&pause,0)==0);
+  CHECK(SC(64,descriptors[1],"R",1,0)==1);SC(94,0,0,0,0);for(;;){}
+ }
+ CHECK(SC(57,descriptors[1],0,0,0)==0);char byte=0;
+ long got=SC(63,descriptors[0],&byte,1,0);
+ if(!restart){CHECK(got==-4);got=SC(63,descriptors[0],&byte,1,0);}
+ if(got!=1||byte!='R'||failed){const char message[]="READ_RESTART_DIAGNOSTIC mode,result,handler_failure\n";SC(64,2,message,sizeof(message)-1,0);diagnostic(restart);diagnostic(got);diagnostic(failed);}
+ CHECK(got==1&&byte=='R'&&!failed&&SC(57,descriptors[0],0,0,0)==0);
+ int status=-1;CHECK(SC(260,child,&status,0,0)==child&&status==0);return 0;
+}
+static int suspend_mask(void)
+{
+ u64 blocked=1ULL<<9,previous=0,temporary=0,observed=0;
+ CHECK(SC(135,0,&blocked,&previous,8)==0);expected_mask=blocked;
+ long parent=SC(172,0,0,0,0),child=SC(220,17,0,0,0);CHECK(child>=0);
+ if(!child){struct {long sec,nsec;} delay={0,100000000};CHECK(SC(73,0,0,&delay,0)==0);
+  CHECK(SC(129,parent,10,0,0)==0);SC(94,0,0,0,0);for(;;){} }
+ CHECK(SC(133,&temporary,8,0,0)==-4);
+ CHECK(SC(135,0,0,&observed,8)==0&&observed==(previous|blocked)&&!failed);
+ CHECK(SC(135,2,&previous,0,8)==0);expected_mask=0;
+ int status=-1;CHECK(SC(260,child,&status,0,0)==child&&status==0);return 0;
 }
 extern long register_check(long);
 int signal_main(void)
@@ -41,6 +86,19 @@ int signal_main(void)
  /* No SA_RESTORER: Linux uses its vDSO; XNU uses a native-map RX stub. */
  one.flags=4;one.restorer=0;CHECK(SC(134,10,&one,0,8)==0);
  CHECK(SC(129,SC(172,0,0,0,0),10,0,0)==0&&delivered==3&&nested==3&&!failed);
+ struct rd_sig_stack stack={(u64)alternate,0,0,sizeof(alternate)},observed={};
+ CHECK(SC(132,1,0,0,0)==-14&&SC(132,0,1,0,0)==-14);
+ CHECK(SC(132,0,&observed,0,0)==0&&observed.flags==2);
+ stack.size=1;CHECK(SC(132,&stack,0,0,0)==-12);stack.size=sizeof(alternate);
+ CHECK(SC(132,&stack,0,0,0)==0);on_alternate=1;one.flags=4|0x08000000;
+ CHECK(SC(134,10,&one,0,8)==0&&SC(129,SC(172,0,0,0,0),10,0,0)==0);
+ CHECK(delivered==4&&nested==4&&!failed);on_alternate=0;
+ CHECK(SC(132,0,&observed,0,0)==0&&observed.flags==0&&observed.sp==(u64)alternate&&observed.size==sizeof(alternate));
+ stack.flags=2;CHECK(SC(132,&stack,0,0,0)==0);
+ CHECK(interrupted_read(0)==0&&interrupted_read(1)==0&&suspend_mask()==0);
+ long child=SC(220,17,0,0,0);CHECK(child>=0);
+ if(!child){SC(139,0,0,0,0);SC(94,99,0,0,0);for(;;){}}
+ int status=0;CHECK(SC(260,child,&status,0,0)==child&&(status&0x7f)==11);
  const char pass[]="LINUX_SIGNAL_FRAME_CORE_PASS\n";CHECK(SC(64,1,pass,sizeof(pass)-1,0)==sizeof(pass)-1);return 0;
 }
 __asm__(".text\n.global restorer\nrestorer:\nmov x8,#139\nsvc #0\nbrk #0\n"

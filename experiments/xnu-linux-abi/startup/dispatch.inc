@@ -103,6 +103,26 @@ out:
     return old; /* Linux brk failure returns the old break, not -errno. */
 }
 
+#include "rdxnu_linux_signal_abi.h"
+static int64_t rd_linux_sigaltstack(user_addr_t address,user_addr_t previous)
+{
+    struct uthread *ut=current_uthread();struct rd_sig_stack in={},out={};
+    if(address&&copyin(address,&in,sizeof(in)))return -14;
+    bool enabled=(ut->uu_flag&UT_ALTSTACK)!=0,onstack=enabled&&(ut->uu_sigstk.ss_flags&SA_ONSTACK);
+    out.sp=ut->uu_sigstk.ss_sp;out.size=ut->uu_sigstk.ss_size;out.flags=enabled?(onstack?1:0):2;
+    if(address){
+        if(onstack)return -1;
+        if(in.flags&0x80000000U)return -95; /* SS_AUTODISARM needs a distinct gate. */
+        if(in.flags!=0&&in.flags!=2)return -22;
+        if(!in.flags&&(in.size<5120||in.sp+in.size<in.sp))return -12;
+    }
+    if(previous&&copyout(&out,previous,sizeof(out)))return -14;
+    if(address){
+        if(in.flags&2){ut->uu_flag&=~UT_ALTSTACK;ut->uu_sigstk.ss_flags=SA_DISABLE;}
+        else{ut->uu_flag|=UT_ALTSTACK;ut->uu_sigstk.ss_sp=in.sp;ut->uu_sigstk.ss_size=in.size;ut->uu_sigstk.ss_flags=0;}
+    }
+    return 0;
+}
 /* One read/execute trampoline per native process map; never RWX. */
 static int rd_linux_signal_trampoline(struct proc *p)
 {
@@ -252,6 +272,13 @@ static int64_t rd_linux_startup(struct proc *p, arm_saved_state_t *state, uint64
         }
         return 0;
     }
+    if(nr==133){
+        if(a1!=8)return -22;uint64_t mask=0;if(copyin(a0,&mask,8))return -14;
+        if(mask>>31)return -95;
+        struct sigsuspend_nocancel_args args={.mask=rd_linux_mask_native(mask)};int32_t result=0;
+        int error=sigsuspend_nocancel(p,&args,&result);return error?-rd_linux_errno(error):0;
+    }
+    if (nr==132) return rd_linux_sigaltstack(a0,a1);
     if (nr==134) return rd_linux_sigaction(p,a0,a1,a2,a3);
     if (nr==135) {
         if (a3!=8 || (a1 && a0>2)) return -22;
