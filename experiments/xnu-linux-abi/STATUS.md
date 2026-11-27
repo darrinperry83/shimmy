@@ -1,4 +1,17 @@
-# Status — current checkpoint 27 November 2026
+# Status — current checkpoint 28 November 2026
+
+Kernel `1680BFEB-EE0F-3C4B-B032-4A72BEF582AE` passes anonymous native tmpfs
+serialization files, native positioned I/O and enforced descriptor-shared seals,
+including fork ownership and unprivileged creation after bootstrap initialization.
+The prior access, realtime timer, cgroup, signal, mount/boot and Arch job-control
+gates also pass. Native domain and anonymous-file live counts return to zero.
+Original systemd now serializes its environment and forks the generator helper;
+its next failures are parent-death signal handling and namespace feature probing.
+Full init, installer, complete memfd/mount APIs and physical keyboard input remain
+unqualified. See [memfd/evidence.json](memfd/evidence.json) and
+[memfd/README.md](memfd/README.md) for the tested scope and explicit restrictions.
+
+Earlier checkpoints follow.
 
 Kernel `E7D954F1-04D4-3C8E-AA88-36C1E5542E84` passes native sysinfo layout,
 fault and bound tests, exact usable-RAM comparison against XNU's sysctl, and

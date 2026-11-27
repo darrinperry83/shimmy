@@ -11,10 +11,15 @@ def overlay(root, edits):
     path = root / 'bsd/kern/rdxnu_linux_exec.h'
     before, data = edits[path]
     text = replace_once(data.decode(), 'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
-                        (HERE / 'files/dispatch.inc').read_text() + '\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
+                        (HERE / 'files/positioned.inc').read_text() + '\n' + (HERE / 'files/dispatch.inc').read_text() + '\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     text = replace_once(text, '    if (nr == 222 || nr == 226 || nr == 215)',
-                        '    if (nr == 25 || nr == 56 || nr == 57 || nr == 62 || nr == 78 || nr == 79 || nr == 80) value = rd_linux_files(p,state,nr);\n    else if (nr == 222 || nr == 226 || nr == 215)')
+                        '    if (nr == 25 || nr == 56 || nr == 57 || nr == 62 || nr == 67 || nr == 68 || nr == 78 || nr == 79 || nr == 80) value = rd_linux_files(p,state,nr);\n    else if (nr == 222 || nr == 226 || nr == 215)')
     edits[path] = (before,text.encode())
+    path=root/'bsd/vfs/vfs_vnops.c'
+    before,data=edits[path] if path in edits else (path.read_bytes(),path.read_bytes())
+    text=replace_once(data.decode(),'\t\t/* for pwrite, append should  be ignored */',
+        '        if((ioflag&IO_APPEND)&&p&&(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)){error=ENOTSUP;goto error_out;}\n\t\t/* for pwrite, append should  be ignored */')
+    edits[path]=(before,text.encode())
     for relative, anchor, old, new in [
         ('bsd/kern/kern_descrip.c', 'static int\nfstat(proc_t p,',
          '\t\terror = copyout(sbp, ub, my_size);',

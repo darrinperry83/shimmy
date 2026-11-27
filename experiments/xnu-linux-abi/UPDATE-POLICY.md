@@ -75,3 +75,12 @@ The personality's current `uname` release is `0.1.0-rdxnu`; its version field
 retains XNU's native build description. This is an ABI implementation release,
 not an upstream Linux kernel version or a claim to provide that kernel's feature
 set. Arch packages and XNU retain their separate pinned versions in evidence.
+
+## Saved VM panic diagnostics
+
+`python3 experiments/xnu-linux-abi/symbolicate_vm_panic.py <linked-collection.kc> <saved.panic>`
+resolves saved program counters using the exact linked collection's symbol
+addresses and KernelCache slide. It rejects a mismatched kernel UUID. Use the
+archived collection for that boot: the unlinked kernel can have a different
+TEXT_EXEC layout and produce incorrect names even after subtracting a slide.
+The tool reads local artifacts only; it does not change VM state or boot policy.
