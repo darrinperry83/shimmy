@@ -2,8 +2,23 @@
  * references: native iteration/busy locks protect each reporting operation. */
 static LCK_GRP_DECLARE(rd_mount_group,"rd_linux_mounts");
 static LCK_MTX_DECLARE(rd_mount_lock,&rd_mount_group);
-struct rd_mount_owner {struct rd_mount_owner *next;mount_t mp;uint64_t domain;};
+struct rd_mount_owner {struct rd_mount_owner *next;mount_t mp;uint64_t domain;bool unpublished;};
 static struct rd_mount_owner *rd_mount_owners;
+static void rd_mount_set_unpublished(mount_t mp,bool value)
+{
+    lck_mtx_lock(&rd_mount_lock);
+    for(struct rd_mount_owner *item=rd_mount_owners;item;item=item->next)
+        if(item->mp==mp){item->unpublished=value;break;}
+    lck_mtx_unlock(&rd_mount_lock);
+}
+bool rd_linux_mount_detached(proc_t p,mount_t mp)
+{
+    (void)p;bool detached=false;
+    lck_mtx_lock(&rd_mount_lock);
+    for(struct rd_mount_owner *item=rd_mount_owners;item;item=item->next)
+        if(item->mp==mp){detached=item->unpublished;break;}
+    lck_mtx_unlock(&rd_mount_lock);return detached;
+}
 static uint64_t rd_mount_owner(mount_t mp)
 {
     uint64_t domain=0;lck_mtx_lock(&rd_mount_lock);

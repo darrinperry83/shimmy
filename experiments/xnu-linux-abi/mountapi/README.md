@@ -1,0 +1,90 @@
+# Descriptor-based native mounts
+
+This batch implements the tmpfs path used by systemd's credentials filesystem:
+`fsopen` (430), `fsconfig` (431), `fsmount` (432), and detached-root
+`move_mount` (429). The filesystem is a real Apple tmpfs mount. It has no
+temporary pathname and enters the visible mount tree only at `move_mount`.
+
+Filesystem context descriptors use native fileglobs. Duplicate and inherited
+descriptors share the context and its mutex. Mount descriptors use the existing
+O_PATH backend with a native root vnode and an owner-release callback. Native
+`openat`, `/proc/self/fd` reopening, permissions, quotas and data I/O apply to
+that vnode; neither a userspace table nor synthetic filesystem data is used.
+
+Root admission requires an owned, chrooted Linux domain. An inherited context
+permits parameter construction after a uid drop, matching the Linux reference.
+Filesystem creation, reconfiguration and attachment still require mount
+authority. Context handles are restricted to their owning domain.
+
+Apple tmpfs initially needs writable initialization and a metadata anchor.
+Creation borrows the boot root's metadata without changing its `v_mountedhere`,
+initializes the unpublished root's mode and ownership, then uses native
+`mount_common(MNT_UPDATE)` for read-only and mount attributes. Publication uses
+XNU's existing covered-vnode authorization, mount placement and directory
+handoff helpers. The global mount list and domain ownership record are updated
+only for an actual attachment.
+
+Unpublished mounts are marked in the existing ownership registry. Linux `..`
+lookup remains inside that filesystem: its root is its own parent, and a
+nested directory resolves to its actual filesystem parent. The metadata
+anchor never becomes a namespace parent. Normal chroot traversal checks
+remain in force after publication.
+
+Closing the last context/mount description drops its owned root reference.
+An unpublished filesystem is reclaimed through XNU's normal unmount path,
+including vnode drain, busy checks and reference barriers. A private argument
+skips global-list removal and covered-vnode disconnection for unpublished
+mounts; the exported native `dounmount` signature and its existing callers are
+unchanged. Busy detached mounts remain valid for reopened files and working
+directories. Deferred cleanup retries once per second, outside syscall I/O.
+It never forces unmount to satisfy a cleanup counter.
+
+The root-readable counters `kern.rdxnu_fscontexts_live`,
+`kern.rdxnu_detached_mounts`, and `kern.rdxnu_mount_cleanup_pending` allow
+qualification to require eventual release after the last native reference.
+
+Supported configuration includes size, inode quota, root mode/uid/gid and
+read-only reconfiguration. Supported mount attributes include read-only,
+nosuid, nodev, noexec, noatime and strictatime. Unsupported options fail rather
+than being acknowledged. In particular, `noswap`, `ramfs` and NOSYMFOLLOW are
+unavailable: the Apple driver has not established those guarantees. Systemd
+has explicit fallback probes for these cases.
+
+This is not the entire Linux mount API. Open-tree cloning, fspick,
+mount_setattr, arbitrary attached-tree moves, mount namespaces, BENEATH
+replacement and lazy detach are not supplied by this batch. Systemd's first
+credentials setup passes on the tested candidate; replacement on service
+restart still requires lazy-detach support. Its first getty attempt proceeds
+to the independently missing capability API.
+
+## Validation
+
+`python3 mountapi/verify.py` builds one Linux ELF and runs it in the pinned
+Arch root on a real Linux kernel. `python3 mountapi/diagnose_vm.py` runs the
+same ELF under an audited VMAPPLE candidate and records native cleanup counts.
+The probe checks invalid state/flags, descriptor duplication and CLOEXEC,
+privilege after fork/uid drop, root mode, proc-fd reopening, filesystem identity
+across attachment, contents, enforced read-only writes, page/inode quotas,
+detached file/cwd lifetime and repeated context cleanup. Runtime evidence must
+match the current source audit and fixture hashes.
+
+The uid-drop fixture also required exposing Linux `setuid` and `setgid` via
+XNU's native calls. Saved IDs, MAC checks, security tokens and set-id taint
+remain native. The fixture checks all three IDs and denied root restoration.
+This does not implement the other Linux credential or capability operations.
+The Arch-loader syscall entry now refreshes XNU's cached thread credentials
+before dispatch. Its SVC selection occurs before Darwin's normal refresh;
+without this explicit call a previous uid drop could leave VFS authorization
+using stale root credentials. The probe checks both denied mount authority and
+denied fresh opens of a root-only inode after the drop.
+
+Passing these contracts is not full systemd init, login, networking, an
+installer boot or physical hardware qualification. See the evidence manifest
+for the precise tested kernel and retained logs.
+
+Checkpoint `AABED527-FC10-314A-B59A-70BA3941D039` passes the expanded native
+probe and all 27 default / 28 experimental contract groups. The experimental
+spawn gate is restored to zero, and all nine tracked resource counts converge
+to zero. Original getty passes credentials creation, read-only setup and
+attachment on its first attempt, then exits 218/CAPABILITIES. On restart it
+also encounters unsupported lazy unmount. See [evidence.json](evidence.json).

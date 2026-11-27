@@ -92,10 +92,32 @@ unbooted-context guard; gate 2 remains unproven on XNU.
 | Events and sockets | `src/net.c`, `src/signalfd_shim.c`, `src/timerfd_shim.c`, `src/inotify_watch.c` | Reuse readiness/lifetime contracts; replace userspace plumbing with native kernel backends. |
 | Process identity and exit | `src/guestthread.h`, `src/pidfd_shim.c`, `tests/test_boot_process_scope.py`, `tests/test_transferable_pidfd_lifetime.c` | Coherent identity, signals, descriptor transfer, fork/exec/exit and wait semantics. |
 | Proc and cgroups | `src/syscalls.c`, `tests/guest-cgroup-v2-ops.c`, `tests/guest-cgroup-attach.c` | Back reported membership/state with actual process tracking; expose only supported controls. |
+| Mount contexts and teardown | `src/syscalls_ext.c` cases 39/40/428–433/442, `tests/guest-mountapi.c`, `tests/guest-umount2.c`, `docs/syscalls/AUDIT_2026_11_18.md` | Native filesystem creation, descriptor lifetime, read-only enforcement, topology and detach. The shim's socket context and host `/tmp` fd are placeholders, not backends to copy. |
+| Credentials and groups | `src/guest_cred_registry.c`, `src/syscalls_ext.c` cases 143–160, `tests/guest-{getresuid,getresgid,setresuid-saved,setresgid-saved,getgroups,setfsuid-nochange,setfsgid-nochange}.c` | Native kauth credential updates, saved IDs, VFS authorization and per-process Linux group semantics. A reported uid drop must actually remove native authority. |
+| Capabilities and securebits | `src/syscalls_ext.c` cases 90/91 and `sys_prctl_ext` | Per-process state and enforcement across fork/exec/uid changes. The shim reports empty capabilities, can acknowledge capset without enforcement, and stores securebits globally; those behaviors do not establish a native security implementation. |
 
 Each port should identify the reused shim contract/tests, the native backend,
 and any remaining limitations. Existing shim test results do not automatically
 prove the new kernel backend. See [update policy](../UPDATE-POLICY.md).
+
+### Init prerequisite audit, 28 November
+
+Use this source map before selecting the next implementation batch. A boot
+failure is evidence about ordering, not the only source of requirements.
+Read the current shim branches and their refusal tests as well as old
+completeness tables: some table entries predate the current implementation.
+
+| Known requirement | Native status and next verification |
+| --- | --- |
+| fsopen/fsconfig/fsmount/move_mount | Real detached Apple tmpfs backend in [mountapi](../mountapi/README.md), under current candidate qualification. Require identity/content preservation, native read-only writes, quotas, `..` boundaries and references surviving descriptor close. |
+| Service restart credentials replacement | Lazy detach and BENEATH remain unsupported. Original systemd reaches read-only credentials setup, then encounters unsupported lazy unmount on restart. Reuse `guest-umount2.c` validation cases, and add real detached-reference/topology tests rather than its refusal-only expectation. |
+| uid/gid changes | Native setuid/setgid entry added with the mount batch; require saved-ID, denied privilege restoration and fresh inode-access tests. Arch-loader syscall entry must refresh cached native credentials after each change. Other credential calls still require an explicit port audit. |
+| setresuid/setresgid and filesystem IDs | Shim has dedicated saved-ID/refusal tests. Do not wait for a service to expose these: include them in the next credential batch and map updates atomically onto native kauth models. Supplementary-group preservation also needs coverage when primary gid changes. |
+| Capability setup and securebits | First original getty attempt after credentials setup exits 218/CAPABILITIES. Inspect the actual PR_GET_SECUREBITS and capability requests together; implement real query/state/enforcement, never the shim's capset no-op or global securebits variable. |
+
+These are outstanding init prerequisites, not proof of full init, networking,
+installer or recovery completion. Record each port's reused cases, Linux
+reference, native backend and runtime evidence before promoting a candidate.
 
 The [direct-exec checkpoint](../interp/README.md) on kernel
 10A390BE-A623-3DF9-8337-20BD4F3C71DD now executes unchanged Arch systemd

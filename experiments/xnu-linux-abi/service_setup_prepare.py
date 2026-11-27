@@ -7,7 +7,7 @@ def overlay(root,edits):
     text=replace_once(data.decode(),'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
         (HERE/'service_setup/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     text=replace_once(text,'    if(nr==81||nr==436)',
-        '    if(nr==158||nr==159)value=rd_linux_service_setup(p,state,nr);\n    else if(nr==81||nr==436)')
+        '    if(nr==158||nr==159)value=rd_linux_service_setup(p,state,nr);\n    else if(nr==144||nr==146)value=rd_linux_identity(p,state,nr);\n    else if(nr==81||nr==436)')
     # Group state belongs to the task credential, survives exec and is copied
     # at fork. It is separate from shared-map bookkeeping and signal actions.
     text=replace_once(text,'    s->signal_trampoline=old->signal_trampoline;',

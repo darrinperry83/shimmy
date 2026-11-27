@@ -1,0 +1,231 @@
+/* Descriptor-based mount contexts over real, unpublished Apple tmpfs.
+ * No hidden pathname or synthetic data store. XNU owns inode permissions,
+ * quotas, file references, cwd and read-only enforcement. */
+#include <kern/thread_call.h>
+#include <kern/clock.h>
+static LCK_GRP_DECLARE(rd_fs_group,"rdxnu-fscontext");
+static uint64_t rd_fs_live,rd_fs_detached,rd_fs_cleanup_pending;
+SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_fscontexts_live,CTLFLAG_RD,&rd_fs_live,"Live mount API contexts");
+SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_detached_mounts,CTLFLAG_RD,&rd_fs_detached,"Unpublished mount API filesystems");
+SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_mount_cleanup_pending,CTLFLAG_RD,&rd_fs_cleanup_pending,"Detached filesystems awaiting native unmount");
+struct rd_fscontext {
+    os_refcnt_t refs;lck_mtx_t lock;struct rd_linux_domain *domain;
+    struct rd_tmpfs_args args;struct vnode_attr attributes;
+    mount_t mp;vnode_t root,anchor;thread_call_t cleanup;
+    bool mounted,mount_fd,attached;int flags;bool pending_ro;
+};
+static void rd_fs_free(struct rd_fscontext *fs)
+{
+    if(fs->anchor)vnode_rele(fs->anchor);
+    rd_linux_domain_release(fs->domain);lck_mtx_destroy(&fs->lock,&rd_fs_group);
+    (void)thread_call_free(fs->cleanup);kfree_type(struct rd_fscontext,fs);
+    os_atomic_dec(&rd_fs_live,relaxed);
+}
+static void rd_fs_cleanup(thread_call_param_t first,thread_call_param_t second)
+{
+    (void)second;struct rd_fscontext *fs=first;
+    /* Normal native unmount, never force. Open files and cwd may outlive all
+     * context/mount descriptors; their native usecounts keep this alive. */
+    int error=rd_dounmount(fs->mp,0,0,vfs_context_kernel(),true);
+    if(error){uint64_t deadline;clock_interval_to_deadline(1,NSEC_PER_SEC,&deadline);
+        thread_call_enter_delayed(fs->cleanup,deadline);return;}
+    os_atomic_dec(&rd_fs_detached,relaxed);os_atomic_dec(&rd_fs_cleanup_pending,relaxed);
+    rd_fs_free(fs);
+}
+static void rd_fs_release(void *object)
+{
+    struct rd_fscontext *fs=object;if(os_ref_release(&fs->refs))return;
+    if(fs->root)vnode_rele(fs->root);
+    if(fs->mp&&!fs->attached){os_atomic_inc(&rd_fs_cleanup_pending,relaxed);thread_call_enter(fs->cleanup);}
+    else rd_fs_free(fs);
+}
+static int rd_fs_close(struct fileglob *fg,vfs_context_t ctx)
+{(void)ctx;rd_fs_release(fg_get_data(fg));return 0;}
+static const struct fileops rd_fs_ops={
+    .fo_type=DTYPE_RDXNU_FSOPEN,.fo_read=rd_path_io,.fo_write=rd_path_io,
+    .fo_ioctl=rd_path_ioctl,.fo_select=rd_path_select,.fo_close=rd_fs_close,
+    .fo_kqfilter=rd_path_filter,.fo_drain=rd_path_drain,
+};
+static void rd_fs_publish_fd(proc_t p,struct fileproc *fp,int fd)
+{proc_fdlock(p);procfdtbl_releasefd(p,fd,NULL);fp_drop(p,fd,fp,1);proc_fdunlock(p);}
+static int rd_fs_lookup(proc_t p,int fd,struct fileproc **fp,struct rd_fscontext **fs)
+{
+    int error=fp_lookup(p,fd,fp,0);if(error)return error;
+    if((*fp)->fp_glob->fg_ops!=&rd_fs_ops){fp_drop(p,fd,*fp,0);return EBADF;}
+    *fs=fp_get_data(*fp);
+    if((*fs)->domain->identity!=rd_linux_domain_id(p)){fp_drop(p,fd,*fp,0);return EPERM;}
+    return 0;
+}
+int rd_linux_fsopen(proc_t p,user_addr_t name,uint64_t flags,int32_t *result)
+{
+    if(flags&~1ULL)return EINVAL;
+    char type[MFSNAMELEN];size_t length;int error=copyinstr(name,type,sizeof(type),&length);if(error)return error;
+    error=rd_linux_mount_authorize(p);if(error)return error;
+    /* ramfs and noswap must probe unavailable honestly: the Apple tmpfs
+     * driver has not established a guarantee that it will never swap. */
+    if(strcmp(type,"tmpfs"))return ENODEV;
+    struct rd_fscontext *fs=kalloc_type(struct rd_fscontext,Z_WAITOK|Z_ZERO);if(!fs)return ENOMEM;
+    os_ref_init(&fs->refs,NULL);lck_mtx_init(&fs->lock,&rd_fs_group,LCK_ATTR_NULL);
+    fs->domain=rd_linux_domain_hold(p);fs->cleanup=thread_call_allocate(rd_fs_cleanup,fs);
+    if(!fs->cleanup){rd_linux_domain_release(fs->domain);lck_mtx_destroy(&fs->lock,&rd_fs_group);kfree_type(struct rd_fscontext,fs);return ENOMEM;}
+    os_atomic_inc(&rd_fs_live,relaxed);
+    error=rd_tmpfs_options(0,&fs->args,&fs->attributes,01777);
+    struct fileproc *fp;int fd;
+    if(!error)error=falloc_withinit(p,current_cached_proc_cred(p),vfs_context_current(),&fp,&fd,NULL,NULL);
+    if(error){rd_fs_release(fs);return error;}
+    fp->fp_glob->fg_ops=&rd_fs_ops;fp_set_data(fp,fs);if(flags&1)fp->fp_flags|=FP_CLOEXEC;
+    rd_fs_publish_fd(p,fp,fd);*result=fd;return 0;
+}
+static int rd_fs_create(proc_t p,struct rd_fscontext *fs)
+{
+    vfs_context_t ctx=vfs_context_current();
+    struct mmap_args map={.len=PAGE_SIZE,.prot=PROT_READ|PROT_WRITE,.flags=MAP_PRIVATE|MAP_ANON,.fd=-1};user_addr_t scratch=0;
+    int error=mmap(p,&map,&scratch);if(error)return error;
+    error=copyout(&fs->args,scratch,sizeof(fs->args));
+    mount_t mp=NULL;vnode_t anchor=NULLVP,root=NULLVP;bool mounted=false;
+    if(!error)error=vfs_rootmountalloc("tmpfs","tmpfs",&mp);
+    if(!error){
+        mp->mnt_flag&=~(MNT_RDONLY|MNT_ROOTFS);mp->mnt_vfsstat.f_owner=kauth_cred_getuid(vfs_context_ucred(ctx));mp->mnt_vfsstat.f_mntonname[0]=0;
+        lck_rw_lock_shared(&rootvnode_rw_lock);anchor=rootvnode;
+        error=anchor?vnode_getwithref(anchor):ENOENT;lck_rw_unlock_shared(&rootvnode_rw_lock);
+        if(!error){error=vnode_ref(anchor);vnode_put(anchor);if(error)anchor=NULLVP;}else anchor=NULLVP;
+        if(!error){mp->mnt_vnodecovered=anchor;error=VFS_MOUNT(mp,NULLVP,scratch,ctx);mounted=!error;}
+        if(!error)error=VFS_ROOT(mp,&root,ctx);
+        if(!error){error=VNOP_SETATTR(root,&fs->attributes,ctx);if(!error&&!VATTR_ALL_SUPPORTED(&fs->attributes))error=ENOTSUP;}
+#if CONFIG_MACF
+        if(!error)error=mac_mount_check_mount_late(ctx,mp);
+#endif
+        if(!error)error=vnode_ref(root);
+        if(!error){fs->root=root;(void)VFS_START(mp,0,ctx);}
+        if(root)vnode_put(root);
+        vfs_unbusy(mp);
+        if(mounted){
+            fs->mp=mp;fs->anchor=anchor;os_atomic_inc(&rd_fs_detached,relaxed);
+            if(!error){error=rd_mount_track(mp,ctx);if(!error)rd_mount_set_unpublished(mp,true);}
+        }
+        else{
+            if(anchor)vnode_rele(anchor);
+            mount_list_lock();mp->mnt_vtable->vfc_refcount--;mount_list_unlock();mount_lock_destroy(mp);
+#if CONFIG_MACF
+            mac_mount_label_destroy(mp);
+#endif
+            zfree(mount_zone,mp);
+        }
+    }
+    struct munmap_args unmap={.addr=scratch,.len=PAGE_SIZE};int32_t ignored;(void)munmap(p,&unmap,&ignored);
+    if(!error)fs->mounted=true;return error;
+}
+static int rd_fs_update(struct rd_fscontext *fs,int flags)
+{
+    int error=vnode_getwithref(fs->root);if(error)return error;
+    error=mount_common("tmpfs",NULLVP,fs->root,NULL,USER_ADDR_NULL,flags|MNT_UPDATE,0,NULL,vfs_context_current(),NULL);
+    vnode_put(fs->root);if(!error)fs->flags=flags;return error;
+}
+int rd_linux_fsconfig(proc_t p,int fd,uint64_t cmd,user_addr_t key,user_addr_t value,int64_t aux)
+{
+    /* An inherited context permits parameter construction after dropping
+     * uid, as on Linux. Creating/reconfiguring the actual filesystem still
+     * requires mount authority; the descriptor never grants that authority. */
+    int error=0;if(cmd==6||cmd==7)error=rd_linux_mount_authorize(p);if(error)return error;
+    struct fileproc *fp;struct rd_fscontext *fs;error=rd_fs_lookup(p,fd,&fp,&fs);if(error)return error;
+    lck_mtx_lock(&fs->lock);
+    if(aux||cmd>7)error=EINVAL;
+    else if(cmd==6||cmd==7){
+        if(key||value)error=EINVAL;
+        else if(cmd==6){if(fs->mp)error=EBUSY;else error=rd_fs_create(p,fs);}
+        else if(!fs->mount_fd)error=EBUSY;
+        else error=rd_fs_update(fs,fs->pending_ro?(fs->flags|MNT_RDONLY):(fs->flags&~MNT_RDONLY));
+    }else if(cmd==0||cmd==1){
+        char option[32],text[96];size_t length;error=copyinstr(key,option,sizeof(option),&length);
+        if(!error&&cmd==0&&value)error=EINVAL;
+        if(!error&&cmd==1)error=copyinstr(value,text,sizeof(text),&length);
+        if(!error&&cmd==0){
+            if(!strcmp(option,"ro"))fs->pending_ro=true;
+            else if(!strcmp(option,"rw"))fs->pending_ro=false;
+            else error=EINVAL;
+        }else if(!error){
+            if(fs->mp)error=EBUSY;
+            else{
+                uint64_t n=0;error=rd_tmpfs_number(text,&n,!strcmp(option,"mode")?8:10,!strcmp(option,"size"));
+                if(!error){
+                    if(!strcmp(option,"mode")){if(n>07777)error=EINVAL;else VATTR_SET(&fs->attributes,va_mode,n);}
+                    else if(!strcmp(option,"uid")){if(n>=UINT32_MAX)error=EINVAL;else VATTR_SET(&fs->attributes,va_uid,n);}
+                    else if(!strcmp(option,"gid")){if(n>=UINT32_MAX)error=EINVAL;else VATTR_SET(&fs->attributes,va_gid,n);}
+                    else if(!strcmp(option,"nr_inodes")){if(!n)error=ENOTSUP;else fs->args.nodes=n;}
+                    else if(!strcmp(option,"size")){if(!n)error=ENOTSUP;else if(n>UINT64_MAX-(PAGE_SIZE-1))error=EINVAL;else fs->args.pages=(n+PAGE_SIZE-1)/PAGE_SIZE;}
+                    else error=EINVAL;
+                }
+            }
+        }
+    }else error=ENOTSUP;
+    lck_mtx_unlock(&fs->lock);fp_drop(p,fd,fp,0);return error;
+}
+int rd_linux_fsmount(proc_t p,int fd,uint64_t flags,uint64_t attributes,int32_t *result)
+{
+    if(flags&~1ULL||attributes&~0x3fULL||(attributes&0x30)==0x30)return EINVAL;
+    int error=rd_linux_mount_authorize(p);if(error)return error;
+    struct fileproc *fp;struct rd_fscontext *fs;error=rd_fs_lookup(p,fd,&fp,&fs);if(error)return error;
+    lck_mtx_lock(&fs->lock);if(!fs->mounted)error=EINVAL;else if(fs->mount_fd)error=EBUSY;
+    int native=0;if((attributes&1)||fs->pending_ro)native|=MNT_RDONLY;if(attributes&2)native|=MNT_NOSUID;
+    if(attributes&4)native|=MNT_NODEV;if(attributes&8)native|=MNT_NOEXEC;
+    if(attributes&0x10)native|=MNT_NOATIME;if(attributes&0x20)native|=MNT_STRICTATIME;
+    if(!error)error=rd_fs_update(fs,native);
+    struct rd_path_link *link=NULL;struct fileproc *mfp;int mfd;
+    if(!error){link=kalloc_type(struct rd_path_link,Z_WAITOK|Z_ZERO);if(!link)error=ENOMEM;}
+    if(!error)error=vnode_ref(fs->root);
+    if(!error){error=falloc_withinit(p,current_cached_proc_cred(p),vfs_context_current(),&mfp,&mfd,NULL,NULL);if(error)vnode_rele(fs->root);}
+    if(!error){
+        os_ref_retain(&fs->refs);link->ops=rd_path_ops;link->owner=fs;link->release=rd_fs_release;
+        mfp->fp_glob->fg_ops=&link->ops;mfp->fp_glob->fg_flag=O_DIRECTORY;fp_set_data(mfp,fs->root);
+        if(flags&1)mfp->fp_flags|=FP_CLOEXEC;
+        fs->mount_fd=true;fs->pending_ro=!!(native&MNT_RDONLY);rd_fs_publish_fd(p,mfp,mfd);*result=mfd;
+    }else if(link)kfree_type(struct rd_path_link,link);
+    lck_mtx_unlock(&fs->lock);fp_drop(p,fd,fp,0);return error;
+}
+int rd_linux_move_mount(proc_t p,int fromfd,user_addr_t from,int tofd,user_addr_t to,uint64_t flags)
+{
+    /* BENEATH and attached-tree moves need separate topology semantics. */
+    if(flags!=4)return EINVAL;
+    char empty[2];size_t length;int error=copyinstr(from,empty,sizeof(empty),&length);if(error)return error;if(*empty)return EINVAL;
+    error=rd_linux_mount_authorize(p);if(error)return error;
+    struct fileproc *fp;error=fp_lookup(p,fromfd,&fp,0);if(error)return error;
+    const struct fileops *ops=fp->fp_glob->fg_ops;
+    if(ops==&rd_path_ops||ops->fo_close!=rd_path_close){fp_drop(p,fromfd,fp,0);return EBADF;}
+    struct rd_path_link *link=__DECONST(struct rd_path_link *,ops);
+    if(link->release!=rd_fs_release){fp_drop(p,fromfd,fp,0);return EBADF;}
+    struct rd_fscontext *fs=link->owner;lck_mtx_lock(&fs->lock);
+    if(fs->domain->identity!=rd_linux_domain_id(p))error=EPERM;
+    else if(fs->attached)error=ENOTSUP;
+    else{
+        vfs_context_t ctx=vfs_context_current();struct nameidata nd;
+        NDINIT(&nd,LOOKUP,OP_MOUNT,FOLLOW|WANTPARENT|AUDITVNPATH1,UIO_USERSPACE64,to,ctx);error=nameiat(&nd,tofd);
+        if(!error){
+#ifdef CONFIG_IMGSRC_ACCESS
+            mount_t mp=fs->mp;vnode_t vp=nd.ni_vp;error=mount_begin_update(mp,ctx,0);
+            if(!error){
+                error=prepare_coveredvp(vp,ctx,&nd.ni_cnd,"tmpfs",0);
+                if(!error){
+                    error=place_mount_and_checkdirs(mp,vp,ctx);
+                    if(!error){strlcpy(mp->mnt_vfsstat.f_mntonname,nd.ni_cnd.cn_pnbuf,MAXPATHLEN);error=mount_list_add(mp);
+                        if(error){undo_place_on_covered_vp(mp,vp);error=EBUSY;}}
+                    if(error){mp->mnt_vnodecovered=fs->anchor;
+                        vnode_lock_spin(vp);
+                        if(vp->v_mountedhere==mp){vp->v_mountedhere=NULL;CLR(vp->v_flag,VMOUNTEDHERE);}
+                        CLR(vp->v_flag,VMOUNT);wakeup(&vp->v_flag);vnode_unlock(vp);}
+                    else{rd_mount_set_unpublished(mp,false);fs->attached=true;vnode_rele(fs->anchor);fs->anchor=NULLVP;os_atomic_dec(&rd_fs_detached,relaxed);}
+                }
+                mount_end_update(mp);
+                if(!error){vfs_notify_mount(nd.ni_dvp);IOBSDMountChange(mp,kIOMountChangeMount);
+#if CONFIG_MACF
+                    mac_mount_notify_mount(ctx,mp);
+#endif
+                }
+            }
+#else
+            error=ENOTSUP;
+#endif
+            vnode_put(nd.ni_vp);vnode_put(nd.ni_dvp);nameidone(&nd);
+        }
+    }
+    lck_mtx_unlock(&fs->lock);fp_drop(p,fromfd,fp,0);return error;
+}

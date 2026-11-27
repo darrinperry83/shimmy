@@ -1,0 +1,116 @@
+#define _GNU_SOURCE
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <linux/mount.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#define CHECK(e) do{if(!(e)){fprintf(stderr,"MOUNTAPI_CHECK line=%d errno=%d: %s\n",__LINE__,errno,#e);return 201;}}while(0)
+static int config(int fd,int cmd,const char *key,const char *value)
+{return syscall(SYS_fsconfig,fd,cmd,key,value,0);}
+static int context(void)
+{return syscall(SYS_fsopen,"tmpfs",FSOPEN_CLOEXEC);}
+static int detached(int fs)
+{return syscall(SYS_fsmount,fs,FSMOUNT_CLOEXEC,MOUNT_ATTR_NOSUID|MOUNT_ATTR_NODEV|MOUNT_ATTR_NOEXEC);}
+int main(void)
+{
+    CHECK(mount("tmpfs","/tmp","tmpfs",MS_NOSUID|MS_NODEV,"mode=1777,size=8m")==0);
+    CHECK(mount("proc","/proc","proc",MS_NOSUID|MS_NODEV,NULL)==0);
+    CHECK(mkdir("/tmp/attached",0700)==0);
+    errno=0;CHECK(syscall(SYS_fsopen,NULL,0)==-1&&errno==EFAULT);
+    errno=0;CHECK(syscall(SYS_fsopen,"tmpfs",2)==-1&&errno==EINVAL);
+    int fs=context();CHECK(fs>=0&&fcntl(fs,F_GETFD)==FD_CLOEXEC);
+    errno=0;CHECK(detached(fs)==-1&&errno==EINVAL);
+    errno=0;CHECK(config(fs,FSCONFIG_SET_FLAG,"unknown-option",NULL)==-1&&errno==EINVAL);
+    CHECK(config(fs,FSCONFIG_SET_STRING,"size","1m")==0);
+    CHECK(config(fs,FSCONFIG_SET_STRING,"nr_inodes","64")==0);
+    CHECK(config(fs,FSCONFIG_SET_STRING,"mode","0700")==0);
+    int protected=open("/tmp/root-only",O_CREAT|O_EXCL|O_WRONLY,0600);CHECK(protected>=0&&close(protected)==0);
+    pid_t child=fork();CHECK(child>=0);
+    if(!child){
+        if(setgid(65534)||setuid(65534))_exit(202);
+        uid_t ruid,euid,suid;gid_t rgid,egid,sgid;
+        if(getresuid(&ruid,&euid,&suid)||ruid!=65534||euid!=65534||suid!=65534)_exit(206);
+        if(getresgid(&rgid,&egid,&sgid)||rgid!=65534||egid!=65534||sgid!=65534)_exit(207);
+        errno=0;if(setuid(0)!=-1||errno!=EPERM)_exit(208);
+        errno=0;if(setgid(0)!=-1||errno!=EPERM)_exit(209);
+        errno=0;if(open("/tmp/root-only",O_RDONLY)!=-1||errno!=EACCES)_exit(210);
+        errno=0;if(context()!=-1||errno!=EPERM)_exit(203);
+        if(config(fs,FSCONFIG_SET_STRING,"mode","0700"))_exit(204);
+        errno=0;if(config(fs,FSCONFIG_CMD_CREATE,NULL,NULL)!=-1||errno!=EPERM)_exit(205);
+        _exit(0);
+    }
+    int status=0;CHECK(waitpid(child,&status,0)==child);
+    if(!WIFEXITED(status)||WEXITSTATUS(status))fprintf(stderr,"MOUNTAPI_PRIVILEGE_CHILD status=%d exit=%d\n",status,WIFEXITED(status)?WEXITSTATUS(status):-1);
+    CHECK(WIFEXITED(status)&&WEXITSTATUS(status)==0);
+    int copy=dup(fs);CHECK(copy>=0&&close(fs)==0);fs=copy;
+    CHECK(config(fs,FSCONFIG_CMD_CREATE,NULL,NULL)==0);
+    errno=0;CHECK(config(fs,FSCONFIG_CMD_CREATE,NULL,NULL)==-1&&errno==EBUSY);
+    int mfd=detached(fs);CHECK(mfd>=0&&fcntl(mfd,F_GETFD)==FD_CLOEXEC);
+    CHECK((fcntl(mfd,F_GETFL)&O_PATH)==O_PATH);
+    char path[64];CHECK(snprintf(path,sizeof(path),"/proc/self/fd/%d",mfd)>0);
+    int dir=open(path,O_RDONLY|O_DIRECTORY|O_CLOEXEC);CHECK(dir>=0);
+    struct stat st;struct statfs before,after;CHECK(fstat(dir,&st)==0&&(st.st_mode&07777)==0700);
+    for(int i=0;i<3;i++){
+        int parent=openat(dir,"..",O_RDONLY|O_DIRECTORY);struct stat up;
+        CHECK(parent>=0&&fstat(parent,&up)==0&&up.st_dev==st.st_dev&&up.st_ino==st.st_ino&&close(parent)==0);
+    }
+    CHECK(mkdirat(dir,"nested",0700)==0);
+    int nested=openat(dir,"nested",O_RDONLY|O_DIRECTORY);CHECK(nested>=0);
+    int parent=openat(nested,"..",O_RDONLY|O_DIRECTORY);struct stat up;
+    CHECK(parent>=0&&fstat(parent,&up)==0&&up.st_dev==st.st_dev&&up.st_ino==st.st_ino);
+    CHECK(close(parent)==0&&close(nested)==0);
+    CHECK(fstatfs(dir,&before)==0&&statfs("/tmp/attached",&after)==0&&memcmp(&before.f_fsid,&after.f_fsid,sizeof(before.f_fsid))!=0);
+    int file=openat(dir,"secret",O_CREAT|O_EXCL|O_RDWR,0600);CHECK(file>=0&&write(file,"credential",10)==10);
+    CHECK(close(file)==0);
+    CHECK(config(fs,FSCONFIG_SET_FLAG,"ro",NULL)==0&&config(fs,FSCONFIG_CMD_RECONFIGURE,NULL,NULL)==0);
+    errno=0;CHECK(openat(dir,"forbidden",O_CREAT|O_WRONLY,0600)==-1&&errno==EROFS);
+    CHECK(syscall(SYS_move_mount,mfd,"",AT_FDCWD,"/tmp/attached",MOVE_MOUNT_F_EMPTY_PATH)==0);
+    CHECK(statfs("/tmp/attached",&after)==0&&memcmp(&before.f_fsid,&after.f_fsid,sizeof(before.f_fsid))==0);
+    file=open("/tmp/attached/secret",O_RDONLY);char data[16]={};CHECK(file>=0&&read(file,data,sizeof(data))==10&&!strcmp(data,"credential"));
+    CHECK(close(file)==0&&close(dir)==0&&close(mfd)==0&&close(fs)==0);
+    CHECK(umount("/tmp/attached")==0);
+    puts("LINUX_MOUNTAPI_ATTACH_READONLY_PASS");
+    /* Reopened native directories and cwd retain an orphaned detached mount.
+     * Wait across deferred unmount retries, then check the original inode. */
+    fs=context();CHECK(fs>=0&&config(fs,FSCONFIG_CMD_CREATE,NULL,NULL)==0);
+    mfd=detached(fs);CHECK(mfd>=0);
+    dir=openat(mfd,".",O_RDONLY|O_DIRECTORY);CHECK(dir>=0);
+    file=openat(dir,"survivor",O_CREAT|O_RDWR,0600);CHECK(file>=0&&write(file,"alive",5)==5);
+    CHECK(fchdir(dir)==0&&close(fs)==0&&close(mfd)==0&&close(dir)==0);
+    sleep(2);CHECK(lseek(file,0,SEEK_SET)==0);memset(data,0,sizeof(data));
+    CHECK(read(file,data,sizeof(data))==5&&!strcmp(data,"alive"));CHECK(close(file)==0);
+    file=open("survivor",O_RDONLY);CHECK(file>=0&&close(file)==0&&chdir("/")==0);
+    puts("LINUX_MOUNTAPI_DETACHED_LIFETIME_PASS");
+    fs=context();CHECK(fs>=0&&config(fs,FSCONFIG_SET_STRING,"size","1m")==0);
+    CHECK(config(fs,FSCONFIG_SET_STRING,"nr_inodes","32")==0&&config(fs,FSCONFIG_CMD_CREATE,NULL,NULL)==0);
+    mfd=detached(fs);CHECK(mfd>=0);
+    file=openat(mfd,"quota",O_CREAT|O_RDWR,0600);CHECK(file>=0);
+    char block[4096]={};size_t bytes=0;ssize_t n;
+    do{n=write(file,block,sizeof(block));if(n>0)bytes+=(size_t)n;}while(n>0&&bytes<=2*1024*1024);
+    CHECK(n==-1&&errno==ENOSPC&&bytes>0&&bytes<=1024*1024&&close(file)==0);
+    int files=0;
+    for(;files<64;files++){
+        CHECK(snprintf(path,sizeof(path),"inode-%d",files)>0);
+        file=openat(mfd,path,O_CREAT|O_EXCL|O_RDWR,0600);
+        if(file<0)break;
+        CHECK(close(file)==0);
+    }
+    CHECK(file==-1&&errno==ENOSPC&&files>0&&files<32);
+    CHECK(close(fs)==0&&close(mfd)==0);
+    puts("LINUX_MOUNTAPI_QUOTAS_PRIVILEGE_PASS");
+    for(int i=0;i<20;i++){
+        fs=context();CHECK(fs>=0&&config(fs,FSCONFIG_SET_STRING,"size","64k")==0);
+        CHECK(config(fs,FSCONFIG_CMD_CREATE,NULL,NULL)==0);
+        if(i&1){mfd=detached(fs);CHECK(mfd>=0&&close(mfd)==0);}
+        CHECK(close(fs)==0);
+    }
+    puts("LINUX_MOUNTAPI_CONTEXT_CLEANUP_PASS");
+    CHECK(umount("/proc")==0&&umount("/tmp")==0);
+    puts("LINUX_MOUNTAPI_PASS");return 0;
+}

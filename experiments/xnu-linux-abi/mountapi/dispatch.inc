@@ -1,0 +1,14 @@
+int rd_linux_fsopen(proc_t,user_addr_t,uint64_t,int32_t *);
+int rd_linux_fsconfig(proc_t,int,uint64_t,user_addr_t,user_addr_t,int64_t);
+int rd_linux_fsmount(proc_t,int,uint64_t,uint64_t,int32_t *);
+int rd_linux_move_mount(proc_t,int,user_addr_t,int,user_addr_t,uint64_t);
+static int64_t rd_linux_mountapi_dispatch(proc_t p,arm_saved_state_t *s,uint64_t nr)
+{
+    uint64_t a=get_saved_state_reg(s,0),b=get_saved_state_reg(s,1),c=get_saved_state_reg(s,2);
+    uint64_t d=get_saved_state_reg(s,3),e=get_saved_state_reg(s,4);int32_t result=0;int error;
+    if(nr==430)error=rd_linux_fsopen(p,a,(unsigned)b,&result);
+    else if(nr==431)error=rd_linux_fsconfig(p,(int)a,(unsigned)b,c,d,(int)e);
+    else if(nr==432)error=rd_linux_fsmount(p,(int)a,(unsigned)b,(unsigned)c,&result);
+    else error=rd_linux_move_mount(p,(int)a,b,(int)c,d,(unsigned)e);
+    return error?-rd_linux_errno(error):result;
+}

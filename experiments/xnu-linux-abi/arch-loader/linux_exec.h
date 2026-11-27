@@ -153,6 +153,10 @@ bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p)
 {
     if (!(os_atomic_load(&p->p_ladvflag, relaxed) & RD_LINUX_FLAG) ||
         !is_saved_state64(state) || (get_saved_state_esr(state) & 0xffff)) return false;
+    /* ELF dispatch precedes the Darwin/platform x16 interpretation in sleh.
+     * Refresh native thread credentials here too, before VFS/kauth sees them.
+     * A previous setuid must never leave the next Linux syscall using root. */
+    current_cached_proc_cred_update();
     uint64_t nr = get_saved_state_reg(state, 8);
     int64_t value = -38;
     if (nr == 172) value = proc_getpid(p);

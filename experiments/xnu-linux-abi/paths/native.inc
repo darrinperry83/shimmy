@@ -6,7 +6,12 @@
  * reference. A per-symlink ops object owns the text without changing fileglob
  * layout or replacing its native vnode data. Dup shares this object naturally.
  */
-struct rd_path_link { struct fileops ops;size_t length;char target[MAXPATHLEN]; };
+struct rd_path_link {
+    struct fileops ops;size_t length;char target[MAXPATHLEN];
+    /* Optional owner for descriptor-backed detached mount roots. The native
+     * vnode remains fg_data, so ordinary openat/fstat retain native behavior. */
+    void *owner;void (*release)(void *);
+};
 static const struct fileops rd_path_ops;
 static int rd_path_io(struct fileproc *fp, struct uio *uio, int flags, vfs_context_t ctx)
 { (void)fp;(void)uio;(void)flags;(void)ctx;return EBADF; }
@@ -23,6 +28,7 @@ static int rd_path_close(struct fileglob *fg,vfs_context_t ctx)
     (void)ctx;vnode_rele((vnode_t)fg_get_data(fg));
     if(fg->fg_ops!=&rd_path_ops){
         struct rd_path_link *link=__DECONST(struct rd_path_link *,fg->fg_ops);
+        if(link->release)link->release(link->owner);
         fg->fg_ops=&rd_path_ops;kfree_type(struct rd_path_link,link);
     }
     return 0;
@@ -60,6 +66,7 @@ int rd_linux_path_readlink(proc_t p,int fd,user_addr_t out,size_t size,int32_t *
         return freadlink(p,&args,result);
     }
     vnode_t vp=(vnode_t)fp_get_data(fp);
+    if(!vnode_islnk(vp)){fp_drop(p,fd,fp,0);return EINVAL;}
     error=vnode_getwithref(vp);
     if(!error){
         vfs_context_t ctx=vfs_context_current();
