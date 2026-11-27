@@ -141,4 +141,5 @@ def overlay(root,edits):
     import memfd_prepare
     import lifecycle_prepare
     import sockets_prepare
-    return sockets_prepare.overlay(root,lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits))))
+    import ambient_prepare
+    return ambient_prepare.overlay(root,sockets_prepare.overlay(root,lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits)))))

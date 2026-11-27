@@ -1,5 +1,15 @@
 # Status — current checkpoint 28 November 2026
 
+Kernel `C7AD4219-AA31-38A4-AB90-CF51F5C3303D` additionally implements the
+always-empty ambient capability set: queries/lower/clear succeed, raises fail
+EPERM, and native credentials stay unchanged. Linux/XNU root and unprivileged
+comparisons pass. Existing regression groups pass; the startup check passes once
+the boot fixture finishes. Original systemd gets past ambient restoration, then
+fails executor spawning with EOPNOTSUPP. One early manager attempt terminated
+with SIGTRAP and is archived for investigation; this is not a stable init-boot
+qualification. Full capabilities and full init remain false. See
+[ambient/evidence.json](ambient/evidence.json).
+
 Kernel `9D0228B0-13B6-35F9-8D67-F2B7259081B0` additionally resolves existing
 sysfs entries for CREATE lookup. Native mkdir reports EEXIST for existing paths,
 including the mounted cgroup root, while missing sysfs final names remain EROFS.
