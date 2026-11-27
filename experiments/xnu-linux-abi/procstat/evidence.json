@@ -1,0 +1,52 @@
+{
+  "kernel_uuid": "4FE866EC-14F6-3564-AF82-6869308B0714",
+  "linux_procstat_live_identity_pass": true,
+  "linux_procstat_zombie_lookup_pass": false,
+  "linux_procstat_complete_compatibility_pass": false,
+  "linux_multithread_compatibility_pass": false,
+  "default_regression_groups_passed": 22,
+  "experimental_spawn_regression_complete_pass": false,
+  "experimental_spawn_failure": "TTY Ctrl-Z/fg: Bash reports no current job after reporting cat stopped",
+  "systemd_getty_child_ownership_observed": true,
+  "systemd_getty_child_ownership_observations": 5,
+  "systemd_getty_stdin_setup_pass": false,
+  "working_systemd_getty_pass": false,
+  "full_init_boot_pass": false,
+  "physical_hardware_pass": false,
+  "proofs": {
+    "default_qualification": {
+      "path": "out/qualification/1795812503057650000/report.json",
+      "sha256": "cec2a05cdde9d4cb54c105a0af908de9e001c1261dc38ce2cc9ba79c014dfc81"
+    },
+    "experimental_qualification": {
+      "path": "out/qualification/1795812688170888000/report.json",
+      "sha256": "3d9f51c42d2f7869a97cd98593f3738a99e3e8788d167a5781d352118cbf9111"
+    },
+    "experimental_tty_failure": {
+      "path": "out/qualification/1795812688170888000/tty.log",
+      "sha256": "b3ee3c84f5840edb846b41fab5b592414509f2931e9c6965cd3c2e1a0c62774d"
+    },
+    "systemd_child_tracking": {
+      "path": "out/qualification/1795812688170888000/systemd.log",
+      "sha256": "a283e9eb15d2fa22dbc729110d570ca1b489c92ba4f9da103d1544baf0dcd1b0"
+    },
+    "linux_reference": {
+      "path": "out/procstat/linux-reference.log",
+      "sha256": "75315476d73a02b28f49597341d4d4a23aee8403c4e543673f295be27f00e0e3"
+    },
+    "gate_error_restoration": {
+      "path": "out/procstat/gate-error-restoration.json",
+      "sha256": "84bff25ffef3f85c21cc8a295f5e997559cc06f104284c5bef273e91d3a273b6"
+    },
+    "standalone_default_procstat": {
+      "path": "out/checkpoints/4fe866ec-14f6-3564-af82-6869308b0714/procstat-standalone-runtime.log",
+      "sha256": "9facf14f8c247edb9b1c817b8262a8c75fbe7b06a78b2e4f335f44e2d98380c5"
+    },
+    "live_console_typing": {
+      "path": "out/procstat/live-console-typed.log",
+      "sha256": "135c9e0e5a203c09f1cb20fc2a1dd95e2a995b900d8f8a531c3f7c0e14be0123"
+    }
+  },
+  "automated_console_command_and_procstat_pass": true,
+  "physical_keyboard_input_pass": false
+}

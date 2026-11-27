@@ -6,6 +6,13 @@ HERE=Path(__file__).resolve().parent
 
 def overlay(root,edits):
     root=Path(root)
+    header=root/'bsd/vfs/rdxnu_linux_procstat.h'
+    if header.exists():raise ValueError(f'refusing to replace {header}')
+    edits[header]=(None,(HERE/'mounts/procstat.inc').read_bytes())
+    path=root/'bsd/kern/proc_info.c'
+    before,data=edits.get(path,(path.read_bytes(),path.read_bytes()))
+    data+=b'\nint rd_linux_proc_snapshot(proc_t p,struct proc_bsdinfo *bsd,struct proc_taskinfo *task)\n{\n    int error=proc_pidbsdinfo(p,bsd,0);\n    proc_lock(p);strlcpy(bsd->pbi_comm,p->p_comm,sizeof(bsd->pbi_comm));proc_unlock(p);\n    if(!error&&proc_task(p)!=TASK_NULL)error=proc_pidtaskinfo(p,task);\n    return error;\n}\n'
+    edits[path]=(before,data)
     path=root/'bsd/kern/rdxnu_linux_exec.h';before,data=edits[path];s=data.decode()
     s=replace_once(s,'    case EINVAL: return 22;',
         '    case ERANGE: return 34; case ENOTTY: return 25;\n    case EBUSY: return 16; case EXDEV: return 18; case EMLINK: return 31; case ENOTEMPTY: return 39;\n'

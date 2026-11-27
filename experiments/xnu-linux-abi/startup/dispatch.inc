@@ -306,6 +306,10 @@ static int64_t rd_linux_startup(struct proc *p, arm_saved_state_t *state, uint64
                 if (!name[i]) break;
             }
             thread_set_thread_name(current_thread(),name);
+            /* The supported Linux model has one native thread per process.
+             * PR_SET_NAME changes that leader's comm as well as its native
+             * thread label. Native fork/exec preserve/reset comm normally. */
+            proc_lock(p);strlcpy(p->p_comm,name,sizeof(p->p_comm));proc_unlock(p);
         } else {
             char native[MAXTHREADNAMESIZE]={0};
             thread_get_thread_name(current_thread(),native);

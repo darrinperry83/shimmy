@@ -15,6 +15,31 @@ struct rd_dev_node {
 struct rd_dev_mount {bool pts;struct rd_pts_args pty;mount_t mp;vnode_t root;uint64_t domain,next_ino;unsigned capacity;
     lck_mtx_t lock;struct rd_dev_node *nodes;struct rd_linux_domain *console_domain;};
 static int (**rd_dev_ops)(void *);
+/* Translate a controlling native tty through this domain's actual device
+ * mounts. Native device numbers must never be reported as Linux numbers. */
+struct rd_rt_tty_lookup {uint64_t domain;dev_t native;uint32_t linux;};
+static int rd_rt_tty_lookup_one(mount_t mp,void *argument)
+{
+    struct rd_rt_tty_lookup *query=argument;
+    const char *type=mp->mnt_vfsstat.f_fstypename;
+    if(strcmp(type,"rddevfs")&&strcmp(type,"rddevpts"))return VFS_RETURNED;
+    struct rd_dev_mount *fs=vfs_fsprivate(mp);
+    if(!fs||fs->domain!=query->domain)return VFS_RETURNED;
+    lck_mtx_lock(&fs->lock);
+    for(unsigned i=0;i<fs->capacity;i++){
+        struct rd_dev_node *node=&fs->nodes[i];
+        if(node->used&&!node->deleted&&node->type==VCHR&&!node->master&&node->native_dev==query->native){
+            unsigned maj=major(node->linux_dev),min=minor(node->linux_dev);
+            query->linux=(min&255)|(maj<<8)|((min&~255U)<<12);break;
+        }
+    }
+    lck_mtx_unlock(&fs->lock);return VFS_RETURNED;
+}
+static uint32_t rd_rt_tty_device(proc_t observer,dev_t native)
+{
+    struct rd_rt_tty_lookup query={.domain=rd_linux_domain_id(observer),.native=native};
+    (void)vfs_iterate(0,rd_rt_tty_lookup_one,&query);return query.linux;
+}
 static struct rd_dev_node *rd_dev_allocate_locked(struct rd_dev_mount *,unsigned,const char *,size_t,enum vtype,mode_t,uid_t,gid_t);
 static int rd_pts_clone(struct rd_dev_mount *,vnode_t,struct componentname *,vnode_t *);
 static int rd_pts_open(struct vnop_open_args *);

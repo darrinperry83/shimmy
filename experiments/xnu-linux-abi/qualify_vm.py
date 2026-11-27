@@ -32,6 +32,7 @@ CASES=[
  ('entry',['entry/diagnose_vm.py']),
  ('fdcleanup',['fdcleanup/diagnose_vm.py']),
  ('service-setup',['service_setup/diagnose_vm.py']),
+ ('procstat',['procstat/diagnose_vm.py']),
  ('pidfd',['pidfd/diagnose_vm.py']),
  ('systemd',['installer/diagnose_vm_root.py','--console']),
  ('tty',['installer/diagnose_vm_tty.py','--job-control']),
@@ -44,12 +45,31 @@ def main():
  parser=argparse.ArgumentParser(description=__doc__)
  parser.add_argument('staged_name')
  parser.add_argument('--boot-timeout',type=int,default=120)
+ parser.add_argument('--enable-vfork',action='store_true',help='qualify experimental shared-map spawn and restore its previous gate')
  args=parser.parse_args()
  if args.boot_timeout<0 or args.boot_timeout>600:parser.error('boot timeout must be 0..600')
- staged_path=ABI/'out/vmapple/results'/f'{args.staged_name}-staged.json'
- # Restrict user-provided names before constructing paths.
  import re
  if not re.fullmatch(r'[a-z0-9-]+',args.staged_name):parser.error('invalid stage')
+ previous=None;target=None
+ if args.enable_vfork:
+  previous=rpc('/usr/sbin/sysctl','-n','kern.rdxnu_linux_vfork').decode().strip()
+  rpc('/usr/sbin/sysctl','-w','kern.rdxnu_linux_vfork=1')
+ try:target=qualify(args)
+ finally:
+  if previous is not None:
+   rpc('/usr/sbin/sysctl','-w','kern.rdxnu_linux_vfork='+previous)
+   restored=rpc('/usr/sbin/sysctl','-n','kern.rdxnu_linux_vfork').decode().strip()==previous
+   target=target or getattr(args,'qualification_target',None)
+   if target is not None and (target/'report.json').exists():
+    path=target/'report.json';report=json.loads(path.read_text())
+    report['experimental_vfork_previous_value']=int(previous)
+    report['experimental_vfork_gate_restored']=restored
+    path.write_text(json.dumps(report,indent=2)+'\n')
+   if not restored:raise RuntimeError('experimental spawn gate did not restore')
+
+def qualify(args):
+ staged_path=ABI/'out/vmapple/results'/f'{args.staged_name}-staged.json'
+ import re
  staged=json.loads(staged_path.read_text())
  uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
  if staged['kernel_uuid']!=uuid:raise ValueError('live kernel does not match stage')
@@ -58,7 +78,8 @@ def main():
  source=audit(candidates[0])
  if not source['all_compiled_overlays_match'] or not source['source_restored']:raise ValueError('source audit failed')
  target=ABI/'out/qualification'/str(time.time_ns());target.mkdir(parents=True)
- report=dict(kernel_uuid=uuid,staged_name=args.staged_name,source_audit=source,cases={},contracts_pass=False,full_init_boot_pass=False,physical_hardware_pass=False)
+ args.qualification_target=target
+ report=dict(kernel_uuid=uuid,staged_name=args.staged_name,source_audit=source,experimental_vfork_enabled=bool(int(rpc('/usr/sbin/sysctl','-n','kern.rdxnu_linux_vfork'))),cases={},contracts_pass=False,full_init_boot_pass=False,physical_hardware_pass=False)
  def save():
   (target/'report.json').write_text(json.dumps(report,indent=2)+'\n')
  def run(name,argv):
@@ -106,6 +127,9 @@ def main():
   else:
    rpc('/bin/launchctl','remove',label)
    report['startup_replay_job_removed']=True;save()
+ if args.enable_vfork:
+  status,_=run('vfork',[ABI/'vfork/diagnose_vm.py','--enable-vfork'])
+  if status:raise RuntimeError('shared-map spawn failed; evidence at '+str(target))
  for name,argv in CASES:
   status,data=run(name,[ABI/argv[0],*argv[1:]])
   if status:raise RuntimeError(name+' failed; evidence at '+str(target))
@@ -135,5 +159,6 @@ def main():
  save()
  print('Evidence:',target,flush=True)
  if not report['contracts_pass']:raise SystemExit(1)
+ return target
 
 if __name__=='__main__':main()
