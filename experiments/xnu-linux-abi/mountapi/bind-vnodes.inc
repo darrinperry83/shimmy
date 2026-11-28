@@ -68,7 +68,7 @@ rd_bind_readdir(struct vnop_readdir_args *args)
 static int
 rd_bind_change_directory(vnode_t directory, vnode_t child,
     struct componentname *name, struct vnode_attr *attr, vnode_t *result,
-    vfs_context_t ctx, bool is_directory)
+    vfs_context_t ctx, bool is_directory, char *symlink_target)
 {
     vnode_t lower = BINDVPTOLOWERVP(directory);
     int error = vnode_getwithref(lower);
@@ -97,9 +97,18 @@ rd_bind_change_directory(vnode_t directory, vnode_t child,
         error = is_directory ? VNOP_RMDIR(lower, entry, name, ctx) :
             VNOP_REMOVE(lower, entry, name, 0, ctx);
     else if (!error) {
-        error = is_directory ? VNOP_MKDIR(lower, &entry, name, attr, ctx) :
-            VNOP_CREATE(lower, &entry, name, attr, ctx);
-        if (!error)
+        if (symlink_target) {
+            error = VNOP_SYMLINK(lower, &entry, name, attr, symlink_target, ctx);
+#if CONFIG_MACF
+            if (!error && entry)
+                error = vnode_label(vnode_mount(lower), lower, entry, name,
+                    VNODE_LABEL_CREATE, ctx);
+#endif
+        } else {
+            error = is_directory ? VNOP_MKDIR(lower, &entry, name, attr, ctx) :
+                VNOP_CREATE(lower, &entry, name, attr, ctx);
+        }
+        if (!error && entry)
             error = bind_nodeget(vnode_mount(directory), entry, directory,
                 result, name, 0);
     }
@@ -115,14 +124,21 @@ rd_bind_create(struct vnop_create_args *args)
     if (args->a_vap->va_type != VREG)
         return ENOTSUP;
     return rd_bind_change_directory(args->a_dvp, NULLVP, args->a_cnp,
-        args->a_vap, args->a_vpp, args->a_context, false);
+        args->a_vap, args->a_vpp, args->a_context, false, NULL);
 }
 
 static int
 rd_bind_mkdir(struct vnop_mkdir_args *args)
 {
     return rd_bind_change_directory(args->a_dvp, NULLVP, args->a_cnp,
-        args->a_vap, args->a_vpp, args->a_context, true);
+        args->a_vap, args->a_vpp, args->a_context, true, NULL);
+}
+
+static int
+rd_bind_symlink(struct vnop_symlink_args *args)
+{
+    return rd_bind_change_directory(args->a_dvp, NULLVP, args->a_cnp,
+        args->a_vap, args->a_vpp, args->a_context, false, args->a_target);
 }
 
 static int
@@ -131,14 +147,14 @@ rd_bind_remove(struct vnop_remove_args *args)
     if (args->a_flags)
         return ENOTSUP;
     return rd_bind_change_directory(args->a_dvp, args->a_vp, args->a_cnp,
-        NULL, NULL, args->a_context, false);
+        NULL, NULL, args->a_context, false, NULL);
 }
 
 static int
 rd_bind_rmdir(struct vnop_rmdir_args *args)
 {
     return rd_bind_change_directory(args->a_dvp, args->a_vp, args->a_cnp,
-        NULL, NULL, args->a_context, true);
+        NULL, NULL, args->a_context, true, NULL);
 }
 
 static int
@@ -165,21 +181,59 @@ static int
 rd_bind_setattr(struct vnop_setattr_args *args)
 {
     struct vnode_attr *attr = args->a_vap;
-    if (attr->va_active != VNODE_ATTR_va_data_size)
+    const uint64_t permissions = VNODE_ATTR_va_mode | VNODE_ATTR_va_uid | VNODE_ATTR_va_gid;
+    if (!attr->va_active)
+        return 0;
+    if ((attr->va_active & ~permissions) && attr->va_active != VNODE_ATTR_va_data_size)
         return ENOTSUP;
+
     vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
+    vfs_context_t ctx = args->a_context;
     int error = vnode_getwithref(lower);
     if (error)
         return error;
-    if (vfs_isrdonly(vnode_mount(args->a_vp)))
-        error = EROFS;
+    if (vfs_isrdonly(vnode_mount(args->a_vp)) || vfs_isrdonly(vnode_mount(lower))) {
+        vnode_put(lower);
+        return EROFS;
+    }
+
+    bool change_owner = VATTR_IS_ACTIVE(attr, va_uid) || VATTR_IS_ACTIVE(attr, va_gid);
+    bool change_mode = VATTR_IS_ACTIVE(attr, va_mode);
 #if CONFIG_MACF
-    if (!error)
-        error = mac_vnode_check_truncate(args->a_context,
-            vfs_context_ucred(args->a_context), lower);
+    uid_t uid = VATTR_IS_ACTIVE(attr, va_uid) ? attr->va_uid : (uid_t)-1;
+    gid_t gid = VATTR_IS_ACTIVE(attr, va_gid) ? attr->va_gid : (gid_t)-1;
+    if (change_mode)
+        error = mac_vnode_check_setmode(ctx, lower, (mode_t)attr->va_mode);
+    if (!error && change_owner)
+        error = mac_vnode_check_setowner(ctx, lower, uid, gid);
+    if (VATTR_IS_ACTIVE(attr, va_data_size))
+        error = mac_vnode_check_truncate(ctx, vfs_context_ucred(ctx), lower);
 #endif
-    if (!error)
-        error = vnode_setattr(lower, attr, args->a_context);
+
+    if (!error && (change_owner || change_mode)) {
+        /* Serialize and authorize on the shared inode so aliases and the
+         * source path enforce the same owner, group and set-ID rules. */
+        error = vnode_chmod_chown_busy(lower);
+        if (!error) {
+            kauth_action_t action = 0;
+            error = vnode_authattr(lower, attr, &action, ctx);
+            if (!error && action)
+                error = vnode_authorize(lower, NULLVP, action, ctx);
+            if (error == EACCES)
+                error = EPERM;
+            if (!error)
+                error = vnode_setattr(lower, attr, ctx);
+            vnode_chmod_chown_unbusy(lower);
+        }
+    } else if (!error) {
+        error = vnode_setattr(lower, attr, ctx);
+    }
+#if CONFIG_MACF
+    if (!error && change_mode)
+        mac_vnode_notify_setmode(ctx, lower, (mode_t)attr->va_mode);
+    if (!error && change_owner)
+        mac_vnode_notify_setowner(ctx, lower, uid, gid);
+#endif
     vnode_put(lower);
     return error;
 }
@@ -218,6 +272,7 @@ static const struct vnodeopv_entry_desc rd_bind_entries[] = {
     {&vnop_readdir_desc, (vop_t)rd_bind_readdir},
     {&vnop_create_desc, (vop_t)rd_bind_create},
     {&vnop_mkdir_desc, (vop_t)rd_bind_mkdir},
+    {&vnop_symlink_desc, (vop_t)rd_bind_symlink},
     {&vnop_remove_desc, (vop_t)rd_bind_remove},
     {&vnop_rmdir_desc, (vop_t)rd_bind_rmdir},
     {&vnop_open_desc, (vop_t)rd_bind_open},

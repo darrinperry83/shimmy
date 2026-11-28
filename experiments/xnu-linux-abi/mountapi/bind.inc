@@ -37,6 +37,8 @@ rd_bind_mount(mount_t mp, vnode_t source, user_addr_t data, vfs_context_t ctx)
     if (error)
         return error;
     vfs_setfsprivate(mp, root);
+    /* The source can change permissions without touching an alias vnode. */
+    vfs_setauthcache_ttl(mp, 0);
     vfs_getnewfsid(mp);
     mp->mnt_flag |= MNT_DONTBROWSE | MNT_LOCAL | (lower->mnt_flag & rd_bind_inherited_flags);
     return 0;

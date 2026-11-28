@@ -58,7 +58,8 @@ entries come from the source. A clone inherits the source's mount restrictions.
 `MS_PRIVATE` is already the attachment's propagation mode.
 
 This implementation covers nonrecursive clones of owned tmpfs roots and
-ordinary reads, writes, creation, truncation and removal within them. Namespace
+ordinary reads, writes, file and symlink creation, truncation, removal, and
+mode and ownership changes within them. Namespace
 propagation groups, other backing filesystems, subtree clones, renames and
 memory mappings through the alias remain outside this batch.
 
