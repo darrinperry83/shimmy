@@ -1,0 +1,52 @@
+{
+  "kernel_uuid": "F106A7D8-BA85-34C7-8898-5DF201507361",
+  "staged_name": "mounts-f106a7d8-2d04a0fb",
+  "focused_exec_policy": {
+    "path": "out/checkpoints/f106a7d8-ba85-34c7-8898-5df201507361/exec-policy-first-pass/runtime-verification.json",
+    "sha256": "b31ffc0699ee6646a8ec4423d28e1b4d9a54d3e7024299c3c882c510065f9189"
+  },
+  "first_candidate_setid_signal_9": {
+    "path": "out/checkpoints/027be9b0-88f3-3ac4-abe7-40f4ef9c97af/exec-policy-setid-crash.log",
+    "sha256": "32a66b65bd063ec3047c6d3929627c2306fd8fd9cf6b4a0988ef23dddcf60d16"
+  },
+  "first_qualification_wrapper_failure": {
+    "path": "out/qualification/1795843441515042000/report.json",
+    "sha256": "a3347773746885ca88f619588002ce5f4881fd4937ca3914fb3f289bb9bbc257"
+  },
+  "second_qualification_wrapper_failure": {
+    "path": "out/qualification/1795843644007707000/report.json",
+    "sha256": "0557d5661ff4bf3d243cfa9a00a02d41da5787bcc863a0db7b00fe35a513cc7c"
+  },
+  "focused_rerun": {
+    "path": "out/checkpoints/f106a7d8-ba85-34c7-8898-5df201507361/focused-regression.json",
+    "sha256": "b331c647732c35abdbee179f08e5cc4f8fac80d7a321280ca946c0cf25dda154"
+  },
+  "original_systemd_log": {
+    "path": "out/checkpoints/f106a7d8-ba85-34c7-8898-5df201507361/focused-systemd.log",
+    "sha256": "421984e48cb277717cac29b8110c7e09d39b7da8fcd97c27c245a72534b91e4c"
+  },
+  "distinct_group_pass_count_across_runs": 49,
+  "single_complete_qualification_pass": false,
+  "journal_result": "systemd-journald.service: Failed to adjust RLIMIT_RTPRIO resource limit: Invalid argument",
+  "dbus_result": "dbus-broker.service: Main process exited, code=exited, status=1/FAILURE",
+  "original_tmp_mount_mounted": true,
+  "recovery_install": {
+    "path": "out/checkpoints/f106a7d8-ba85-34c7-8898-5df201507361/recovery-install.log",
+    "sha256": "2f5889d7524a1f480837d2ed493066d33aaa9fbb19db056be3f68516c7e6b292"
+  },
+  "cleanup_counts": {
+    "linux_domains_live": 0,
+    "memfd_live": 0,
+    "socket_live": 0,
+    "abstract_live": 0,
+    "linux_mm_live": 0,
+    "linux_vfork_live": 0,
+    "pidfd_live": 0,
+    "fscontexts_live": 0,
+    "detached_mounts": 0,
+    "mount_cleanup_pending": 0,
+    "owned_mounts_live": 0,
+    "mountinfo_live": 0
+  },
+  "full_init_boot_pass": false
+}

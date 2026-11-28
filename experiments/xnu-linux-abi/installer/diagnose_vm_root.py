@@ -41,7 +41,8 @@ def main(capture_console=False,cmdline=None):
     report['linux_cmdline_observed_pass']=(observed_cmdline==(cmdline+'\n').encode()) if cmdline is not None else None
     report['console_capture_requested']=capture_console
     report['native_console_reopen_observed']=capture_console and b'0.1.0-rdxnu' in result.stdout and b'PID1_MANAGER_NATIVE_CONSOLE_CAPTURE_PASS' in result.stdout
-    mounts=dict(re.findall(r'^PID1_MANAGER_RUNTIME_MOUNT path=(\S+) type=(\S+) ',result.stdout.decode(),re.M))
+    mounts={path.decode('ascii'):kind.decode('ascii') for path,kind in
+            re.findall(rb'^PID1_MANAGER_RUNTIME_MOUNT path=(/[a-z/]+) type=([a-z]+) ',result.stdout,re.M)}
     report['observed_runtime_mounts']=mounts
     report['native_runtime_mount_subset_pass']=all(mounts.get(path)==kind for path,kind in {'/proc':'rdprocfs','/sys':'rdsysfs','/run':'tmpfs','/dev/shm':'tmpfs'}.items())
     (OUT/'vm-systemd-diagnostic.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(result.stdout.decode(errors='replace'));print(result.stderr.decode(errors='replace'))

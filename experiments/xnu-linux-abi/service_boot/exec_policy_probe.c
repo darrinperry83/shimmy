@@ -1,0 +1,115 @@
+/* Shared Linux/XNU test for descriptor-based metadata and sticky exec policy. */
+#define _start rd_unused_mount_start
+#include "../mountnotify/probe.c"
+#undef _start
+
+enum {
+    AT_CURRENT_DIR = -100,
+    AT_EMPTY = 0x1000,
+    OPEN_PATH = 0x200000,
+    OPEN_NOATIME = 0x40000,
+    OPEN_DIRECTORY = 0x4000,
+    PR_SET_NO_NEW_PRIVS = 38,
+    PR_GET_NO_NEW_PRIVS = 39,
+};
+
+struct metadata {
+    unsigned mask, block_size;
+    U attributes;
+    unsigned links, uid, gid;
+    unsigned short mode, pad;
+    U inode, size, blocks, attributes_mask;
+    struct { long seconds; unsigned nanoseconds, pad; } atime;
+    unsigned char rest[176];
+};
+_Static_assert(sizeof(struct metadata) == 256, "Linux statx buffer size");
+
+static void policy_trace_value(const char *label, unsigned length, U value)
+{
+    static const char digits[] = "0123456789abcdef";
+    char text[] = "0x0000000000000000\n";
+    for (unsigned i = 0; i < 16; i++) text[17-i] = digits[(value >> (4*i)) & 15];
+    S(64, 1, label, length, 0, 0, 0);
+    S(64, 1, text, sizeof(text)-1, 0, 0, 0);
+}
+#define TRACE(label,value) policy_trace_value(label " ", sizeof(label), (U)(value))
+
+static int run(void *entry)
+{
+    U *stack = entry;
+    if (stack[0] == 2) {
+        TRACE("EXEC_POLICY_REEXEC_NNP", S(167, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0, 0));
+        TRACE("EXEC_POLICY_REEXEC_UID", S(175, 0, 0, 0, 0, 0, 0));
+        CHECK(S(167, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0, 0) == 1);
+        CHECK(S(175, 0, 0, 0, 0, 0, 0) == 65534); /* effective UID */
+        CHECK(S(177, 0, 0, 0, 0, 0, 0) == 65534); /* effective GID */
+        return 0;
+    }
+    CHECK(S(167, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0, 0) == 0);
+    CHECK(S(167, PR_GET_NO_NEW_PRIVS, 1, 0, 0, 0, 0) == -22);
+    CHECK(S(167, PR_SET_NO_NEW_PRIVS, 1, 1, 0, 0, 0) == -22);
+
+    CHECK(S(34, AT_CURRENT_DIR, "/held", 0700, 0, 0, 0) == 0);
+    long directory = S(56, AT_CURRENT_DIR, "/held", OPEN_PATH, 0, 0, 0);
+    CHECK(directory >= 0);
+    CHECK(S(38, AT_CURRENT_DIR, "/held", AT_CURRENT_DIR, "/moved", 0, 0) == 0);
+    CHECK(S(54, directory, "", 65534, 65534, AT_EMPTY, 0) == 0);
+    CHECK(S(452, directory, "", 0750, AT_EMPTY, 0, 0) == 0);
+    struct metadata st = {};
+    CHECK(S(291, AT_CURRENT_DIR, "/moved", 0, 0x7ff, &st, 0) == 0);
+    CHECK((st.mode & 07777) == 0750 && st.uid == 65534 && st.gid == 65534);
+    long noatime = S(56, AT_CURRENT_DIR, "/moved", OPEN_DIRECTORY | OPEN_NOATIME, 0, 0, 0);
+    CHECK(noatime >= 0);
+    long flags = S(25, noatime, 3, 0, 0, 0, 0);
+    CHECK(flags >= 0 && (flags & OPEN_NOATIME));
+    char entries[512];
+    CHECK(S(61, noatime, entries, sizeof(entries), 0, 0, 0) > 0);
+    CHECK(S(57, noatime, 0, 0, 0, 0, 0) == 0);
+    struct metadata after = {};
+    CHECK(S(291, AT_CURRENT_DIR, "/moved", 0, 0x7ff, &after, 0) == 0);
+    CHECK(st.atime.seconds == after.atime.seconds &&
+          st.atime.nanoseconds == after.atime.nanoseconds);
+
+    CHECK(S(452, directory, "", 0777, 0, 0, 0) == -2);
+    CHECK(S(57, directory, 0, 0, 0, 0, 0) == 0);
+    CHECK(S(35, AT_CURRENT_DIR, "/moved", 0x200, 0, 0, 0) == 0);
+
+    /* The supervisor provides a disposable chroot and a root-owned probe. */
+    CHECK(S(53, AT_CURRENT_DIR, "/", 0755, 0, 0, 0) == 0);
+    CHECK(S(53, AT_CURRENT_DIR, "/probe", 06755, 0, 0, 0) == 0);
+    CHECK(S(167, PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0, 0) == 0);
+    CHECK(S(167, PR_SET_NO_NEW_PRIVS, 0, 0, 0, 0, 0) == -22);
+    long child = S(220, 17, 0, 0, 0, 0, 0);
+    CHECK(child >= 0);
+    if (!child) {
+        CHECK(S(167, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0, 0) == 1);
+        CHECK(S(159, 0, 0, 0, 0, 0, 0) == 0);
+        CHECK(S(144, 65534, 0, 0, 0, 0, 0) == 0);
+        CHECK(S(146, 65534, 0, 0, 0, 0, 0) == 0);
+        CHECK(S(56, AT_CURRENT_DIR, "/probe", OPEN_NOATIME, 0, 0, 0) == -1);
+        const char *args[] = {"/probe", "check", 0}, *env[] = {0};
+        long error = S(221, args[0], args, env, 0, 0, 0);
+        TRACE("EXEC_POLICY_EXEC_ERROR", error);
+        CHECK(0 && "exec set-ID test image");
+    }
+    int status = -1;
+    long reaped = S(260, child, &status, 0, 0, 0, 0);
+    if (reaped != child || status) {
+        TRACE("EXEC_POLICY_WAIT_RESULT", reaped);
+        TRACE("EXEC_POLICY_WAIT_STATUS", status);
+    }
+    CHECK(reaped == child && status == 0);
+    static const char pass[] = "LINUX_EXEC_POLICY_PASS\n";
+    S(64, 1, pass, sizeof(pass) - 1, 0, 0, 0);
+    return 0;
+}
+
+__attribute__((used)) static int policy_entry(void *stack)
+{
+    return run(stack);
+}
+
+__attribute__((naked, noreturn)) void _start(void)
+{
+    __asm__ volatile("mov x0, sp\n bl policy_entry\n mov x8, #93\n svc #0\n brk #0");
+}

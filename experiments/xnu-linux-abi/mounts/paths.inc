@@ -7,6 +7,32 @@ static int64_t rd_linux_mount_paths(struct proc *p,arm_saved_state_t *state,uint
     uint64_t a2=get_saved_state_reg(state,2),a3=get_saved_state_reg(state,3),a4=get_saved_state_reg(state,4);
     int32_t result=0;int error;
     int fd=(int)a0==-100?AT_FDCWD:(int)a0;
+    /* Linux AT_EMPTY_PATH selects the held open description, including
+     * O_PATH. Reuse native fd operations so DAC, MAC, read-only mounts and
+     * vnode lifetime checks remain authoritative after rename or unlink. */
+    if ((nr == 54 || nr == 452) && ((nr == 54 ? a4 : a3) & 0x1000)) {
+        uint64_t flags = nr == 54 ? a4 : a3;
+        if (flags & ~(0x1000ULL | 0x100ULL)) return -22;
+        char first;
+        error = copyin(a1, &first, sizeof(first));
+        if (error) return -rd_linux_errno(error);
+        if (!first) {
+            if (fd == AT_FDCWD) {
+                /* An empty descriptor-relative cwd reference is ".". */
+                return -95;
+            }
+            if (nr == 54) {
+                struct fchown_args args = {.fd = fd, .uid = (uid_t)a2, .gid = (gid_t)a3};
+                error = fchown(p, &args, &result);
+            } else {
+                struct fchmod_args args = {.fd = fd, .mode = (int)(a2 & 07777)};
+                error = fchmod(p, &args, &result);
+            }
+            return error ? -rd_linux_errno(error) : 0;
+        }
+        if (nr == 54) a4 &= ~0x1000ULL;
+        else a3 &= ~0x1000ULL;
+    }
     if(nr==32){
         struct flock_args args={.fd=(int)a0,.how=(int)a1};error=sys_flock(p,&args,&result);
     }else if(nr==49){

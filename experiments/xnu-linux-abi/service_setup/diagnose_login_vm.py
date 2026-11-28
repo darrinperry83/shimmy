@@ -39,6 +39,6 @@ def main():
    time.sleep(.1)
  passed=r.returncode==0 and captured.count(b'XNU_SYSTEMD_GETTY_LOGIN_RESTART_PASS\n')==1 and captured.count(b'Executing: /usr/bin/agetty ')>=2 and not any(resources.values())
  report=dict(kernel_uuid=uuid,volume_uuid=volume['volume_uuid'],source_audit=source,fixture=fixture,status=r.returncode,native_systemd_getty_login_restart_pass=passed,experimental_vfork_enabled=True,cleanup_samples=samples,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),full_init_boot_pass=False,installer_pass=False)
- (OUT/'login-runtime-verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(stdout.read_text());print(stderr.read_text())
+ (OUT/'login-runtime-verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(stdout.read_text(errors='replace'));print(stderr.read_text(errors='replace'))
  if not passed:raise SystemExit(1)
 if __name__=='__main__':main()

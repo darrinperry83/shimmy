@@ -36,6 +36,7 @@ int rd_linux_getdents(proc_t p,int fd,user_addr_t destination,size_t capacity,us
     if(!linux){kfree_data(native,native_size);return ENOMEM;}
     vfs_context_t ctx=vfs_context_current();struct fileproc *fp=NULL;vnode_t vp=NULLVP;
     int error;
+    struct uthread *atime_thread=NULL;
 retry:
     error=fp_getfvp(p,fd,&fp,&vp);if(error)goto done;
     vn_offset_lock(fp->fp_glob);
@@ -48,6 +49,10 @@ retry:
     if(!error)error=mac_vnode_check_readdir(ctx,vp);
     if(error)goto put;
 #endif
+    if(fp->fp_glob->fg_lflags&FG_RDXNU_NOATIME){
+        struct uthread *ut=current_uthread();
+        if(!(ut->uu_flag&UT_ATIME_UPDATE)){ut->uu_flag|=UT_ATIME_UPDATE;atime_thread=ut;}
+    }
     off_t start=fp->fp_glob->fg_offset,next=start;int eof=0,entries=0;
     UIO_STACKBUF(storage,1);
     uio_t uio=uio_createwithbuffer(1,start,UIO_SYSSPACE,UIO_READ,storage,sizeof(storage));
@@ -90,6 +95,7 @@ retry:
         if(!error){fp->fp_glob->fg_offset=output?next:single?single_next:uio_offset(uio);*result=output;}
     }
 put:
+    if(atime_thread)atime_thread->uu_flag&=~UT_ATIME_UPDATE;
     vnode_put(vp);
 drop:
     vn_offset_unlock(fp->fp_glob);fp_drop(p,fd,fp,0);

@@ -181,3 +181,38 @@ Journald reached 233/RUNTIME_DIRECTORY and dbus-broker reached
 227/NO_NEW_PRIVILEGES. The 48-group regression run includes the independent
 band check and original systemd/getty/login restart. See
 [oom-evidence.json](oom-evidence.json).
+
+## Exec privilege and runtime directory metadata
+
+`PR_SET_NO_NEW_PRIVS` marks a Linux process permanently. Fork and exec
+preserve the flag, and Linux proc status reports it. Native exec strips
+set-ID bits for a restricted process, blocks Mach-O activation, and runs
+the native MAC checks. The credential update accepts compatible labels
+and refuses changes reported by MAC as disjoint. ELF file capabilities
+are outside the current loader's supported feature set.
+
+Linux `fchownat` and `fchmodat2` can modify the held vnode through an
+empty path and `AT_EMPTY_PATH`, with native ownership and MAC checks.
+The descriptor may be an `O_PATH` descriptor. The empty-path cwd form
+still returns unsupported.
+
+On non-creating, non-truncating opens, `O_NOATIME` requires root or file
+ownership. It belongs to the open file description and uses XNU's native
+per-thread VFS atime policy during data and directory reads.
+
+```sh
+python3 experiments/xnu-linux-abi/service_boot/verify_exec_policy.py
+python3 experiments/xnu-linux-abi/service_boot/verify_exec_policy.py --native
+```
+
+The same ELF verifies metadata on a held directory after rename, atime
+and open flags on directory reads, non-owner denial, the irreversible
+prctl flag, and the credentials of an unprivileged child after set-ID exec.
+
+On F106A7D8, journald progressed from `RUNTIME_DIRECTORY` to
+`LIMITS` at `RLIMIT_RTPRIO`. The original dbus-broker executable was
+invoked and exited with status 1. The VM test records 49 passing groups
+across runs. Two full runs stopped when reporting scripts encountered
+invalid UTF-8 in the raw PTY output. The targeted rerun with the corrected
+reporters passed the manager, TTY job control, and login restart checks.
+[Evidence](exec-policy-evidence.json)

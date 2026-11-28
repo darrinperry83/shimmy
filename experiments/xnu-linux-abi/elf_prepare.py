@@ -25,13 +25,13 @@ def edits(root, arch_loader=False):
         text = original.decode()
         if relative.endswith('proc_internal.h'):
             text = replace_once(text, '#define P_RSR                   0x04',
-                '#define P_RSR                   0x04\n#define P_RDXNU_LINUX           0x08 /* M1 experimental Linux personality */')
+                '#define P_RSR                   0x04\n#define P_RDXNU_LINUX           0x08 /* M1 experimental Linux personality */\n#define P_RDXNU_NO_NEW_PRIVS    0x10 /* Sticky exec privilege restriction */')
         elif relative.endswith('kern_fork.c'):
             anchor = '\tchild_proc->p_flag = (parent_proc->p_flag & (P_LP64'
             index = text.rfind('#if CONFIG_DELAY_IDLE_SLEEP', 0, text.index(anchor))
             if index < 0: raise ValueError('fork flag anchor missing')
-            # Inherit only our reserved personality bit; keep existing fork rules.
-            text = text[:index] + '\tos_atomic_or(&child_proc->p_ladvflag,\n\t    parent_proc->p_ladvflag & P_RDXNU_LINUX, relaxed);\n' + text[index:]
+            # Inherit the Linux personality and its sticky exec restriction.
+            text = text[:index] + '\tos_atomic_or(&child_proc->p_ladvflag,\n\t    os_atomic_load(&parent_proc->p_ladvflag, acquire) &\n\t    (P_RDXNU_LINUX | P_RDXNU_NO_NEW_PRIVS), relaxed);\n' + text[index:]
         else:
             text = replace_once(text, 'static int\nexec_mach_imgact(struct image_params *imgp)',
                 '#define IMGPF2_RDXNU_ELF 0x04\n#include "rdxnu_linux_exec.h"\n\nstatic int\nexec_mach_imgact(struct image_params *imgp)')
@@ -51,6 +51,14 @@ def edits(root, arch_loader=False):
                 '\t\trd_header.filetype = MH_EXECUTE;\n'
                 '\t\tmach_header = &rd_header;\n'
                 '\t}')
+            text = replace_once(text, '\tif (mach_header->filetype != MH_EXECUTE) {\n\t\terror = -1;\n\t\tgoto bad;\n\t}',
+                '\tif (mach_header->filetype != MH_EXECUTE) {\n\t\terror = -1;\n\t\tgoto bad;\n\t}\n'
+                '\t/* A restricted Linux task cannot acquire Mach-O entitlements. */\n'
+                '\tif (!rd_linux && (os_atomic_load(&p->p_ladvflag, acquire) & P_RDXNU_NO_NEW_PRIVS)) {\n'
+                '\t\terror = EPERM;\n\t\tgoto bad;\n\t}')
+            text = replace_once(text, 'if ((vp->v_mount->mnt_flag & MNT_NOSUID) || (p->p_lflag & P_LTRACED)) {',
+                'if ((vp->v_mount->mnt_flag & MNT_NOSUID) || (p->p_lflag & P_LTRACED) ||\n'
+                '\t    (os_atomic_load(&p->p_ladvflag, acquire) & P_RDXNU_NO_NEW_PRIVS)) {')
             text = replace_once(text, '\tif (validate_potential_simulator_binary(imgp->ip_origcputype, imgp,',
                 '\tif (!rd_linux && validate_potential_simulator_binary(imgp->ip_origcputype, imgp,')
             text = replace_once(text, '\tlret = load_machfile(imgp, mach_header, thread, &map, &load_result);',
