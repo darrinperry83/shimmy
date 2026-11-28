@@ -1,5 +1,33 @@
 # Status — current checkpoint 28 November 2026
 
+Current integration checkpoint: `FED604C5-454E-3E97-B0F7-359BD7CA0ABA` passes
+31 default and 33 experimental qualification groups. Native Unix streams,
+regular-file descriptor transfer, rejected connection cleanup and growing epoll
+interest tables pass Linux comparisons and native controls. Both the raw reactor
+fixture and original Arch libsystemd dispatch 96 additional sources. Original
+systemd now creates its D-Bus listener; the broker service still fails to spawn,
+so a D-Bus exchange and full init remain unqualified. Original systemd starts
+agetty/login/PAM and two root Bash sessions with job control and getty restart.
+The earlier E554 native Apple display/HID frontend also reaches that systemd login and runs
+Arch `id` through keyboard input. Stop restores the experimental spawn gate
+and all nine native resource counters reach zero. Password authentication,
+control-modifier HID input, full init, networking and installer round trips
+remain unqualified. See [service_setup/login-evidence.json](service_setup/login-evidence.json)
+and [terminal/systemd-display-evidence.json](terminal/systemd-display-evidence.json).
+The current transport, reactor and regression evidence is bound in
+[sockets/stream-evidence.json](sockets/stream-evidence.json). E554 remains the
+preserved earlier rollback. Failed D91/0B6 socket-close panics and the C884
+systemd-login failure remain archived with their exact collections.
+
+The active next batch is [D-Bus IPC prerequisites](sockets/BOOT-BATCH.md), using
+the working shim boot contracts and regressions as the reference. The goal is
+original service activation and bus traffic over native XNU socket/fileglob
+lifetimes, with explicit authorization and cleanup, before claiming full boot.
+Building the compatibility fixtures inside Arch is the first development-tool
+acceptance target; complete in-environment XNU builds also require Apple's
+build-tool dependencies and are not yet proven.
+
+
 
 Kernel `A680AF15-E53F-3212-9898-4FD0147C932C` passes experimental shared-map
 vfork as root and UID 65534: shared mappings/brk, committed and failed exec,

@@ -1,5 +1,24 @@
 # Arch userspace on XNU with Apple drivers and Darwin applications
 
+Current integration checkpoint: `E5541D2B-BC02-39D4-9011-BA66B07921D3` passes
+28 default and 30 experimental qualification groups. Original systemd starts
+agetty/login/PAM and two root Bash sessions with job control and getty restart.
+The native Apple display/HID frontend also reaches that systemd login and runs
+Arch `id` through keyboard input. Stop restores the experimental spawn gate
+and all nine native resource counters reach zero. Password authentication,
+control-modifier HID input, full init, networking and installer round trips
+remain unqualified. See [service_setup/login-evidence.json](service_setup/login-evidence.json)
+and [terminal/systemd-display-evidence.json](terminal/systemd-display-evidence.json).
+
+The active next batch is [D-Bus IPC prerequisites](sockets/BOOT-BATCH.md), using
+the working shim boot contracts and regressions as the reference. The goal is
+original service activation and bus traffic over native XNU socket/fileglob
+lifetimes, with explicit authorization and cleanup, before claiming full boot.
+Building the compatibility fixtures inside Arch is the first development-tool
+acceptance target; complete in-environment XNU builds also require Apple's
+build-tool dependencies and are not yet proven.
+
+
 Current console checkpoint (27 November): original Arch interactive Bash now runs
 on Linux-created devpts backed by XNU PTYs on kernel
 `ACDAE487-CE2B-3714-A086-65AFEA0D0660`. Typed keyboard input, Backspace editing,

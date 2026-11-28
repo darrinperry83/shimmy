@@ -1,16 +1,41 @@
 /* Included at the end of kern_event.c: native kqueue owns subscriptions/waits. */
-#define RD_EP_SLOTS 32
+#define RD_EP_BATCH 32
 struct rd_ep_event { uint32_t events,pad;uint64_t data; };
 struct rd_ep_slot { int fd;bool used,armed;uint32_t events,generation;uint64_t data; };
 struct rd_epoll {
     struct rd_epoll *next;struct proc *owner;struct kqueue *queue;
     lck_mtx_t operation;unsigned cursor;uint32_t serial;
-    struct rd_ep_slot slots[RD_EP_SLOTS];
+    unsigned capacity;
+    struct rd_ep_slot *slots,*snapshot;
+    uint32_t *ready;
 };
 static LCK_GRP_DECLARE(rd_ep_group,"rd_linux_epoll");
 static LCK_MTX_DECLARE(rd_ep_lifetime,&rd_ep_group);
 static LCK_SPIN_DECLARE(rd_ep_registry_lock,&rd_ep_group);
 static struct rd_epoll *rd_ep_registry;
+/* Grow interests outside the registry spin lock. Native kqueue remains the
+ * subscription owner; these arrays retain only fd/generation metadata and a
+ * reusable wait snapshot. Wait/ctl serialize on operation, so no per-wait
+ * allocation or native socket/thread layout changes are required. */
+static int rd_ep_grow(struct rd_epoll *e)
+{
+    unsigned old_capacity=e->capacity;
+    if(old_capacity>0x3fffffffU)return ENOMEM;
+    unsigned capacity=old_capacity?old_capacity*2:RD_EP_BATCH;
+    struct rd_ep_slot *slots=kalloc_type(struct rd_ep_slot,capacity,Z_WAITOK|Z_ZERO);
+    struct rd_ep_slot *snapshot=kalloc_type(struct rd_ep_slot,capacity,Z_WAITOK|Z_ZERO);
+    uint32_t *ready=kalloc_type(uint32_t,capacity,Z_WAITOK|Z_ZERO);
+    if(!slots||!snapshot||!ready){
+        kfree_type(struct rd_ep_slot,capacity,slots);kfree_type(struct rd_ep_slot,capacity,snapshot);kfree_type(uint32_t,capacity,ready);return ENOMEM;
+    }
+    struct rd_ep_slot *old_slots=e->slots,*old_snapshot=e->snapshot;uint32_t *old_ready=e->ready;
+    lck_spin_lock(&rd_ep_registry_lock);
+    if(old_capacity)memcpy(slots,old_slots,old_capacity*sizeof(*slots));
+    e->slots=slots;e->snapshot=snapshot;e->ready=ready;e->capacity=capacity;
+    lck_spin_unlock(&rd_ep_registry_lock);
+    if(old_capacity){kfree_type(struct rd_ep_slot,old_capacity,old_slots);kfree_type(struct rd_ep_slot,old_capacity,old_snapshot);kfree_type(uint32_t,old_capacity,old_ready);}
+    return 0;
+}
 static int rd_ep_badread(struct fileproc *fp,struct uio *uio,int flags,vfs_context_t ctx)
 {(void)fp;(void)uio;(void)flags;(void)ctx;return EINVAL;}
 static int rd_ep_ioctl(struct fileproc *fp,u_long cmd,caddr_t data,vfs_context_t ctx)
@@ -36,6 +61,7 @@ static int rd_ep_close(struct fileglob *fg,vfs_context_t ctx)
     lck_spin_unlock(&rd_ep_registry_lock);
     if(q)kqueue_dealloc(q);
     lck_mtx_unlock(&rd_ep_lifetime);
+    if(e->capacity){kfree_type(struct rd_ep_slot,e->capacity,e->slots);kfree_type(struct rd_ep_slot,e->capacity,e->snapshot);kfree_type(uint32_t,e->capacity,e->ready);}
     lck_mtx_destroy(&e->operation,&rd_ep_group);kfree_type(struct rd_epoll,e);return 0;
 }
 static const struct fileops rd_ep_ops={.fo_type=DTYPE_RDXNU_EPOLL,
@@ -61,7 +87,7 @@ void rd_linux_epoll_fdclose(struct proc *p,int fd)
 {
     lck_spin_lock(&rd_ep_registry_lock);
     for(struct rd_epoll *e=rd_ep_registry;e;e=e->next)if(e->owner==p)
-        for(unsigned i=0;i<RD_EP_SLOTS;i++)if(e->slots[i].used&&e->slots[i].fd==fd)e->slots[i].used=false;
+        for(unsigned i=0;i<e->capacity;i++)if(e->slots[i].used&&e->slots[i].fd==fd)e->slots[i].used=false;
     lck_spin_unlock(&rd_ep_registry_lock);
 }
 bool rd_linux_epoll_close_alias(struct proc *p,int fd)
@@ -70,7 +96,7 @@ bool rd_linux_epoll_close_alias(struct proc *p,int fd)
     bool shared=os_ref_get_count_raw(&fp->fp_glob->fg_count)>1,watched=false;
     if(shared){lck_spin_lock(&rd_ep_registry_lock);
         for(struct rd_epoll *e=rd_ep_registry;e;e=e->next)if(e->owner==p)
-            for(unsigned i=0;i<RD_EP_SLOTS;i++)if(e->slots[i].used&&e->slots[i].fd==fd)watched=true;
+            for(unsigned i=0;i<e->capacity;i++)if(e->slots[i].used&&e->slots[i].fd==fd)watched=true;
         lck_spin_unlock(&rd_ep_registry_lock);}
     fp_drop(p,fd,fp,0);return watched;
 }
@@ -121,14 +147,17 @@ int rd_linux_epoll_ctl(struct proc *p,int epfd,int op,int fd,user_addr_t address
     if(op!=2&&((event.events&~0x4000001dU)||!(event.events&5))){error=ENOTSUP;goto out;}
     int slot=-1,free_slot=-1;struct rd_ep_slot old={0};
     lck_spin_lock(&rd_ep_registry_lock);
-    for(unsigned i=0;i<RD_EP_SLOTS;i++){
+    for(unsigned i=0;i<e->capacity;i++){
         if(e->slots[i].used&&e->slots[i].fd==fd)slot=(int)i;
         if(!e->slots[i].used&&free_slot<0)free_slot=(int)i;
     }
     if(slot>=0)old=e->slots[slot];lck_spin_unlock(&rd_ep_registry_lock);
     if(op==1&&slot>=0){error=EEXIST;goto out;}
     if(op!=1&&slot<0){error=ENOENT;goto out;}
-    if(op==1)slot=free_slot;if(slot<0){error=ENOSPC;goto out;}
+    if(op==1){
+        if(free_slot<0){unsigned previous=e->capacity;error=rd_ep_grow(e);if(error)goto out;free_slot=(int)previous;}
+        slot=free_slot;
+    }
     uint32_t generation=++e->serial;if(!generation)generation=++e->serial;
     uint64_t token=((uint64_t)generation<<32)|(unsigned)(slot+1);
     uint32_t wanted=op==2?0:event.events;
@@ -148,11 +177,11 @@ int rd_linux_epoll_ctl(struct proc *p,int epfd,int op,int fd,user_addr_t address
     lck_spin_unlock(&rd_ep_registry_lock);
 out:lck_mtx_unlock(&e->operation);fp_drop(p,epfd,fp,0);return error;
 }
-struct rd_ep_scan {struct rd_ep_slot slots[RD_EP_SLOTS];uint32_t ready[RD_EP_SLOTS];};
+struct rd_ep_scan {struct rd_ep_slot *slots;uint32_t *ready;unsigned capacity;};
 static int rd_ep_callback(struct kevent_qos_s *kev,kevent_ctx_t ctx)
 {
     struct rd_ep_scan *scan=(void *)ctx->kec_poll_fds;unsigned index=(unsigned)kev->udata;
-    if(!index||index>RD_EP_SLOTS)return 0;index--;
+    if(!index||index>scan->capacity)return 0;index--;
     struct rd_ep_slot *s=&scan->slots[index];if(!s->used||!s->armed||s->generation!=(uint32_t)(kev->udata>>32))return 0;
     uint32_t bits=0;
     if(kev->flags&EV_ERROR)bits|=8;
@@ -165,13 +194,18 @@ static int rd_ep_callback(struct kevent_qos_s *kev,kevent_ctx_t ctx)
 }
 int rd_linux_epoll_wait(struct proc *p,int fd,user_addr_t address,int maximum,int timeout,int32_t *result)
 {
-    if(maximum<=0)return EINVAL;if(maximum>RD_EP_SLOTS)return ENOTSUP;
+    if(maximum<=0||(unsigned)maximum>0x7fffffffU/sizeof(struct rd_ep_event))return EINVAL;
     struct fileproc *fp;int error=fp_lookup(p,fd,&fp,0);if(error)return error;
     if(fp->fp_glob->fg_ops!=&rd_ep_ops){fp_drop(p,fd,fp,0);return EINVAL;}
     struct rd_epoll *e=fp_get_data(fp);lck_mtx_lock(&e->operation);
     if(e->owner!=p||!e->queue){error=ENOTSUP;goto out;}
-    struct rd_ep_scan scan={0};struct rd_ep_event events[RD_EP_SLOTS]={0};unsigned selected[RD_EP_SLOTS]={0};
-    lck_spin_lock(&rd_ep_registry_lock);memcpy(scan.slots,e->slots,sizeof(scan.slots));lck_spin_unlock(&rd_ep_registry_lock);
+    struct rd_ep_scan scan={.slots=e->snapshot,.ready=e->ready,.capacity=e->capacity};
+    struct rd_ep_event events[RD_EP_BATCH]={0};unsigned selected[RD_EP_BATCH]={0};
+    if(scan.capacity){
+        memset(scan.ready,0,scan.capacity*sizeof(*scan.ready));
+        lck_spin_lock(&rd_ep_registry_lock);memcpy(scan.slots,e->slots,scan.capacity*sizeof(*scan.slots));lck_spin_unlock(&rd_ep_registry_lock);
+    }
+    unsigned limit=MIN((unsigned)maximum,RD_EP_BATCH);
     kevent_ctx_t ctx=kevent_get_context(current_thread());
     *ctx=(struct kevent_ctx_s){.kec_process_flags=KEVENT_FLAG_POLL,.kec_poll_fds=(void *)&scan};
     if(timeout==0)ctx->kec_process_flags|=KEVENT_FLAG_IMMEDIATE;
@@ -179,9 +213,9 @@ int rd_linux_epoll_wait(struct proc *p,int fd,user_addr_t address,int maximum,in
     error=kqueue_scan(e->queue,ctx->kec_process_flags,ctx,rd_ep_callback);
     if(error==ERESTART)error=EINTR;
     if(!error){unsigned count=0,next=e->cursor;
-        for(unsigned j=0;j<RD_EP_SLOTS&&count<(unsigned)maximum;j++){
-            unsigned i=(e->cursor+j)%RD_EP_SLOTS;if(!scan.ready[i])continue;
-            selected[count]=i;events[count++]=(struct rd_ep_event){.events=scan.ready[i],.data=scan.slots[i].data};next=(i+1)%RD_EP_SLOTS;
+        for(unsigned j=0;j<scan.capacity&&count<limit;j++){
+            unsigned i=(e->cursor+j)%scan.capacity;if(!scan.ready[i])continue;
+            selected[count]=i;events[count++]=(struct rd_ep_event){.events=scan.ready[i],.data=scan.slots[i].data};next=(i+1)%scan.capacity;
         }
         if(count)error=copyout(events,address,count*sizeof(events[0]));
         if(!error){

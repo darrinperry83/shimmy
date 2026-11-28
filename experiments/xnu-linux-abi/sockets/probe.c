@@ -66,7 +66,7 @@ static int main_probe(void)
  CHECK(S(21,ep,2,fd,0,0,0)==0&&S(57,ep,0,0,0,0,0)==0);
  CHECK(S(57,fd,0,0,0,0,0)==0&&S(35,-100,"/notify",0,0,0,0)==0);
 #ifdef RD_SOCKET_CONSTRAINTS
- CHECK(S(198,2,2,0,0,0,0)==-97&&S(198,1,1,0,0,0,0)==-93);
+ CHECK(S(198,2,2,0,0,0,0)==-97&&S(198,1,5,0,0,0,0)==-93);
  long limited=S(198,1,2,0,0,0,0);CHECK(limited>=0);struct addr abstract={1,""};
  CHECK(S(200,limited,&abstract,8,0,0,0)==-95);
  struct msg rights={0,0,0,parts,1,&control,sizeof(control),0,0};CHECK(S(211,limited,&rights,0,0,0,0)==-95);

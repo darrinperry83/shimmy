@@ -1,4 +1,33 @@
-# Native Unix datagram sockets
+# Native Unix sockets
+
+The service IPC batch adds native Unix streams, pathname listen/connect/accept,
+immutable SO_PEERCRED snapshots and regular-file SCM_RIGHTS transfer. Native
+Unix queues and garbage collection retain descriptor ownership. Accept and
+MSG_CMSG_CLOEXEC flags are set before publishing descriptors. The shared
+Linux/XNU fixtures cover partial reads, half-close/EOF, readiness, peer exit,
+truncation, failed copyout and process exit with open or unaccepted sockets.
+SO_REUSEADDR and listener queries use actual native state.
+
+Queued connections rejected by the domain/credential hook must use native
+soabort and a final reference-dropping unlock. Calling sofreelastref directly
+on an attached PCB leaves it locked and queued. The native-only foreign-listener
+fixture checks repeated refusals, an empty accept queue and zero live resources;
+its refusal policy is an explicit interoperability boundary, not Linux behavior.
+The earlier failed candidates and their socket-close panics remain archived.
+
+```
+python3 experiments/xnu-linux-abi/sockets/verify_streams.py
+python3 experiments/xnu-linux-abi/sockets/verify_streams.py --teardown
+python3 experiments/xnu-linux-abi/sockets/verify_streams.py --foreign
+python3 experiments/xnu-linux-abi/sockets/diagnose_streams_vm.py
+python3 experiments/xnu-linux-abi/sockets/diagnose_streams_vm.py --teardown
+python3 experiments/xnu-linux-abi/sockets/diagnose_streams_vm.py --foreign
+```
+
+See [BOOT-BATCH.md](BOOT-BATCH.md) for service-level acceptance and remaining
+boundaries. Transport checks alone do not qualify a D-Bus exchange or init boot.
+
+## Datagram contracts
 
 This batch implements Linux AF_UNIX/SOCK_DGRAM creation, pathname bind/connect,
 datagram socketpairs, name queries, byte/scatter-gather sends and receives, shutdown, core integer
@@ -13,8 +42,8 @@ There is no Apple socket/proc structure extension. When a receiver requests
 credentials, the native Unix send path stamps the sender's real PID/UID/GID into
 an internal native control mbuf. Linux receive converts this into SCM_CREDENTIALS;
 it does not infer identity from a sender-chosen pathname. Cross-domain/personality
-credential translation is rejected. Ancillary descriptor passing is rejected
-before native queues accept it.
+credential translation is rejected. Datagram ancillary descriptor passing is
+rejected before native queues accept it.
 
 ```
 python3 experiments/xnu-linux-abi/sockets/verify.py --linux-reference
@@ -34,8 +63,9 @@ suppress Darwin's peer-close reset so an empty nonblocking receive remains
 EAGAIN; a native supervisor control requires Darwin's ECONNRESET to remain intact.
 `kern.rdxnu_socket_live` must return to zero after cleanup.
 
-This does not qualify stream/seqpacket sockets, abstract names,
-SCM_RIGHTS, explicit credential messages, Internet/netlink transports, full Linux
+This does not qualify seqpacket sockets, abstract names, stream SO_PASSCRED,
+SCM_RIGHTS with MSG_PEEK or nontransferable native descriptor types,
+explicit credential messages, Internet/netlink transports, full Linux
 socket-buffer sizing, MSG_TRUNC input semantics, concurrent option changes,
 queue exhaustion or the full socket/networking ABI. Native pathname capacity
 is smaller than Linux's maximum; overlong addresses are rejected.

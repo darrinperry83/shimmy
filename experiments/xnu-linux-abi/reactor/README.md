@@ -14,8 +14,22 @@ See [evidence.json](evidence.json) for hashes, logs and bounded qualification.
 
 ## Epoll
 
-Epoll create1/ctl/pwait use a native fileglob and persistent kqueue, with at most
-32 registrations/events. IN/OUT filters are coalesced by registration identity,
+Epoll create1/ctl/pwait use a native fileglob and persistent kqueue. The current
+candidate grows its interest table as descriptors are added and retains reusable
+wait snapshots. Positive Linux-valid result capacities above 32 are accepted;
+each scan may return a bounded batch of 32 events, with remaining ready interests
+available to later waits. Allocation occurs when the table grows, not on every
+wait. The earlier qualified checkpoint has a fixed 32-interest/result limit.
+
+The expanded shared fixture exercises 96 interests through multiple table
+growths, large result capacities, one-shot retention after failed copyout,
+rearming, fd closure and repeated table destruction. The unchanged Arch
+libsystemd fixture also dispatches 96 additional IO sources alongside its signal
+and timer callbacks. Linux comparisons and live XNU startup fixtures pass on
+FED604C5. The complete 31-default/33-experimental qualification and exact
+artifacts are bound in [the integration evidence](../sockets/stream-evidence.json).
+
+IN/OUT filters are coalesced by registration identity,
 not by caller userdata; equal userdata on different descriptors remains two
 events. Level readiness, ADD/MOD/DEL, 64-bit userdata, copyout-fault retention,
 one-shot rearming and fair bounded returns are covered by the reference fixture.

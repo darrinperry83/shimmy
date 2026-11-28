@@ -1,15 +1,21 @@
-/* Linux AF_UNIX datagrams over native socket/fileglob/uio/sockbuf lifetimes. */
+/* Linux AF_UNIX sockets over native socket/fileglob/uio/sockbuf lifetimes. */
 #include "rdxnu_linux_state.h"
 #include <sys/un.h>
 int rd_linux_socket_errno(int);
 static LCK_GRP_DECLARE(rd_sock_group,"rd_linux_socket");
 static LCK_SPIN_DECLARE(rd_sock_lock,&rd_sock_group);
-struct rd_sock {struct fileops ops;struct rd_sock *next;struct socket *socket;uint64_t domain;bool passcred;};
+struct rd_sock_cred {int32_t pid;uint32_t uid,gid;};
+struct rd_sock {struct fileops ops;struct rd_sock *next;struct socket *socket;uint64_t domain;bool passcred,file_owned,peer_valid;struct rd_sock_cred own,peer;};
 #define RD_SOCK_BUCKETS 256
 static struct rd_sock *rd_socks[RD_SOCK_BUCKETS];
 static uint32_t rd_sock_live;
 SYSCTL_UINT(_kern,OID_AUTO,rdxnu_socket_live,CTLFLAG_RD|CTLFLAG_LOCKED,&rd_sock_live,0,"Live Linux socket objects");
 static unsigned rd_sock_hash(struct socket *so){return ((uintptr_t)so>>5)&(RD_SOCK_BUCKETS-1);}
+static struct rd_sock *rd_sock_find_locked(struct socket *so)
+{for(struct rd_sock *s=rd_socks[rd_sock_hash(so)];s;s=s->next)if(s->socket==so)return s;return NULL;}
+static struct rd_sock_cred rd_sock_current_cred(proc_t p)
+{return (struct rd_sock_cred){rd_linux_pid_public(p,proc_getpid(p)),kauth_getuid(),kauth_getgid()};}
+static void rd_sock_register(struct rd_sock *);
 static int rd_sock_close(struct fileglob *fg,vfs_context_t ctx)
 {
  struct rd_sock *s=__DECONST(struct rd_sock *,fg->fg_ops);unsigned bucket=rd_sock_hash(s->socket);
@@ -43,18 +49,19 @@ static int rd_sock_prepare(proc_t p,int family,uint32_t type,int protocol,struct
 {
  if(family!=1)return EAFNOSUPPORT;
  if(type&~0x8080fU)return EINVAL;
- if((type&15)!=2)return EPROTONOSUPPORT;
+ int native_type=(type&15)==1?SOCK_STREAM:(type&15)==2?SOCK_DGRAM:0;
+ if(!native_type)return EPROTONOSUPPORT;
  if(protocol)return EPROTONOSUPPORT;
 #if CONFIG_MACF_SOCKET_SUBSET
- int check=mac_socket_check_create(kauth_cred_get(),AF_UNIX,SOCK_DGRAM,0);if(check)return check;
+ int check=mac_socket_check_create(kauth_cred_get(),AF_UNIX,native_type,0);if(check)return check;
 #endif
  struct rd_sock *s=kalloc_type(struct rd_sock,Z_WAITOK|Z_ZERO);if(!s)return ENOMEM;
  struct fileproc *fp=NULL;int fd=-1;struct socket *so=NULL;
  int error=falloc_withinit(p,current_cached_proc_cred(p),vfs_context_current(),&fp,&fd,NULL,NULL);
  if(error){kfree_type(struct rd_sock,s);return error;}
- error=socreate(AF_UNIX,&so,SOCK_DGRAM,0);
+ error=socreate(AF_UNIX,&so,native_type,0);
  if(error){fp_free(p,fd,fp);kfree_type(struct rd_sock,s);return error;}
- s->ops=socketops;s->ops.fo_close=rd_sock_close;s->socket=so;s->domain=rd_linux_domain_id(p);
+ s->ops=socketops;s->ops.fo_close=rd_sock_close;s->socket=so;s->domain=rd_linux_domain_id(p);s->file_owned=true;s->own=rd_sock_current_cred(p);
  fp->fp_glob->fg_ops=&s->ops;fp->fp_glob->fg_flag=FREAD|FWRITE;fp_set_data(fp,so);
  if(type&0x80000)fp->fp_flags|=FP_CLOEXEC;
  if(type&0x800){fp->fp_glob->fg_flag|=FNONBLOCK;socket_lock(so,1);so->so_state|=SS_NBIO;socket_unlock(so,1);}
@@ -81,7 +88,8 @@ static int rd_sock_pair(proc_t p,int family,uint32_t type,int protocol,user_addr
  struct fileproc *fp[2]={NULL,NULL};struct rd_sock *s[2]={NULL,NULL};int fds[2]={-1,-1};
  int error=rd_sock_prepare(p,family,type,protocol,&fp[0],&fds[0],&s[0]);if(error)return error;
  error=rd_sock_prepare(p,family,type,protocol,&fp[1],&fds[1],&s[1]);if(error)goto bad;
- error=soconnect2(s[0]->socket,s[1]->socket);if(!error)error=soconnect2(s[1]->socket,s[0]->socket);
+ error=soconnect2(s[0]->socket,s[1]->socket);if(!error&&(type&15)==2)error=soconnect2(s[1]->socket,s[0]->socket);
+ if(!error&&(type&15)==1){s[0]->peer=s[1]->own;s[1]->peer=s[0]->own;s[0]->peer_valid=s[1]->peer_valid=true;}
  if(!error)error=copyout(fds,address,sizeof(fds));if(error)goto bad;
  rd_sock_register(s[0]);rd_sock_register(s[1]);
  /* Both endpoints, their descriptor flags and native connection are complete
@@ -129,45 +137,43 @@ static int rd_sock_uio(proc_t p,user_addr_t base,uint64_t count,bool receive,uio
   if(v.length>INT_MAX-total){error=EINVAL;break;}total+=v.length;error=uio_addiov(uio,v.base,v.length);if(error)break;}
  if(error){uio_free(uio);return error;}*out=uio;return 0;
 }
-static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,struct rd_sock_msg *msg,user_addr_t length_address,int64_t *result)
+static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool cloexec,struct rd_sock_msg *msg,user_addr_t length_address,user_addr_t message_address,int64_t *result)
 {
 #if CONFIG_MACF_SOCKET_SUBSET
  int check=mac_socket_check_receive(kauth_cred_get(),so);if(check)return check;
 #endif
  struct sockaddr *from=NULL;struct mbuf *control=NULL;ssize_t before=uio_resid(uio);int native_flags=flags;
+ struct rd_sock_recv_scope scope;rd_sock_recv_enter(&scope,cloexec);
  int error=so->so_proto->pr_usrreqs->pru_soreceive(so,&from,uio,NULL,&control,&native_flags);
+ rd_sock_recv_leave(&scope);
  if(error&&before!=uio_resid(uio)&&(error==ERESTART||error==EINTR||error==EWOULDBLOCK))error=0;
- if(!error){*result=before-uio_resid(uio);msg->flags=0;msg->controllen=0;
-  if(native_flags&MSG_TRUNC)msg->flags|=0x20;
+ if(!error){
+  *result=before-uio_resid(uio);msg->flags=(native_flags&MSG_TRUNC)?0x20:0;msg->controllen=0;
   if(msg->name&&length_address)error=rd_sock_name(from,msg->name,length_address);
-  /* Kernel-stamped credentials are the only accepted control in this batch. */
-  bool passcred=false;lck_spin_lock(&rd_sock_lock);
-  for(struct rd_sock *entry=rd_socks[rd_sock_hash(so)];entry;entry=entry->next)if(entry->socket==so){passcred=entry->passcred;break;}
-  lck_spin_unlock(&rd_sock_lock);
-  for(struct mbuf *m=passcred?control:NULL;!error&&m;m=m->m_next){
-   if(m->m_len<(int)sizeof(struct cmsghdr)){error=EIO;break;}
-   struct cmsghdr *c=mtod(m,struct cmsghdr *);
-   if(c->cmsg_level!=SOL_SOCKET||c->cmsg_type!=SCM_CREDS||c->cmsg_len!=CMSG_LEN(12)){error=ENOTSUP;break;}
-   struct {uint64_t length;int32_t level,type;unsigned char payload[12],padding[4];} output={.length=28,.level=1,.type=2};memcpy(output.payload,CMSG_DATA(c),12);
-   /* Capacity is passed separately through pad2; output never exceeds it. */
-   uint32_t available=msg->pad2;size_t bytes=available<16?0:MIN((size_t)available,sizeof(output));
-   output.length=MIN((size_t)available,28U);
-   if(bytes&&msg->control)error=copyout(&output,msg->control,bytes);
-   if(bytes<28||!msg->control)msg->flags|=8;
-   msg->controllen=msg->control?bytes:0;
-  }
+  bool passcred=false;lck_spin_lock(&rd_sock_lock);struct rd_sock *entry=rd_sock_find_locked(so);if(entry)passcred=entry->passcred;lck_spin_unlock(&rd_sock_lock);
+  if(!error)error=rd_sock_output_controls(p,control,msg,passcred,(flags&MSG_PEEK)!=0);
+  if(!error&&message_address&&(copyout(&msg->controllen,message_address+40,8)||copyout(&msg->flags,message_address+48,4)))error=EFAULT;
  }
+ if(error)rd_sock_discard_received(p,control,(flags&MSG_PEEK)!=0);
  if(from)free_sockaddr(from);if(control)m_freem(control);return error;
 }
+
 int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
 {
  int error=0,result=0;if(nr==198){error=rd_sock_create(p,(int)a[0],(uint32_t)a[1],(int)a[2],&result);return error?-rd_linux_socket_errno(error):result;}
  if(nr==199){error=rd_sock_pair(p,(int)a[0],(uint32_t)a[1],(int)a[2],a[3]);return error?-rd_linux_socket_errno(error):0;}
- if(nr==201||nr==202)return -95;
+ if(nr==242&&(a[3]&~0x80800ULL))return -22;
  struct fileproc *fp=NULL;error=fp_get_ftype(p,(int)a[0],DTYPE_SOCKET,ENOTSOCK,&fp);if(error)return -rd_linux_socket_errno(error);
  struct socket *so=fp_get_data(fp);if(fp->fp_glob->fg_ops->fo_close!=rd_sock_close){fp_drop(p,(int)a[0],fp,0);return -95;}
  struct rd_sock *s=__DECONST(struct rd_sock *,fp->fp_glob->fg_ops);int64_t value=0;
- if(nr==200||nr==203){struct sockaddr_un address;error=rd_sock_address(a[1],a[2],&address);
+ if(nr==201){
+#if CONFIG_MACF_SOCKET_SUBSET
+  error=mac_socket_check_listen(kauth_cred_get(),so);
+#endif
+  if(!error)error=solisten(so,(int)a[1]);
+ }else if(nr==202||nr==242){struct accept_nocancel_args args={.s=(int)a[0],.name=a[1],.anamelen=a[2]};int accepted=-1;
+  error=rd_accept_native(p,&args,&accepted,true,nr==242?(uint32_t)a[3]:0);if(!error)value=accepted;
+ }else if(nr==200||nr==203){struct sockaddr_un address;error=rd_sock_address(a[1],a[2],&address);
   if(!error){
 #if CONFIG_MACF_SOCKET_SUBSET
    error=nr==200?mac_socket_check_bind(kauth_cred_get(),so,(struct sockaddr *)&address):mac_socket_check_connect(kauth_cred_get(),so,(struct sockaddr *)&address);
@@ -178,8 +184,16 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
   if(!error)error=rd_sock_name(address,a[1],a[2]);if(address)free_sockaddr(address);
  }else if(nr==208||nr==209){
   if(a[1]!=1)error=ENOPROTOOPT;
+  else if(nr==209&&(a[2]==2||a[2]==17||a[2]==30||a[2]==38||a[2]==39)){
+   uint32_t capacity=0;if(copyin(a[4],&capacity,4))error=EFAULT;
+   else if(a[2]==17){struct rd_sock_cred cred;bool valid;lck_spin_lock(&rd_sock_lock);cred=s->peer;valid=s->peer_valid;lck_spin_unlock(&rd_sock_lock);
+    if(!valid)error=ENOTCONN;else{uint32_t bytes=MIN(capacity,(uint32_t)sizeof(cred));if(bytes)error=copyout(&cred,a[3],bytes);if(!error)error=copyout(&bytes,a[4],4);}
+   }else{int answer=0;if(a[2]==2||a[2]==30){socket_lock(so,1);answer=(so->so_options&(a[2]==2?SO_REUSEADDR:SO_ACCEPTCONN))!=0;socket_unlock(so,1);}else if(a[2]==39)answer=1;
+    uint32_t bytes=MIN(capacity,4U);if(bytes)error=copyout(&answer,a[3],bytes);if(!error)error=copyout(&bytes,a[4],4);
+   }
+  }
   else if(a[2]==16){int enabled=0;uint32_t length=0;
-   if(nr==208){if(a[4]<4)error=EINVAL;else if(copyin(a[3],&enabled,4))error=EFAULT;else{lck_spin_lock(&rd_sock_lock);s->passcred=enabled!=0;lck_spin_unlock(&rd_sock_lock);}}
+   if(nr==208){if(a[4]<4)error=EINVAL;else if(copyin(a[3],&enabled,4))error=EFAULT;else if(enabled&&so->so_type==SOCK_STREAM)error=ENOTSUP;else{lck_spin_lock(&rd_sock_lock);s->passcred=enabled!=0;lck_spin_unlock(&rd_sock_lock);}}
    else if(copyin(a[4],&length,4))error=EFAULT;
    else{lck_spin_lock(&rd_sock_lock);enabled=s->passcred;lck_spin_unlock(&rd_sock_lock);uint32_t copied=MIN(length,4U);error=copied?copyout(&enabled,a[3],copied):0;if(!error)error=copyout(&copied,a[4],4);}
   }else if(nr==209&&a[2]==4){uint32_t length=0;int native_error=0;
@@ -187,7 +201,7 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
    else{struct sockopt option={.sopt_dir=SOPT_GET,.sopt_level=SOL_SOCKET,.sopt_name=SO_ERROR,.sopt_val=CAST_USER_ADDR_T(&native_error),.sopt_valsize=sizeof(native_error),.sopt_p=NULL};
     error=sogetoptlock(so,&option,1);
     if(!error){int translated=rd_linux_socket_errno(native_error);uint32_t copied=MIN(length,4U);error=copied?copyout(&translated,a[3],copied):0;if(!error)error=copyout(&copied,a[4],4);}}
-  }else{int native=a[2]==3?SO_TYPE:a[2]==4?SO_ERROR:a[2]==7?SO_SNDBUF:a[2]==8?SO_RCVBUF:0;
+  }else{int native=a[2]==2?SO_REUSEADDR:a[2]==3?SO_TYPE:a[2]==4?SO_ERROR:a[2]==7?SO_SNDBUF:a[2]==8?SO_RCVBUF:0;
    if(!native)error=ENOPROTOOPT;
    else{uint32_t length=(uint32_t)a[4];if(nr==209&&copyin(a[4],&length,4))error=EFAULT;
     if(!error){struct sockopt option={.sopt_dir=nr==208?SOPT_SET:SOPT_GET,.sopt_level=SOL_SOCKET,.sopt_name=native,.sopt_val=a[3],.sopt_valsize=length,.sopt_p=p};
@@ -197,19 +211,18 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
  }else if(nr==206||nr==207||nr==211||nr==212){
   bool receive=nr==207||nr==212,message=nr==211||nr==212;struct rd_sock_msg msg={0};uio_t uio=NULL;int flags=0;
   error=rd_sock_flags(message?a[2]:a[3],receive,&flags);
-  if(!error&&message){if(copyin(a[1],&msg,sizeof(msg)))error=EFAULT;else if(msg.controllen>UINT32_MAX)error=ENOTSUP;else if(!receive&&msg.controllen)error=ENOTSUP;else error=rd_sock_uio(p,msg.iov,msg.iovlen,receive,&uio);}
+  if(!error&&message){if(copyin(a[1],&msg,sizeof(msg)))error=EFAULT;else if(msg.controllen>UINT32_MAX)error=ENOTSUP;else if(!receive&&msg.controllen&&so->so_type!=SOCK_STREAM)error=ENOTSUP;else error=rd_sock_uio(p,msg.iov,msg.iovlen,receive,&uio);}
   if(!error&&!message){if(a[2]>INT_MAX)error=EINVAL;else{uio=uio_create(1,0,UIO_USERSPACE64,receive?UIO_READ:UIO_WRITE);if(!uio)error=ENOMEM;else error=uio_addiov(uio,a[1],a[2]);}msg.name=a[4];}
   if(!error&&receive){
    /* Native soreceive does not expose original datagram length after truncation. */
    if((message?a[2]:a[3])&0x20)error=ENOTSUP;
-   else{msg.pad2=(uint32_t)msg.controllen;error=rd_sock_receive(p,so,uio,flags,&msg,message?a[1]+8:a[5],&value);
-    if(!error&&message){if(copyout(&msg.controllen,a[1]+40,8)||copyout(&msg.flags,a[1]+48,4))error=EFAULT;}}
+   else{msg.pad2=(uint32_t)msg.controllen;error=rd_sock_receive(p,so,uio,flags,message&&(a[2]&0x40000000),&msg,message?a[1]+8:a[5],message?a[1]:0,&value);}
   }else if(!error){struct sockaddr_un address,*to=NULL;if(msg.name){error=rd_sock_address(msg.name,message?msg.namelen:a[5],&address);to=&address;}
    if(!error){
 #if CONFIG_MACF_SOCKET_SUBSET
     error=mac_socket_check_send(kauth_cred_get(),so,(struct sockaddr *)to);
 #endif
-    if(!error){ssize_t before=uio_resid(uio);error=so->so_proto->pr_usrreqs->pru_sosend(so,(struct sockaddr *)to,uio,NULL,NULL,flags);
+    if(!error){struct mbuf *control=NULL;if(message)error=rd_sock_send_control(&msg,&control);ssize_t before=uio_resid(uio);if(!error)error=so->so_proto->pr_usrreqs->pru_sosend(so,(struct sockaddr *)to,uio,NULL,control,flags);
      if(error&&before!=uio_resid(uio)&&(error==ERESTART||error==EINTR||error==EWOULDBLOCK))error=0;
      if(error==EPIPE&&!(flags&MSG_NOSIGNAL)&&!(so->so_flags&SOF_NOSIGPIPE))psignal(p,SIGPIPE);value=before-uio_resid(uio);}
    }

@@ -27,10 +27,36 @@ static long constraints(void){
  CHECK(ctl(ep,1,fd,1,1)==0);long alias=SC(25,fd,0,20,0);CHECK(alias>=20&&closefd(fd)==-95);
  CHECK(closefd(alias)==0 && closefd(fd)==0);
  struct time t={0,0};u64 mask=0;CHECK(call(22,ep,(u64)&e,1,0,(u64)&mask,8)==-95);
- CHECK(wait(ep,&e,33,0)==-95);
+ CHECK(wait(ep,&e,33,0)==0);
  struct {int fd;short events,revents;} poll={ep,1,0};CHECK(SC(73,&poll,1,&t,0)==-95);
  long timer=SC(85,8,0,0,0);CHECK(timer==-95);CHECK(closefd(ep)==0);
  SAY("XNU_REACTOR_CONSTRAINTS_PASS\n");return 0;
+}
+static long scale(void){
+ for(unsigned round=0;round<3;round++){
+  int fds[96];unsigned char seen[96]={0};struct event events[64];
+  long ep=SC(20,0x80000,0,0,0);CHECK(ep>=0);
+  CHECK(wait(ep,events,64,0)==0&&wait(ep,events,0x7fffffff,0)==-22);
+  for(unsigned i=0;i<96;i++){
+   fds[i]=(int)SC(19,1,0x80800,0,0);CHECK(fds[i]>=0);
+   CHECK(ctl(ep,1,fds[i],0x40000001U,i+1)==0);
+  }
+  CHECK(wait(ep,(void *)1,64,0)==-14);
+  unsigned total=0;
+  while(total<96){
+   long count=wait(ep,events,64,0);CHECK(count>0&&count<=64);
+   for(long i=0;i<count;i++){
+    u64 key=events[i].data;CHECK(events[i].events==1&&key>=1&&key<=96&&!seen[key-1]);
+    seen[key-1]=1;total++;
+   }
+  }
+  CHECK(wait(ep,events,1024,0)==0);
+  CHECK(ctl(ep,3,fds[95],0x40000001U,999)==0);
+  CHECK(wait(ep,events,33,0)==1&&events[0].data==999);
+  for(unsigned i=0;i<96;i++)CHECK(closefd(fds[i])==0);
+  CHECK(wait(ep,events,64,0)==0&&closefd(ep)==0);
+ }
+ SAY("LINUX_EPOLL_SCALE_PASS\n");return 0;
 }
 long probe_main(u64 *stack){
  if(stack[0]==2&&eq((const char *)stack[2],"constraints"))return constraints();
@@ -52,6 +78,7 @@ long probe_main(u64 *stack){
  if(!futex_child){word=8;CHECK(SC(98,&word,128,8,&short_wait)==-110);return 21;}
  CHECK(SC(98,&word,129,0x7fffffff,0)==0&&reap(futex_child,21)==0&&word==7);
  SAY("LINUX_PRIVATE_FUTEX_PASS\n");
+ CHECK(scale()==0);
  CHECK(SC(20,1,0,0,0)==-22);long ep=SC(20,0x80000,0,0,0),fd=SC(19,0,0x800,0,0);CHECK(ep>=0&&fd>=0);
  CHECK(SC(25,ep,1,0,0)==1 && SC(25,ep,3,0,0)==2);
  CHECK(ctl(ep,1,fd,5,0xfedcba9876543210UL)==0 && ctl(ep,1,fd,1,0)==-17);
