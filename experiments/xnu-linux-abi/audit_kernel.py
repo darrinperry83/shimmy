@@ -31,7 +31,7 @@ def audit(kernel=KERNEL, output=OUT):
         "linux_getpid_number": "#0xac" in disassembly,
         "linux_negative_enosys": "#-0x26" in disassembly,
         "real_proc_pid_call": "<_proc_pid>" in disassembly,
-        "boot_argument_check": "<_PE_parse_boot_argn_internal>" in disassembly,
+        "boot_argument_check": bool(re.search(r"<_PE_parse_boot_argn(?:_internal)?>", disassembly)),
         "boot_argument_string": b"rdxnu_linux_probe\x00" in kernel.read_bytes(),
     }
     if not all(checks.values()):

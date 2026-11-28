@@ -104,15 +104,17 @@ def overlay(root,edits,entry_mode='kdk-bridge'):
     return edits
 
 
-def support_archive(target,kdk):
+def support_archive(target, kdk, machine='VMAPPLE'):
     from startup_archive import bridge_archive
-    return bridge_archive(Path(target),Path(kdk))
+    return bridge_archive(Path(target), Path(kdk), machine)
 
 
-def verify_offsets(target):
+def verify_offsets(target, machine='VMAPPLE'):
     """Reject accidental native assembly ABI changes against the working gate."""
     control=HERE/'out/vmapple/baseline-no-lto-no-bti-svc-probe-elf-arch-loader-linux-console-terminal-memory-filemap-files'
-    relative='obj/DEVELOPMENT_ARM64_VMAPPLE/osfmk/DEVELOPMENT/assym.s'
+    if machine == 'T6020':
+        control = HERE / 'out/xnu/BUILD'
+    relative=f'obj/DEVELOPMENT_ARM64_{machine}/osfmk/DEVELOPMENT/assym.s'
     def defines(path):
         return dict(re.findall(r'^#define\s+(\w+)\s+([^\n]+)',path.read_text(),re.M))
     before=defines(control/relative);after=defines(Path(target)/relative)

@@ -183,6 +183,29 @@ identified alternate boot target with recovery available remain to be establishe
 it does not establish an XNU handoff for this kernel and firmware combination.
 Do not substitute the Linux U-Boot recipe or the old x86 kernelcache commands.
 
+The current Linux personality also builds for T6020. It uses the matching
+physical KDK support archive and keeps BTI enabled. In the inspected
+25F80 collection, all 356 driver UUIDs match the installed stock release
+collection. The T6020 checks cover the Linux personality overlays, all
+four redirected exception-entry calls, and the native
+assembly definitions against the T6020 control.
+
+From this directory, build and stage the physical candidate with:
+
+```sh
+python3 build_vm_baseline.py --machine T6020 --no-lto --with-linux-mounts
+python3 link_stock_collection.py --candidate out/t6020/*mounts
+python3 stage_boot_candidate.py --candidate out/t6020/*mounts
+```
+
+For the first hardware experiment, boot a separate matching full Darwin
+installation with its own recovery and boot policy. The installed RMatrixOS
+Asahi stub is based on 22G74 and contains no matching 25F80 runtime system.
+The staged bundle includes a native syscall probe and the original Arch
+dynamic loader to identify the running kernel and test Linux ELF execution.
+The VM console uses AppleParavirtDisplay. Built-in display and keyboard
+validation are separate requirements on T6020.
+
 Apple documents owner-authorized custom XNU boot objects under Permissive
 Security, but does not supply or support the custom kernel itself:
 <https://support.apple.com/en-lb/guide/security/sec7d92dc49f/web>.

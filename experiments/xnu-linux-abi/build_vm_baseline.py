@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an isolated VM control or opt-in SVC probe, retaining prepared support.
+"""Build an isolated VMAPPLE or T6020 kernel with the selected Linux personality.
 
 Uses isolated output directories; never installs or boots an artifact. Restores
 sleh.c in a finally block and holds the shared kernel-build lock throughout.
@@ -102,6 +102,7 @@ def main():
     parser.add_argument('--no-lto', action='store_true', help='isolate the reference build recipe LTO setting')
     parser.add_argument('--no-bti', action='store_true',
         help='VM diagnostic variant matching platform code without BTI landing pads')
+    parser.add_argument('--machine', choices=('VMAPPLE', 'T6020'), default='VMAPPLE')
     parser.add_argument('--configuration', choices=('DEVELOPMENT', 'RELEASE'), default='DEVELOPMENT')
     parser.add_argument('--with-svc-probe', action='store_true',
         help='retain the P0 dispatch in an isolated DEVELOPMENT build')
@@ -127,6 +128,8 @@ def main():
     parser.add_argument('--startup-entry-mode', choices=('kdk-bridge','stock'), default='kdk-bridge',
                         help='startup diagnostic: preserve KDK entry with TLS hooks or use stock calls')
     args = parser.parse_args()
+    if args.machine != 'VMAPPLE' and args.no_bti:
+        parser.error('--no-bti is available only for VMAPPLE')
     if args.with_linux_mounts:
         args.with_linux_pid = True
     if args.with_linux_pid:
@@ -165,11 +168,14 @@ def main():
         args.with_elf = True
     if args.with_elf:
         args.with_svc_probe = True
-        if not args.no_bti or not args.no_lto:
-            parser.error('--with-elf requires --no-bti --no-lto')
+        if not args.no_lto or (args.machine == 'VMAPPLE' and not args.no_bti):
+            parser.error('--with-elf requires --no-lto and, on VMAPPLE, --no-bti')
     if args.with_svc_probe and args.configuration != 'DEVELOPMENT':
         parser.error('--with-svc-probe requires DEVELOPMENT')
-    target = TARGET.with_name('baseline-no-lto') if args.no_lto else TARGET
+    target = TARGET if args.machine == 'VMAPPLE' else OUT / args.machine.lower() / 'baseline'
+    baseline_recipe = target.parent / 'kernel-build-result.json' if args.machine == 'VMAPPLE' else OUT / 'kernel-build-result.json'
+    if args.no_lto:
+        target = target.with_name(target.name + '-no-lto')
     if args.configuration == 'RELEASE':
         target = target.with_name(target.name + '-release')
     if args.no_bti:
@@ -236,9 +242,9 @@ def main():
             if saved_bti.count(anchor) != 1:
                 raise ValueError('unexpected BTI enforcement header')
             changed_bti = saved_bti.replace(anchor, b'#define BTI_ENFORCED 0 /* VM diagnostic only */')
-        command = json.loads((OUT / 'vmapple/kernel-build-result.json').read_text())['command']
-        if 'MACHINE_CONFIGS=VMAPPLE' not in command or 'KERNEL_CONFIGS=DEVELOPMENT' not in command:
-            raise ValueError('expected VMAPPLE development build command')
+        command = json.loads(baseline_recipe.read_text())['command']
+        if f'MACHINE_CONFIGS={args.machine}' not in command or 'KERNEL_CONFIGS=DEVELOPMENT' not in command:
+            raise ValueError(f'expected {args.machine} development build command')
         command[command.index('KERNEL_CONFIGS=DEVELOPMENT')] = f'KERNEL_CONFIGS={args.configuration}'
         command += [f'OBJROOT={target / "obj"}', f'SYMROOT={target / "sym"}', f'DSTROOT={target / "dst"}']
         if args.no_lto:
@@ -250,13 +256,13 @@ def main():
             command.append(f'LD_KERNEL_LIBS=-lcc_kext {core}')
         if args.with_linux_startup and args.startup_entry_mode != 'stock':
             kdk = next(value.split('=',1)[1] for value in command if value.startswith('KDKROOT='))
-            support, support_report = startup_prepare.support_archive(target,kdk)
+            support, support_report = startup_prepare.support_archive(target, kdk, args.machine)
             command.append(f'RDXNU_KERNEL_SUPPORT_ARCHIVE={support}')
         report = {'command': command, 'svc_probe_present': args.with_svc_probe,
                   'svc_source_sha256': hashlib.sha256(build_source).hexdigest(),
                   'other_prepared_build_support_retained': True, 'state': 'building',
                   'source_restored': False, 'booted': False, 'lto_disabled': args.no_lto,
-                  'configuration': args.configuration, 'bti_disabled': args.no_bti}
+                  'machine': args.machine, 'configuration': args.configuration, 'bti_disabled': args.no_bti}
         report['bti_enforcement_disabled'] = args.no_bti
         report['elf_experiment'] = args.with_elf
         report['arch_loader_experiment'] = args.with_arch_loader
@@ -298,8 +304,8 @@ def main():
             if code:
                 raise RuntimeError(f'baseline build failed ({code}); see {target / "build.log"}')
             if args.with_linux_startup and args.startup_entry_mode != 'stock':
-                report['startup_assembly_offsets'] = startup_prepare.verify_offsets(target)
-            kernel = target / f'obj/{args.configuration}_ARM64_VMAPPLE/kernel.{args.configuration.lower()}.vmapple'
+                report['startup_assembly_offsets'] = startup_prepare.verify_offsets(target, args.machine)
+            kernel = target / f'obj/{args.configuration}_ARM64_{args.machine}/kernel.{args.configuration.lower()}.{args.machine.lower()}'
             data = kernel.read_bytes()
             if (b'rdxnu_linux_probe' in data) != args.with_svc_probe:
                 raise ValueError('kernel probe string disagrees with requested variant')
