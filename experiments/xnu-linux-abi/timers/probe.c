@@ -9,8 +9,36 @@ static long sc(U n,U a,U b,U c,U d,U e)
 struct time {long sec,nsec;};struct timer {struct time interval,value;};
 struct event {unsigned events,pad;U data;};
 static struct time after(struct time t,long ns){t.nsec+=ns;if(t.nsec>=1000000000){t.sec++;t.nsec-=1000000000;}return t;}
+static int interval_timer(void)
+{
+ U alarm=1UL<<13, old_mask=0;
+ CHECK(S(135,0,&alarm,&old_mask,8,0)==0);
+ long fd=S(74,-1,&alarm,8,0x80800,0), ep=S(20,0x80000,0,0,0,0);
+ CHECK(fd>=0&&ep>=0);
+ struct event watch={1,0,51},event;
+ CHECK(S(21,ep,1,fd,&watch,0)==0);
+ struct timer next={.interval={0,50000},.value={0,40000}}, previous={};
+ CHECK(S(102,3,&previous,0,0,0)==-22);
+ CHECK(S(103,0,&next,&previous,0,0)==0&&!previous.value.sec&&!previous.value.nsec);
+ CHECK(S(102,0,&previous,0,0,0)==0&&previous.interval.nsec==50000);
+ CHECK(S(22,ep,&event,1,2000,0)==1&&event.data==51);
+ unsigned record[32];
+ CHECK(S(63,fd,record,sizeof(record),0,0)==sizeof(record)&&record[0]==14);
+ CHECK(S(103,0,0,&previous,0,0)==0&&previous.interval.nsec==50000);
+ CHECK(S(102,0,&previous,0,0,0)==0&&!previous.value.sec&&!previous.value.nsec&&!previous.interval.nsec);
+ next.value.nsec=1L<<32;
+ CHECK(S(103,0,&next,0,0,0)==-22);
+ next=(struct timer){.value={1,0}};
+ CHECK(S(103,0,&next,(void *)1,0,0)==-14);
+ CHECK(S(102,0,&previous,0,0,0)==0&&(previous.value.sec||previous.value.nsec));
+ CHECK(S(103,0,0,0,0,0)==0);
+ CHECK(S(57,fd,0,0,0,0)==0&&S(57,ep,0,0,0,0)==0);
+ CHECK(S(135,2,&old_mask,0,8,0)==0);
+ return 0;
+}
 int timer_main(void)
 {
+ CHECK(interval_timer()==0);
  CHECK(S(85,0,2,0,0,0)==-22);
  long fd=S(85,0,0x80800,0,0,0),ep=S(20,0x80000,0,0,0,0);CHECK(fd>=0&&ep>=0);
  struct event event={1,0,42},ready;CHECK(S(21,ep,1,fd,&event,0)==0);

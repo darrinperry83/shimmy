@@ -22,13 +22,13 @@ static bool rd_linux_bounded_allowed(uint64_t nr,uint64_t first,uint64_t second,
 {
  switch(nr){
  case 17: case 19: case 20: case 21: case 22: case 23: case 24: case 25:
- case 26: case 27: case 28: case 32: case 34: case 35: case 36: case 37: case 38:
+ case 26: case 27: case 28: case 32: case 33: case 34: case 35: case 36: case 37: case 38:
  case 43: case 44: case 45: case 46: case 48: case 49: case 50: case 52: case 53:
  case 56: case 57: case 59: case 61: case 62: case 63: case 64: case 65: case 66:
  case 67: case 68: case 69: case 70: case 72: case 73: case 74: case 78:
  case 79: case 80: case 81: case 82: case 83: case 85: case 86: case 87: case 88: case 89:
  case 90: case 91: case 93: case 94: case 95: case 96: case 98: case 99:
- case 101: case 113: case 114: case 115: case 124:
+ case 101: case 102: case 103: case 113: case 114: case 115: case 124:
  case 132: case 133: case 134: case 135: case 137: case 139:
  case 143: case 144: case 145: case 146: case 147: case 148: case 149: case 150:
  case 155: case 156: case 157: case 158: case 159: case 160:
@@ -42,7 +42,7 @@ static bool rd_linux_bounded_allowed(uint64_t nr,uint64_t first,uint64_t second,
  case 54: case 55:
   return can_chown;
  case 29:
-  return second==0x5411||second==0x541b; /* socket queue queries */
+  return second==0x5411||second==0x541b||((second&0xc000ffffU)==0xc000ff0bU); /* socket queue and pidfd identity queries */
  case 167:
   return first==1||first==2||(first>=7&&first<=8)||first==15||first==16||
       (first>=23&&first<=24)||(first>=27&&first<=28)||(first>=38&&first<=39)||

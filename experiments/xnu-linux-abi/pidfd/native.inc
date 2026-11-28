@@ -142,3 +142,79 @@ int rd_linux_pidfd_wait(proc_t p,int fd,user_addr_t info,uint32_t options,user_a
     }
     fp_drop(p,fd,fp,0);return error;
 }
+
+struct rd_pidfd_info {
+    uint64_t mask, cgroupid;
+    uint32_t pid, tgid, ppid, ruid, rgid, euid, egid, suid, sgid, fsuid, fsgid;
+    int32_t exit_code;
+    uint32_t coredump[4];
+    uint64_t supported_mask;
+};
+_Static_assert(sizeof(struct rd_pidfd_info) == 88, "Linux pidfd_info layout");
+
+pid_t rd_linux_pid_parent(proc_t);
+int rd_linux_pidfd_info(proc_t, int, uint32_t, user_addr_t);
+int
+rd_linux_pidfd_info(proc_t p, int fd, uint32_t request, user_addr_t output)
+{
+    const uint64_t core = (1ULL << 0) | (1ULL << 1);
+    const uint64_t report_supported = 1ULL << 5;
+    size_t size = (request >> 16) & 0x3fffU;
+    if (!output || size < 64) return EINVAL;
+
+    struct fileproc *fp;
+    int error = fp_lookup(p, fd, &fp, 0);
+    if (error) return error;
+    if (fp->fp_glob->fg_ops != &rd_pidfd_ops) {
+        fp_drop(p, fd, fp, 0);
+        return ENOTTY;
+    }
+    struct rd_pidfd *handle = fp_get_data(fp);
+    if (handle->domain != rd_linux_domain_id(p)) {
+        fp_drop(p, fd, fp, 0);
+        return EREMOTE;
+    }
+    uint64_t requested;
+    error = copyin(output, &requested, sizeof(requested));
+    if (error) {
+        fp_drop(p, fd, fp, 0);
+        return error;
+    }
+
+    /* A fresh native reference pins the exact identity while we snapshot it.
+     * No native proc reference is retained by the file description. */
+    proc_t target = proc_find(handle->pid);
+    if (target == PROC_NULL || proc_uniqueid(target) != handle->unique ||
+        rd_linux_domain_id(target) != handle->domain) {
+        if (target != PROC_NULL) proc_rele(target);
+        fp_drop(p, fd, fp, 0);
+        return ESRCH;
+    }
+    kauth_cred_t cred = kauth_cred_proc_ref(target);
+    struct rd_pidfd_info info = {
+        .mask = core,
+        .pid = rd_linux_pid_public(p, proc_getpid(target)),
+        .ppid = rd_linux_pid_parent(target),
+        .ruid = kauth_cred_getruid(cred), .rgid = kauth_cred_getrgid(cred),
+        .euid = kauth_cred_getuid(cred), .egid = kauth_cred_getgid(cred),
+        .suid = kauth_cred_getsvuid(cred), .sgid = kauth_cred_getsvgid(cred),
+    };
+    info.tgid = info.pid;
+    info.fsuid = info.euid;
+    info.fsgid = info.egid;
+    kauth_cred_unref(&cred);
+    proc_rele(target);
+    fp_drop(p, fd, fp, 0);
+    if ((requested & report_supported) && size >= sizeof(info)) {
+        info.mask |= report_supported;
+        info.supported_mask = core | report_supported;
+    }
+    error = copyout(&info, output, MIN(size, sizeof(info)));
+    for (size_t offset = sizeof(info); !error && offset < size;) {
+        const uint64_t zero[4] = {};
+        size_t amount = MIN(sizeof(zero), size - offset);
+        error = copyout(zero, output + offset, amount);
+        offset += amount;
+    }
+    return error;
+}

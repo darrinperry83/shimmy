@@ -28,9 +28,37 @@ static int pair_probe(void)
  message.capacity=sizeof(control);long empty=S(212,pair[0],&message,0x40,0,0,0);if(empty!=-11)trace_value(empty);CHECK(empty==-11);CHECK(S(57,pair[0],0,0,0,0,0)==0);
  static const char pass[]="LINUX_UNIX_DATAGRAM_PAIR_PASS\n";CHECK(S(64,1,pass,sizeof(pass)-1,0,0,0)==sizeof(pass)-1);return 0;
 }
+struct socket_time { long sec, subsecond; };
+static int timeout_probe(void)
+{
+    int pair[2];
+    CHECK(S(199,1,0x80002,0,pair,0,0)==0);
+    struct socket_time timeout = {0, 40000}, readback, before, after;
+    unsigned length = sizeof(readback);
+    CHECK(S(208,pair[0],1,20,&timeout,sizeof(timeout),0)==0);
+    CHECK(S(209,pair[0],1,66,&readback,&length,0)==0 && length==sizeof(readback));
+    CHECK(readback.sec==0 && readback.subsecond>=40000 && readback.subsecond<=50000);
+    CHECK(S(208,pair[0],1,67,&timeout,sizeof(timeout),0)==0);
+    length=sizeof(readback);
+    CHECK(S(209,pair[0],1,21,&readback,&length,0)==0 && length==sizeof(readback));
+    CHECK(readback.sec==0 && readback.subsecond>=40000 && readback.subsecond<=50000);
+    CHECK(S(113,1,&before,0,0,0,0)==0);
+    char byte;
+    CHECK(S(63,pair[0],&byte,1,0,0,0)==-11);
+    CHECK(S(113,1,&after,0,0,0,0)==0);
+    long elapsed=(after.sec-before.sec)*1000000000L+after.subsecond-before.subsecond;
+    CHECK(elapsed>=30000000L && elapsed<3000000000L);
+    timeout.subsecond=1000000;
+    CHECK(S(208,pair[0],1,66,&timeout,sizeof(timeout),0)==-33);
+    CHECK(S(208,pair[0],1,20,&timeout,8,0)==-22);
+    CHECK(S(57,pair[0],0,0,0,0,0)==0 && S(57,pair[1],0,0,0,0,0)==0);
+    return 0;
+}
+
 static int main_probe(void)
 {
  CHECK(pair_probe()==0);
+ CHECK(timeout_probe()==0);
  unsigned own_uid=(unsigned)S(174,0,0,0,0,0,0),own_gid=(unsigned)S(176,0,0,0,0,0,0);
  struct addr address={1,"/notify"};int on=1;long fd=S(198,1,0x80802,0,0,0,0);CHECK(fd>=0);
  CHECK(S(25,fd,1,0,0,0,0)==1);CHECK((S(25,fd,3,0,0,0,0)&0x800)!=0);

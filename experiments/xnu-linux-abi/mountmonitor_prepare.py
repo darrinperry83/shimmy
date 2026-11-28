@@ -28,8 +28,11 @@ def overlay(root,edits):
     proc_fdunlock(p);''')
     s=replace_once(s,'struct fileproc *fp;int error=fp_lookup(p,epfd,&fp,0);', 'struct fileproc *target=NULL,*fp;int error=fp_lookup(p,epfd,&fp,0);')
     s=replace_once(s,'struct rd_epoll *e=fp_get_data(fp);lck_mtx_lock(&e->operation);\n    if(e->owner!=p||!e->queue){error=ENOTSUP;goto out;}\n    struct fileproc *target;error=', 'struct rd_epoll *e=fp_get_data(fp);lck_mtx_lock(&rd_ep_graph_lock);lck_mtx_lock(&e->operation);\n    if(e->owner!=p||!e->queue){error=ENOTSUP;goto out;}\n    error=')
-    s=replace_once(s,'bool is_mountinfo=rd_linux_mountinfo_fileglob(target->fp_glob);','bool is_mountinfo=rd_linux_mountinfo_fileglob(target->fp_glob);\n    struct rd_epoll *child=FILEGLOB_DTYPE(target->fp_glob)==DTYPE_RDXNU_EPOLL?fp_get_data(target):NULL;\n    if(child&&(child->owner!=p||!child->queue)){error=ENOTSUP;goto out;}')
-    s=replace_once(s,'else if(!is_mountinfo&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE', 'else if(!child&&!is_mountinfo&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE')
+    s=replace_once(s,'bool is_mountinfo=rd_linux_mountinfo_fileglob(target->fp_glob);','bool is_mountinfo=rd_linux_mountinfo_fileglob(target->fp_glob);\n    bool is_fifo=FILEGLOB_DTYPE(target->fp_glob)==DTYPE_VNODE&&vnode_isfifo(fp_get_data(target));\n    struct rd_epoll *child=FILEGLOB_DTYPE(target->fp_glob)==DTYPE_RDXNU_EPOLL?fp_get_data(target):NULL;\n    if(child&&(child->owner!=p||!child->queue)){error=ENOTSUP;goto out;}')
+    s=replace_once(s,'else if(FILEGLOB_DTYPE(target->fp_glob)==DTYPE_VNODE&&!is_mountinfo)error=EPERM;',
+        'else if(FILEGLOB_DTYPE(target->fp_glob)==DTYPE_VNODE&&!is_mountinfo&&!is_fifo)error=EPERM;')
+    s=replace_once(s,'else if(!is_mountinfo&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE',
+        'else if(!child&&!is_mountinfo&&!is_fifo&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE')
     s=replace_once(s,'fp_drop(p,fd,target,0);if(error)goto out;', 'if(error)goto out;')
     s=replace_once(s,'is_mountinfo?0x4000000fU:0x4000201dU', 'is_mountinfo?0xc000000fU:0xc000201dU')
     # EV_CLEAR is copied at native attach time. For epoll MOD, update it

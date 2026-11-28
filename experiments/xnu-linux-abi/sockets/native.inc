@@ -292,6 +292,46 @@ static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool c
  if(from)free_sockaddr(from);if(control)m_freem(control);return error;
 }
 
+/* Both Linux timeout option versions use the same arm64 timeval layout.
+ * XNU owns the timeout and the wait queue for blocking I/O. */
+static int rd_sock_timeout(proc_t p, struct socket *so, bool set, const uint64_t a[6])
+{
+    bool receive = a[2] == 20 || a[2] == 66;
+    struct sockopt option = {
+        .sopt_dir = set ? SOPT_SET : SOPT_GET,
+        .sopt_level = SOL_SOCKET,
+        .sopt_name = receive ? SO_RCVTIMEO : SO_SNDTIMEO,
+        .sopt_val = a[3],
+        .sopt_p = p,
+    };
+    if (set) {
+        struct { int64_t sec, usec; } input;
+        if ((uint32_t)a[4] < sizeof(input)) return EINVAL;
+        if (copyin(a[3], &input, sizeof(input))) return EFAULT;
+        if (input.usec < 0 || input.usec >= 1000000) return EDOM;
+        struct user64_timeval timeout = {.tv_sec = input.sec, .tv_usec = (int32_t)input.usec};
+        // Linux clamps negative times to an immediate timeout and large times to indefinite.
+        if (timeout.tv_sec < 0) {
+            timeout.tv_sec = 0;
+            timeout.tv_usec = 1;
+        } else if (timeout.tv_sec >= INT64_MAX / NSEC_PER_SEC) {
+            timeout.tv_sec = 0;
+            timeout.tv_usec = 0;
+        }
+        option.sopt_val = CAST_USER_ADDR_T(&timeout);
+        option.sopt_valsize = sizeof(timeout);
+        option.sopt_p = kernproc;
+        return sosetoptlock(so, &option, 1);
+    }
+
+    uint32_t length;
+    if (copyin(a[4], &length, sizeof(length))) return EFAULT;
+    option.sopt_valsize = length;
+    int error = sogetoptlock(so, &option, 1);
+    length = (uint32_t)option.sopt_valsize;
+    return error ? error : copyout(&length, a[4], sizeof(length));
+}
+
 int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
 {
  int error=0,result=0;if(nr==198){error=a[0]==16?rd_uevent_create(p,(uint32_t)a[1],(int)a[2],&result):rd_sock_create(p,(int)a[0],(uint32_t)a[1],(int)a[2],&result);return error?-rd_linux_socket_errno(error):result;}
@@ -323,6 +363,7 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
   if(!error)error=rd_sock_name(address,a[1],a[2]);if(address)free_sockaddr(address);
  }else if(nr==208||nr==209){
   if(a[1]!=1)error=ENOPROTOOPT;
+  else if(a[2]==20||a[2]==21||a[2]==66||a[2]==67)error=rd_sock_timeout(p,so,nr==208,a);
   else if(nr==209&&a[2]==RD_SO_PEERGROUPS)error=rd_sock_peer_groups(s,a[3],a[4]);
   else if(nr==209&&(a[2]==2||a[2]==17||a[2]==30||a[2]==38||a[2]==39)){
    uint32_t capacity=0;if(copyin(a[4],&capacity,4))error=EFAULT;

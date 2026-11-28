@@ -467,3 +467,13 @@ The Linux reference and XNU VFS fixture cover data and metadata flushes,
 nanosecond timestamps, `UTIME_OMIT`, held file descriptors, and symlink
 updates. The candidate's `durable-file-acceptance.log` and `login-acceptance.log`
 record the fixture and original unit results.
+
+Candidate `745340DF` passes all 49 VM qualification groups and returns every
+tracked resource count to zero. Native FIFO creation and readiness activate
+`dm-event.socket`. Native file locks and interval timers let the stock
+`systemd-update-utmp` complete. Socket timeouts and pidfd identity queries let
+userdbd watch its children. The service still fails in its worker launch.
+The older Linux reference kernel passes the pidfd lifecycle fixture and reports
+its identity ioctl unavailable. The same fixture verifies that ioctl under XNU
+as root and as a nonroot user. See `out/qualification/1795862140999820000` and
+`out/checkpoints/745340df-4aee-332a-8add-735946e6a76b/service-health.log`.

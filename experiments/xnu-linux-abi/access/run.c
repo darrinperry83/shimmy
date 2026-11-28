@@ -35,7 +35,7 @@ int main(int argc,char **argv)
   if(setgroups(0,NULL)||setgid(65534)||setreuid(65534,0))_exit(121);
   char *args[]={executable,NULL},*env[]={NULL};execve(executable,args,env);_exit(122);}
  int status;while(waitpid(child,&status,0)<0)if(errno!=EINTR)return 2;child=0;alarm(0);
- const char *names[]={"secret","durable","executable","blocked/leaf","dangling"};for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++)unlinkat(dir,names[i],0);
+ const char *names[]={"secret","durable","executable","blocked/leaf","dangling","fifo","node-file","node-socket"};for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++)unlinkat(dir,names[i],0);
  unlinkat(dir,"blocked",AT_REMOVEDIR);close(dir);rmdir(directory);
  printf("ACCESS_NATIVE_RESULT status=%d\n",status);if(!WIFEXITED(status)||WEXITSTATUS(status)||getuid()||geteuid())return 1;
  puts("NATIVE_ACCESS_CONTROL_PASS");return 0;

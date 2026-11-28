@@ -15,26 +15,45 @@ def overlay(root,edits):
     edits[path]=(before,data)
     path=root/'bsd/kern/rdxnu_linux_exec.h';before,data=edits[path];s=data.decode()
     s=replace_once(s,'    case EINVAL: return 22;',
-        '    case ERANGE: return 34; case ENOTTY: return 25;\n    case EBUSY: return 16; case EXDEV: return 18; case EMLINK: return 31; case ENOTEMPTY: return 39;\n'
+        '    case ERANGE: return 34; case ENOTTY: return 25; case EDEADLK: return 35; case ENOLCK: return 37;\n    case EBUSY: return 16; case EXDEV: return 18; case EMLINK: return 31; case ENOTEMPTY: return 39;\n'
         '    case EINVAL: return 22;')
     s=replace_once(s,'    if(flags&0x6000)return -95;', '    if((flags&0x6000)==0x2000)return -95;')
     s=replace_once(s,'static int64_t rd_linux_memory(', (HERE/'mounts/paths.inc').read_text()+'\n'+(HERE/'mounts/dispatch.inc').read_text()+'\nstatic int64_t rd_linux_memory(')
     s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
         '    else if(nr==161){int error=rd_linux_sethostname(p,get_saved_state_reg(state,0),(int)get_saved_state_reg(state,1));value=error?-rd_linux_errno(error):0;}\n    else if (nr == 291) value=rd_linux_statx(p,state);')
     s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
-        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if(nr==32||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||(nr>=52&&nr<=55)||nr==82||nr==83||nr==88||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==179||nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==47||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
+        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if((nr==25&&((get_saved_state_reg(state,1)>=5&&get_saved_state_reg(state,1)<=7)||(get_saved_state_reg(state,1)>=36&&get_saved_state_reg(state,1)<=38)))||nr==32||nr==33||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||(nr>=52&&nr<=55)||nr==82||nr==83||nr==88||nr==102||nr==103||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==179||nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==47||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
     # MAP_STACK is a Linux hint, not Darwin's similarly numbered flag.
     s=replace_once(s,'if ((flags & ~0x1832ULL) || !(flags & 2)) return -95;',
         'if ((flags & ~0x21833ULL) || ((flags & 3)!=1 && (flags & 3)!=2) || ((flags & 1)&&(flags & 0x20))) return -95;')
     s=replace_once(s,'args.flags = MAP_PRIVATE;', 'args.flags = (flags & 1) ? MAP_SHARED : MAP_PRIVATE;')
     s=replace_once(s,'    set_saved_state_reg(state, 0, (uint64_t)value);',
-        '    if(value==-38||value==-95||(value<0&&(nr==29||nr==79||nr==80||nr==39||nr==40||(nr>=428&&nr<=442))))rd_linux_mount_error(p,nr,value);\n    set_saved_state_reg(state, 0, (uint64_t)value);')
+        '    if(value==-38||value==-95||(value<0&&(nr==21||nr==29||nr==33||nr==79||nr==80||nr==39||nr==40||(nr>=428&&nr<=442))))rd_linux_mount_error(p,nr,value);\n    set_saved_state_reg(state, 0, (uint64_t)value);')
     edits[path]=(before,s.encode())
     for relative in ('bsd/kern/kern_descrip.c','bsd/vfs/vfs_syscalls.c'):
         path=root/relative;before,data=edits[path];s=data.decode()
         s=s.replace('uint64_t rd_linux_mount_id=0;', 'uint64_t rd_linux_mount_id=0;bool rd_linux_mount_root=false;')
         s=s.replace('rd_linux_statx_copyout(&source.sb64, ub, rd_linux_mount_id)', 'rd_linux_statx_copyout(&source.sb64, ub, rd_linux_mount_id, rd_linux_mount_root)')
         if relative.startswith('bsd/kern'):
+            start=s.index('int\nsys_fcntl_nocancel(')
+            first_lock=s.index('\n\tcase F_SETLKWTIMEOUT:',start)
+            last_lock=s.index('\n\tcase F_PREALLOCATE:',first_lock)
+            locks=s[first_lock:last_lock]
+            check='if (fp->f_type != DTYPE_VNODE) {'
+            if locks.count(check)!=2:raise ValueError('native record-lock descriptor checks changed')
+            locks=locks.replace(check, 'if (fp->f_type != DTYPE_VNODE || (linux_lock && rd_linux_path_fileglob(fp->fp_glob))) {')
+            copy='error = copyin(argp, (caddr_t)&fl, sizeof(fl));'
+            if locks.count(copy)!=2:raise ValueError('native record-lock argument copies changed')
+            locks=locks.replace(copy,'error = linux_lock ? rd_flock_copyin(argp, cmd, &fl) : copyin(argp, (caddr_t)&fl, sizeof(fl));')
+            locks=replace_once(locks,'error = copyout((caddr_t)&fl, argp, sizeof(fl));',
+                'error = linux_lock ? rd_flock_copyout(p, &fl, argp) : copyout((caddr_t)&fl, argp, sizeof(fl));')
+            record_lock=(HERE/'mounts/record_lock.inc').read_text()
+            header='int\nsys_fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)'
+            wrapper=('bool rd_linux_path_fileglob(struct fileglob *);\n'
+                'static int rd_fcntl(proc_t, struct fcntl_nocancel_args *, int32_t *, bool);\n'+record_lock+'\n'+header+
+                '\n{\n    return rd_fcntl(p, uap, retval, false);\n}\n\n'
+                'static int\nrd_fcntl(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval, bool linux_lock)')
+            s=s[:start]+replace_once(s[start:first_lock],header,wrapper)+locks+s[last_lock:]
             s=replace_once(s,'int\nsys_flock(', 'bool rd_linux_path_fileglob(struct fileglob *);\nint\nsys_flock(')
             a=s.index('sys_flock(proc_t p,');b=s.index('\n/*',a)
             segment=s[a:b]
@@ -68,6 +87,17 @@ def overlay(root,edits):
                 '    if ((os_atomic_load(&p->p_ladvflag, relaxed) & P_RDXNU_LINUX) && rd_linux_path_fileglob(fp->fp_glob)) {\n'
                 '        file_drop(uap->fd);\n        return EBADF;\n    }\n\tif ((error = vnode_getwithref(vp))) {')
             s=s[:a]+'bool rd_linux_path_fileglob(struct fileglob *);\n\n'+flush+s[b:]
+            a=s.index('static int\nmkfifo1(')
+            b=s.index('\n\n/*',a)
+            create=s[a:b]
+            create=replace_once(create,
+                'mkfifo1(vfs_context_t ctx, user_addr_t upath, struct vnode_attr *vap, int fd)',
+                'rd_create_special(vfs_context_t ctx, user_addr_t upath, struct vnode_attr *vap, int fd, enum vtype type)')
+            create=replace_once(create,'OP_MKFIFO, LOCKPARENT', 'type == VFIFO ? OP_MKFIFO : OP_MKNOD, LOCKPARENT')
+            create=replace_once(create,'VATTR_SET(vap, va_type, VFIFO);','VATTR_SET(vap, va_type, type);')
+            s=(s[:a]+create+'\nstatic int\nmkfifo1(vfs_context_t ctx, user_addr_t path, struct vnode_attr *attr, int fd)\n'
+               '{\n    return rd_create_special(ctx, path, attr, fd, VFIFO);\n}\n'+s[b:])
+            s+='\n'+(HERE/'mounts/create.inc').read_text()
             s+='\n'+(HERE/'mounts/timestamps.inc').read_text()
             s=replace_once(s,'#include <sys/mount_internal.h>','#include <sys/mount_internal.h>\n#include "rdxnu_linux_statfs.h"')
             s=replace_once(s,'error = copyout(sfsp, uap->buf, sizeof(*sfsp));',
@@ -133,6 +163,41 @@ def overlay(root,edits):
         s=replace_once(s,'uint64_t mount_id)', 'uint64_t mount_id,bool mount_root)')
         s=replace_once(s,'    out.mask=0x7ff;', '    out.mask=0x7ff;out.attributes_mask=0x2000;if(mount_root)out.attributes=0x2000;')
         edits[path]=(before,s.encode())
+    path=root/'bsd/kern/kern_time.c'
+    before,data=edits.get(path,(path.read_bytes(),path.read_bytes()))
+    s=data.decode()
+    a=s.index('int\ngetitimer(struct proc *p,')
+    b=s.index('\n/*',a)
+    getter=s[a:b]
+    start=getter.index('\tswitch (uap->which) {')
+    end=getter.index('\n\n\tproc_spinunlock(p);',start)
+    locked_read=getter[start:end].replace('switch (uap->which)', 'switch (which)')
+    getter=getter[:start]+'\taitv = rd_itimer_read_locked(p, uap->which);'+getter[end:]
+    common=('static struct itimerval\nrd_itimer_read_locked(struct proc *p, unsigned which)\n'
+        '{\n    struct itimerval aitv = {};\n'+locked_read+'\n    return aitv;\n}\n\n')
+    s=s[:a]+(HERE/'mounts/itimer.inc').read_text()+'\n'+common+getter+s[b:]
+    a=s.index('int\nsetitimer(struct proc *p,')
+    b=s.index('\n/*',a)
+    setter=s[a:b]
+    signature='setitimer(struct proc *p, struct setitimer_args *uap, int32_t *retval)'
+    setter=replace_once(setter,'int\n'+signature,
+        'static int\nrd_setitimer(struct proc *p, struct setitimer_args *uap, int32_t *retval, bool linux_timer)')
+    setter=replace_once(setter,'\tstruct itimerval aitv;', '\tstruct itimerval aitv, previous = {};')
+    setter=replace_once(setter,'\tif ((itvp = uap->itv)) {',
+        '    itvp = uap->itv;\n    if (linux_timer) {\n'
+        '        if (itvp && (error = rd_linux_itimer_copyin(itvp, &aitv))) return error;\n'
+        '        if (!timerisset(&aitv.it_value)) timerclear(&aitv.it_interval);\n'
+        '    } else if (itvp) {')
+    setter=replace_once(setter,'\tif ((uap->itv = uap->oitv) &&', '\tif (!linux_timer && (uap->itv = uap->oitv) &&')
+    setter=replace_once(setter,'\tif (itvp == 0) {', '\tif (!linux_timer && itvp == 0) {')
+    if setter.count('\t\tproc_spinlock(p);')!=3:raise ValueError('native interval timer locking changed')
+    setter=setter.replace('\t\tproc_spinlock(p);',
+        '\t\tproc_spinlock(p);\n        if (linux_timer && uap->oitv) previous = rd_itimer_read_locked(p, uap->which);')
+    setter=replace_once(setter,'\treturn 0;\n}',
+        '    return linux_timer && uap->oitv ? rd_linux_itimer_copyout(&previous, uap->oitv) : 0;\n}')
+    native_wrapper='\nint\n'+signature+'\n{\n    return rd_setitimer(p, uap, retval, false);\n}\n'
+    s=s[:a]+setter+native_wrapper+s[b:]
+    edits[path]=(before,s.encode())
     path=root/'bsd/kern/sys_generic.c';before,data=edits[path]
     data=replace_once(data.decode(),'"select", 0, selcontinue);',
         '"select", 0, (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)?NULL:selcontinue);').encode()

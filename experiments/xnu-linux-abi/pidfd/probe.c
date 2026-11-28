@@ -5,6 +5,8 @@
 #include <sys/wait.h>
 #include <sys/epoll.h>
 #include <sys/mount.h>
+#include <sys/ioctl.h>
+#include <stdint.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -21,6 +23,26 @@ static int fdinfo(int fd,pid_t pid){
  int f=open(path,O_RDONLY);if(f<0)return 0;ssize_t n=read(f,data,sizeof(data)-1);close(f);if(n<0)return 0;data[n]=0;
  snprintf(wanted,sizeof(wanted),"Pid:\t%d\n",pid);return strstr(data,wanted)!=NULL;
 }
+struct pidfd_identity {
+ uint64_t mask,cgroupid;
+ uint32_t pid,tgid,ppid,ruid,rgid,euid,egid,suid,sgid,fsuid,fsgid;
+ int32_t exit_code;
+ uint32_t coredump[4];
+ uint64_t supported;
+};
+#define PIDFD_IDENTITY _IOWR(0xff,11,struct pidfd_identity)
+static int verify_identity(int fd,pid_t expected)
+{
+ struct pidfd_identity identity={.mask=1};
+ int result=ioctl(fd,PIDFD_IDENTITY,&identity);
+ if(result<0&&errno==ENOTTY){puts("LINUX_PIDFD_INFO_UNAVAILABLE");return 0;}
+ CHECK(result==0);
+ CHECK((identity.mask&3)==3&&identity.pid==(uint32_t)expected&&identity.tgid==(uint32_t)expected);
+ CHECK(identity.ruid==getuid()&&identity.euid==geteuid()&&identity.rgid==getgid()&&identity.egid==getegid());
+ CHECK(ioctl(0,PIDFD_IDENTITY,&identity)==-1&&errno==ENOTTY);
+ puts("LINUX_PIDFD_INFO_PASS");
+ return 0;
+}
 int main(int argc,char **argv){
  if(argc==2&&!strcmp(argv[1],"mount-only")){if(access("/proc/self/fdinfo",F_OK)==0)return 0;return mount("proc","/proc","proc",0,NULL)?3:0;}
  if(argc==4&&!strcmp(argv[1],"exec-child")){char token;if(fcntl(atoi(argv[3]),F_GETFD)!=-1||errno!=EBADF)return 39;return read(atoi(argv[2]),&token,1)==1&&token==42?37:38;}
@@ -31,6 +53,7 @@ int main(int argc,char **argv){
  char byte;CHECK(read(self,&byte,1)==-1&&errno==EINVAL);CHECK(write(self,"x",1)==-1&&errno==EINVAL);
  struct stat st;struct statfs fs;CHECK(fstat(self,&st)==0&&st.st_ino!=0);CHECK(fstatfs(self,&fs)==0);printf("PIDFD_FS=%lx mode=%o\n",(unsigned long)fs.f_type,st.st_mode);
  int again=pidopen(getpid(),0);struct stat other;CHECK(again>=0&&fstat(again,&other)==0&&st.st_ino==other.st_ino&&st.st_dev==other.st_dev);close(again);
+ CHECK(verify_identity(self,getpid())==0);
  CHECK(fdinfo(self,getpid()));siginfo_t info={0};CHECK(waitid(P_PIDFD,self,&info,WEXITED|WNOHANG)==-1&&errno==ECHILD);
  int sync[2];CHECK(pipe(sync)==0);pid_t child=fork();CHECK(child>=0);
  if(!child){close(sync[1]);char number[24],closed[24];snprintf(number,sizeof(number),"%d",sync[0]);snprintf(closed,sizeof(closed),"%d",self);char *args[]={argv[0],"exec-child",number,closed,NULL};execv(argv[0],args);_exit(99);}

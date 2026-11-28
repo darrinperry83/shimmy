@@ -8,7 +8,9 @@ static long sc(U n,U a,U b,U c,U d,U e)
 struct timestamp { long sec, nsec; };
 struct statx_time { long sec; unsigned nsec, reserved; };
 struct statx_times {
-    char prefix[64];
+    char prefix[28];
+    unsigned short mode;
+    char remaining_header[34];
     struct statx_time atime, btime, ctime, mtime;
     char suffix[128];
 };
@@ -47,6 +49,66 @@ static int verify_durable_metadata(void)
     return 0;
 }
 
+static int verify_node_creation(void)
+{
+    struct statx_times st;
+    CHECK(S(33, 3, "fifo", 0010600, 0, 0) == 0);
+    CHECK(S(33, 3, "fifo", 0010600, 0, 0) == -17);
+    CHECK(S(291, 3, "fifo", 0, 0x7ff, &st) == 0 && (st.mode & 0170777) == 0010600);
+    long fd = S(56, 3, "fifo", 0x80802, 0, 0);
+    CHECK(fd >= 0);
+    long ep = S(20, 0x80000, 0, 0, 0, 0);
+    CHECK(ep >= 0);
+    struct { unsigned events, padding; U data; } event = {1, 0, 0x1147};
+    CHECK(S(21, ep, 1, fd, &event, 0) == 0);
+    CHECK(S(22, ep, &event, 1, 0, 0) == 0);
+    char byte = 0;
+    CHECK(S(64, fd, "f", 1, 0, 0) == 1);
+    CHECK(S(22, ep, &event, 1, 1000, 0) == 1 && event.events == 1 && event.data == 0x1147);
+    CHECK(S(63, fd, &byte, 1, 0, 0) == 1 && byte == 'f');
+    CHECK(S(22, ep, &event, 1, 0, 0) == 0 && S(57, ep, 0, 0, 0, 0) == 0);
+    CHECK(S(57, fd, 0, 0, 0, 0) == 0);
+    CHECK(S(33, 3, "node-file", 0600, 0, 0) == 0);
+    CHECK(S(291, 3, "node-file", 0, 0x7ff, &st) == 0 && (st.mode & 0170777) == 0100600);
+    CHECK(S(33, 3, "node-socket", 0140600, 0, 0) == 0);
+    CHECK(S(291, 3, "node-socket", 0, 0x7ff, &st) == 0 && (st.mode & 0170777) == 0140600);
+    CHECK(S(33, 3, "bad-mode", 0120600, 0, 0) == -22);
+    CHECK(S(33, 3, "not-a-directory", 0040600, 0, 0) == -1);
+    CHECK(S(33, -1, "node-invalid", 0010600, 0, 0) == -9);
+    return 0;
+}
+
+struct file_lock { short type, whence; int padding; long start, length; int pid, trailing; };
+_Static_assert(sizeof(struct file_lock) == 32, "Linux arm64 flock layout");
+
+static int verify_record_locks(void)
+{
+    long owner = S(56, 3, "durable", 0x80002, 0, 0);
+    long other = S(56, 3, "durable", 0x80002, 0, 0);
+    CHECK(owner >= 0 && other >= 0);
+    struct file_lock lock = {.type = 1, .start = 8, .length = 16};
+    CHECK(S(25, owner, 37, &lock, 0, 0) == 0);
+    CHECK(S(25, other, 37, &lock, 0, 0) == -11);
+    CHECK(S(25, other, 36, &lock, 0, 0) == 0 && lock.type == 1 && lock.pid == -1);
+    CHECK(lock.start == 8 && lock.length == 16);
+    lock.type = 2;
+    lock.pid = 0;
+    CHECK(S(25, owner, 37, &lock, 0, 0) == 0);
+    lock.type = 1;
+    CHECK(S(25, other, 36, &lock, 0, 0) == 0 && lock.type == 2);
+    CHECK(S(25, other, 5, &lock, 0, 0) == -22);
+    lock.type = 1;
+    CHECK(S(25, owner, 7, &lock, 0, 0) == 0);
+    CHECK(S(25, other, 5, &lock, 0, 0) == 0 && lock.type == 2);
+    lock.type = 2;
+    CHECK(S(25, owner, 6, &lock, 0, 0) == 0);
+    long pathfd = S(56, 3, "durable", 0x280000, 0, 0);
+    CHECK(pathfd >= 0 && S(25, pathfd, 6, &lock, 0, 0) == -9);
+    CHECK(S(57, pathfd, 0, 0, 0, 0) == 0);
+    CHECK(S(57, owner, 0, 0, 0, 0) == 0 && S(57, other, 0, 0, 0, 0) == 0);
+    return 0;
+}
+
 int access_main(void)
 {
  CHECK(S(174,0,0,0,0,0)==65534&&S(175,0,0,0,0,0)==0);
@@ -67,6 +129,8 @@ int access_main(void)
  CHECK(S(35,3,"secret",0,0,0)==0&&S(439,held,"",0,0x1000,0)==0&&S(439,held,"",4,0x1200,0)==0);
  CHECK(S(57,held,0,0,0,0)==0&&S(439,held,"",0,0x1000,0)==-9);
  CHECK(verify_durable_metadata()==0);
+ CHECK(verify_node_creation()==0);
+ CHECK(verify_record_locks()==0);
  static const char pass[]="LINUX_FACCESSAT2_PASS\n";CHECK(S(64,1,pass,sizeof(pass)-1,0,0)==sizeof(pass)-1);return 0;
 }
 __asm__(".text\n.global _start\n_start:\nbl access_main\nmov x8,#94\nsvc #0\nb .\n");

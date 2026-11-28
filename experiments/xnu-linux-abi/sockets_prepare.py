@@ -8,7 +8,7 @@ def overlay(root,edits):
  def read(relative):
   p=root/relative;before,data=edits[p] if p in edits else (p.read_bytes(),p.read_bytes());return p,before,data.decode()
  p,before,s=read('bsd/kern/rdxnu_linux_exec.h')
- s=replace_once(s,'    case ENOTSUP: return 95;', '''    case ENODATA: return 61;
+ s=replace_once(s,'    case ENOTSUP: return 95;', '''    case EDOM: return 33; case ENODATA: return 61;
     case ENOTSOCK: return 88; case EDESTADDRREQ: return 89; case EMSGSIZE: return 90;
     case EPROTOTYPE: return 91; case ENOPROTOOPT: return 92; case EPROTONOSUPPORT: return 93;
     case ESOCKTNOSUPPORT: return 94; case EAFNOSUPPORT: return 97; case EADDRINUSE: return 98;
@@ -16,7 +16,7 @@ def overlay(root,edits):
     case ENETRESET: return 102; case ECONNABORTED: return 103; case ECONNRESET: return 104;
     case ENOBUFS: return 105; case EISCONN: return 106; case ENOTCONN: return 107;
     case ESHUTDOWN: return 108; case ETOOMANYREFS: return 109; case ETIMEDOUT: return 110;
-    case ECONNREFUSED: return 111; case EHOSTDOWN: return 112; case EHOSTUNREACH: return 113;
+    case ECONNREFUSED: return 111; case EHOSTDOWN: return 112; case EHOSTUNREACH: return 113; case EREMOTE: return 66;
     case EALREADY: return 114; case EINPROGRESS: return 115;
     case ENOTSUP: return 95;''')
  s=replace_once(s,'static int64_t rd_linux_memory(', (HERE/'sockets/dispatch.inc').read_text()+'\nstatic int64_t rd_linux_memory(')

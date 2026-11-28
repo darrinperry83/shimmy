@@ -2,6 +2,9 @@
  * credentials and MAC policy as all other XNU filesystem operations. */
 #include <sys/stdio.h>
 int rd_linux_fsync(proc_t, int, bool);
+int rd_linux_mknodat(proc_t, int, user_addr_t, mode_t);
+int rd_linux_record_lock(proc_t, int, unsigned, user_addr_t);
+int rd_linux_interval_timer(proc_t, bool, unsigned, user_addr_t, user_addr_t);
 int rd_linux_utimensat(int, user_addr_t, user_addr_t, uint32_t);
 static int64_t rd_linux_mount_paths(struct proc *p,arm_saved_state_t *state,uint64_t nr)
 {
@@ -35,16 +38,22 @@ static int64_t rd_linux_mount_paths(struct proc *p,arm_saved_state_t *state,uint
         if (nr == 54) a4 &= ~0x1000ULL;
         else a3 &= ~0x1000ULL;
     }
-    if(nr==82||nr==83){
+    if(nr==25){
+        error=rd_linux_record_lock(p,(int)a0,(unsigned)a1,a2);
+    }else if(nr==82||nr==83){
         error=rd_linux_fsync(p,(int)a0,nr==83);
     }else if(nr==88){
         error=rd_linux_utimensat(fd,a1,a2,(uint32_t)a3);
+    }else if(nr==102||nr==103){
+        error=rd_linux_interval_timer(p,nr==103,(unsigned)a0,a1,a2);
     }else if(nr==32){
         struct flock_args args={.fd=(int)a0,.how=(int)a1};error=sys_flock(p,&args,&result);
     }else if(nr==49){
         struct chdir_args args={.path=a0};error=sys_chdir(p,&args,&result);
     }else if(nr==50){
         struct fchdir_args args={.fd=(int)a0};error=sys_fchdir(p,&args,&result);
+    }else if(nr==33){
+        error=rd_linux_mknodat(p,fd,a1,(mode_t)a2);
     }else if(nr==34){
         struct mkdirat_args args={.fd=fd,.path=a1,.mode=(int)(a2&07777)};
         error=mkdirat(p,&args,&result);
