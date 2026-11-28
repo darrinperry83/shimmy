@@ -1,0 +1,223 @@
+{
+  "kernel_uuid": "31A69145-A775-39B5-A16A-83BA6012E4A0",
+  "source": "Original systemctl show over live PID 1 private bus",
+  "properties_sha256": "428cb8faaaebc4086a73fbeb4a184886419e3155b43b9e9ad00b945ee8621ba3",
+  "units": [
+    {
+      "Id": "tmp.mount",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "start-limit-hit"
+    },
+    {
+      "Id": "systemd-ask-password-console.path",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "resources"
+    },
+    {
+      "Id": "systemd-ask-password-wall.path",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "resources"
+    },
+    {
+      "Id": "dbus-broker.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "start-limit-hit",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "206"
+    },
+    {
+      "Id": "ldconfig.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "exit-code",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "203"
+    },
+    {
+      "Id": "shadow.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "exit-code",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "211"
+    },
+    {
+      "Id": "systemd-journal-flush.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "exit-code",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "1"
+    },
+    {
+      "Id": "systemd-journald.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "start-limit-hit",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "206"
+    },
+    {
+      "Id": "systemd-logind.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "start-limit-hit",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "233"
+    },
+    {
+      "Id": "systemd-random-seed.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "exit-code",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "1"
+    },
+    {
+      "Id": "systemd-resolved.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "start-limit-hit",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "233"
+    },
+    {
+      "Id": "systemd-sysusers.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "exit-code",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "1"
+    },
+    {
+      "Id": "systemd-udevd.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "start-limit-hit",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "206"
+    },
+    {
+      "Id": "systemd-update-done.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "exit-code",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "1"
+    },
+    {
+      "Id": "systemd-update-utmp.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "exit-code",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "1"
+    },
+    {
+      "Id": "systemd-userdbd.service",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "start-limit-hit",
+      "ExecMainCode": "1",
+      "ExecMainStatus": "205"
+    },
+    {
+      "Id": "dbus.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "service-start-limit-hit"
+    },
+    {
+      "Id": "dm-event.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "resources"
+    },
+    {
+      "Id": "systemd-coredump.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "resources"
+    },
+    {
+      "Id": "systemd-journald-dev-log.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "service-start-limit-hit"
+    },
+    {
+      "Id": "systemd-journald.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "service-start-limit-hit"
+    },
+    {
+      "Id": "systemd-logind-varlink.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "service-start-limit-hit"
+    },
+    {
+      "Id": "systemd-resolved-monitor.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "service-start-limit-hit"
+    },
+    {
+      "Id": "systemd-resolved-varlink.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "service-start-limit-hit"
+    },
+    {
+      "Id": "systemd-udevd-kernel.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "start-limit-hit"
+    },
+    {
+      "Id": "systemd-udevd-varlink.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "service-start-limit-hit"
+    },
+    {
+      "Id": "systemd-userdbd.socket",
+      "LoadState": "loaded",
+      "ActiveState": "failed",
+      "SubState": "failed",
+      "Result": "service-start-limit-hit"
+    }
+  ],
+  "full_init_boot_pass": false
+}

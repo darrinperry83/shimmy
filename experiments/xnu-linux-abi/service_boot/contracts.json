@@ -72,13 +72,16 @@
     },
     {
       "id": "mount-publication-notification",
-      "state": "missing",
+      "state": "native_visibility_pass_notification_missing",
       "required_by": [
         "tmp.mount",
         "systemd mount units"
       ],
       "reference_fixture": "service_boot/mount_probe.c",
-      "native_requirement": "Native VFS topology, held mountinfo FD observation, per-open generation, POLLPRI/kqueue and child-exit visibility."
+      "native_requirement": "Actual XNU VFS topology and read-only enforcement, domain-scoped publication/remount/unmount generations, native knote wakeups and per-open-description polling acknowledgment. Reads do not acknowledge Linux mount notifications.",
+      "candidate_fixture": "mountnotify/probe.c",
+      "preparation_evidence": "../mountnotify/preparation.json",
+      "qualification_note": "Both APIs pass child-exit visibility and read-only remount on 31A69145. Prepared ppoll and epoll priority notifications fail before any mount change. No original mount-unit promotion is claimed."
     },
     {
       "id": "capability-authority",
