@@ -28,7 +28,7 @@ def main():
     result=subprocess.run([str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80','/Library/RDXNU-P0/procidentity-run','/Library/RDXNU-P0/procidentity-probe'],env=env,stdout=out,stderr=err,timeout=30)
    results.append(result.returncode)
    if result.returncode:break
-  keys=['rdxnu_linux_domains_live','rdxnu_memfd_live','rdxnu_socket_live','rdxnu_linux_mm_live','rdxnu_linux_vfork_live','rdxnu_pidfd_live','rdxnu_fscontexts_live','rdxnu_detached_mounts','rdxnu_mount_cleanup_pending']
+  keys=['rdxnu_linux_domains_live','rdxnu_memfd_live','rdxnu_socket_live','rdxnu_abstract_live','rdxnu_linux_mm_live','rdxnu_linux_vfork_live','rdxnu_pidfd_live','rdxnu_fscontexts_live','rdxnu_detached_mounts','rdxnu_mount_cleanup_pending']
   counts={key:int(rpc('/usr/sbin/sysctl','-n','kern.'+key)) for key in keys}
  logs=[(OUT/f'vm-{i}-stdout.log').read_text() for i in range(len(results))]
  ids=[re.findall(r'^PROC_BOOT_ID=([0-9a-f-]{36})$',log,re.M) for log in logs]

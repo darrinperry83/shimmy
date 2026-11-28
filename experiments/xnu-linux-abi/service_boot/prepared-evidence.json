@@ -58,9 +58,28 @@
     "service_boot/mount_probe.c": "76b08a6c9fa8bcd533f9d6e6f622cea938999f182b90b31facdb756a91692d88",
     "service_boot/prepare.py": "e5513c55c0e27bb49166d87a40f23c26481010fcdea70229d11b56538c50a6e8",
     "service_boot/ipc_probe.c": "74801881429a97a3c8d16dbc30f6b412badb7bf3e919fde8e5c0c74476a8a3c9",
-    "procidentity/diagnose_vm.py": "432eb33ff180513c357fb0576871b5f88d1a563e09fa05fd01ce786132c704b5",
+    "procidentity/diagnose_vm.py": "4268c42b08d75a882f1e9a00e7b3662c79b8a60cbd9a97a523d188a6c3175e59",
     "procidentity/verify.py": "7d31630e873a02fba59dc7bd099f8912f475a25046cfbfff1e31648a35069448",
     "procidentity/probe.c": "0ccaf9c86d1e16d383b87405c1c11ac75664bc3fc9c5bcf089498779191b2ad5"
   },
-  "scope": "Prepared Linux references and installed-unit requirements only; native service/full-init/installer gates remain false."
+  "scope": "Prepared Linux references and installed-unit requirements only; native service/full-init/installer gates remain false.",
+  "native_fixture_continuation": {
+    "linux_reference": {
+      "linux_reference_pass": true,
+      "linux_reference_kernel": "6.8.0-117-generic",
+      "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
+      "linux_elf_sha256": "b652e3bfb97772d3aea338b6f6cb1d4719b71815a21d8c409fb038f71fd5313d",
+      "native_supervisor_sha256": "af7a91793f8a478550a95732bb3e787a82b15a2415ac6432d4425876a3fe4574",
+      "probe_source_sha256": "033ac09f2c9e7fcfc2565376292c1ec90c0905f0e1ceb8a38571660b1cada69b",
+      "included_probe_source_sha256": "d6e804c1aa2a38c7bdd59cfa7ec23b309bc24132dc0043110acabce3a17e8ad0",
+      "supervisor_source_sha256": "f148326ad53f9fa35c145b8c6391a55de6d43d848d436c1384d56be9bea61b76",
+      "reference_log_sha256": "fae7fa252bf7546a45e8f0abc968b3527d9c9231b17276674668618f80ca8352",
+      "native_runtime_pass": false,
+      "dbus_pass": false,
+      "full_init_boot_pass": false
+    },
+    "candidate_fixture": "sockets/service_probe.c",
+    "native_runtime_pass": false,
+    "scope": "The shared fixture extends the original stream contract; seqpacket, FIFO and full service boot remain separate gates."
+  }
 }

@@ -9,13 +9,17 @@ host or installed Arch root.
 
 `diagnose_vm.py` requires an audited matching live candidate, verifies source
 and artifact hashes, runs two independent domains and compares both reported
-boot IDs with native `kern.bootsessionuuid`. It also requires all nine native
+boot IDs with native `kern.bootsessionuuid`. It also requires all ten native
 resource counts to settle at zero. Linux-only preparation does not promote the
 native runtime gate.
 
-The pending runtime backend is in `mounts/runtime.inc`: the new procfs tree
-uses native boot-session identity and XNU's CSPRNG. Its compiled candidate is
-not yet boot-qualified. The complete service prerequisite packet is tracked in
+The runtime backend in `mounts/runtime.inc` uses native boot-session identity
+and XNU's CSPRNG. A72E176D passes this same ELF in two independent domains;
+both IDs match `kern.bootsessionuuid`, including remounts and UID 65534 reads.
+Static proc directories retain weak native vnode identities while inactive,
+so parent traversal survives after credentials change. Reclamation clears the
+weak cache, and unmount does not retain a use reference. This fixture is also
+included in the candidate's passing 35-group experimental regression run. The complete service prerequisite packet is tracked in
 [service_boot](../service_boot/README.md), so later service requirements are
 prepared together before another promotion attempt.
 

@@ -23,7 +23,7 @@ int rd_linux_socket_stream_connect(struct socket *client,struct socket *listener
   if(!c||!l||c->domain!=domain||l->domain!=domain)error=EACCES;
   else if(!pending)error=ENOMEM;
   else{
-   pending->ops=socketops;pending->ops.fo_close=rd_sock_close;pending->socket=accepted;pending->domain=domain;
+   pending->ops=socketops;pending->ops.fo_close=rd_sock_close;pending->ops.fo_ioctl=rd_sock_ioctl;pending->socket=accepted;pending->domain=domain;
    pending->own=l->own;pending->peer=cred;pending->peer_valid=true;
    unsigned bucket=rd_sock_hash(accepted);pending->next=rd_socks[bucket];rd_socks[bucket]=pending;os_atomic_inc(&rd_sock_live,relaxed);
    c->peer=l->own;c->peer_valid=true;pending=NULL;

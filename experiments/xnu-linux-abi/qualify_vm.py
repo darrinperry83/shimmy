@@ -41,6 +41,8 @@ CASES=[
  ('service-setup',['service_setup/diagnose_vm.py']),
  ('identity',['service_setup/diagnose_identity_vm.py']),
  ('procstat',['procstat/diagnose_vm.py']),
+ ('procidentity',['procidentity/diagnose_vm.py']),
+ ('service-primitives',['sockets/diagnose_streams_vm.py','--service']),
  ('pidfd',['pidfd/diagnose_vm.py']),
  ('console-bootstrap',['init/diagnose_console_bootstrap_vm.py']),
  ('systemd',['installer/diagnose_vm_root.py','--console']),
@@ -161,7 +163,7 @@ def qualify(args):
  # Descendants and native final releases may outlive the diagnostic leader.
  # Keep every observed count and require convergence within a bounded window;
  # never rerun a failed contract or hide a persistent live object.
- keys=('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live','kern.rdxnu_linux_mm_live','kern.rdxnu_linux_vfork_live','kern.rdxnu_pidfd_live','kern.rdxnu_fscontexts_live','kern.rdxnu_detached_mounts','kern.rdxnu_mount_cleanup_pending')
+ keys=('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live','kern.rdxnu_abstract_live','kern.rdxnu_linux_mm_live','kern.rdxnu_linux_vfork_live','kern.rdxnu_pidfd_live','kern.rdxnu_fscontexts_live','kern.rdxnu_detached_mounts','kern.rdxnu_mount_cleanup_pending')
  cleanup_start=time.monotonic();samples=[]
  while True:
   live={k:int(rpc('/usr/sbin/sysctl','-n',k)) for k in keys}

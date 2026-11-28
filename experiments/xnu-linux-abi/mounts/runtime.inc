@@ -4,6 +4,8 @@
 #include <sys/vnode_if.h>
 #include <sys/dirent.h>
 #include <sys/user.h>
+#include <uuid/uuid.h>
+extern uuid_string_t bootsessionuuid_string;
 int rd_linux_cpu_list(char *,size_t,bool);
 typedef int (*rd_rt_vop_fn)(void *);
 pid_t rd_linux_pid_public(proc_t,pid_t);
@@ -14,12 +16,14 @@ proc_t rd_linux_pid_resolve(proc_t,pid_t);
 enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_RT_STATUS,RD_RT_COMM,RD_RT_UID_MAP,RD_RT_GID_MAP,RD_RT_MOUNTS_LINK,
     RD_RT_MOUNTINFO,RD_RT_MOUNTS,RD_RT_FD_DIR,RD_RT_FD_LINK,RD_RT_CGROUP,RD_RT_CMDLINE,RD_RT_STAT,
+    RD_RT_SYS,RD_RT_KERNEL,RD_RT_RANDOM,RD_RT_BOOT_ID,RD_RT_UUID,
     RD_SYS_FS=100,RD_SYS_CGROUP,RD_SYS_DEVICES,RD_SYS_SYSTEM,RD_SYS_CPU,
     RD_SYS_ONLINE,RD_SYS_POSSIBLE,RD_SYS_PRESENT,RD_SYS_KERNEL,RD_SYS_DEV,
     RD_SYS_CHAR,RD_SYS_BLOCK,RD_SYS_CLASS,RD_SYS_BUS};
 #define RD_SYS_NODE_COUNT (RD_SYS_BUS-RD_SYS_FS+1)
+#define RD_RT_STATIC_COUNT (RD_SYS_NODE_COUNT+RD_RT_RANDOM-RD_RT_SYS+1)
 static LCK_GRP_DECLARE(rd_rt_nodes_group,"rd_linux_runtime_nodes");
-struct rd_rt_mount {lck_mtx_t nodes_lock;vnode_t sysnodes[RD_SYS_NODE_COUNT];uint32_t sysvid[RD_SYS_NODE_COUNT];mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;bool sysfs;struct timespec created;};
+struct rd_rt_mount {lck_mtx_t nodes_lock;vnode_t sysnodes[RD_RT_STATIC_COUNT];uint32_t sysvid[RD_RT_STATIC_COUNT];mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;bool sysfs;struct timespec created;};
 struct rd_rt_node {struct rd_rt_mount *fs;enum rd_rt_key key;pid_t pid;uint64_t unique,ino;enum vtype type;mode_t mode;int fd;};
 static const struct rd_sys_entry {enum rd_rt_key parent,key;const char *name;bool file;} rd_sys_entries[]={
     {RD_RT_ROOT,RD_SYS_FS,"fs",false},{RD_SYS_FS,RD_SYS_CGROUP,"cgroup",false},
@@ -29,6 +33,14 @@ static const struct rd_sys_entry {enum rd_rt_key parent,key;const char *name;boo
     {RD_RT_ROOT,RD_SYS_KERNEL,"kernel",false},{RD_RT_ROOT,RD_SYS_DEV,"dev",false},
     {RD_SYS_DEV,RD_SYS_CHAR,"char",false},{RD_SYS_DEV,RD_SYS_BLOCK,"block",false},
     {RD_RT_ROOT,RD_SYS_CLASS,"class",false},{RD_RT_ROOT,RD_SYS_BUS,"bus",false}};
+static const struct rd_sys_entry rd_proc_sys_entries[]={
+    {RD_RT_ROOT,RD_RT_SYS,"sys",false},{RD_RT_SYS,RD_RT_KERNEL,"kernel",false},
+    {RD_RT_KERNEL,RD_RT_RANDOM,"random",false},{RD_RT_RANDOM,RD_RT_BOOT_ID,"boot_id",true},
+    {RD_RT_RANDOM,RD_RT_UUID,"uuid",true}};
+static bool rd_rt_static_node(struct rd_rt_mount *fs,enum rd_rt_key key)
+{return fs->sysfs?(key>=RD_SYS_FS&&key<=RD_SYS_BUS):(key>=RD_RT_SYS&&key<=RD_RT_RANDOM);}
+static unsigned rd_rt_static_slot(struct rd_rt_mount *fs,enum rd_rt_key key)
+{return fs->sysfs?(unsigned)(key-RD_SYS_FS):RD_SYS_NODE_COUNT+(unsigned)(key-RD_RT_SYS);}
 static int (**rd_rt_vnode_ops)(void *);
 static int rd_rt_node_get(struct rd_rt_mount *,enum rd_rt_key,pid_t,uint64_t,vnode_t,struct componentname *,vnode_t *);
 static int rd_rt_access(struct rd_rt_mount *fs,vfs_context_t ctx)
@@ -55,22 +67,22 @@ static int rd_rt_open(struct vnop_open_args *ap)
 {
     struct rd_rt_node *node=vnode_fsnode(ap->a_vp);
     int error=rd_rt_access(node->fs,ap->a_context);if(error)return error;
-    return (ap->a_mode&FWRITE)?EPERM:0;
+    return (ap->a_mode&FWRITE)?((node->key==RD_RT_BOOT_ID||node->key==RD_RT_UUID)?EACCES:EPERM):0;
 }
 static int rd_rt_reclaim(struct vnop_reclaim_args *ap)
 {
     struct rd_rt_node *node=vnode_fsnode(ap->a_vp);
-    if(node->fs->sysfs&&node->key>=RD_SYS_FS&&node->key<=RD_SYS_BUS){
-        struct rd_rt_mount *fs=node->fs;unsigned slot=(unsigned)(node->key-RD_SYS_FS);
+    if(rd_rt_static_node(node->fs,node->key)){
+        struct rd_rt_mount *fs=node->fs;unsigned slot=rd_rt_static_slot(node->fs,node->key);
         lck_mtx_lock(&fs->nodes_lock);if(fs->sysnodes[slot]==ap->a_vp)fs->sysnodes[slot]=NULLVP;lck_mtx_unlock(&fs->nodes_lock);
     }
     vnode_clearfsnode(ap->a_vp);kfree_type(struct rd_rt_node,node);return 0;
 }
 static int rd_rt_inactive(struct vnop_inactive_args *ap)
-{/* Static sysfs identities remain discoverable while inactive. Native vnode
+{/* Static sysfs and proc directories remain discoverable while inactive. Native vnode
    * reclamation removes weak entries; no use reference can pin an unmount. */
  struct rd_rt_node *node=vnode_fsnode(ap->a_vp);
- if(!vnode_isvroot(ap->a_vp)&&!node->fs->sysfs)vnode_recycle(ap->a_vp);return 0;}
+ if(!vnode_isvroot(ap->a_vp)&&!rd_rt_static_node(node->fs,node->key))vnode_recycle(ap->a_vp);return 0;}
 static int rd_rt_getattr(struct vnop_getattr_args *ap)
 {
     struct rd_rt_node *node=vnode_fsnode(ap->a_vp);struct vnode_attr *va=ap->a_vap;
@@ -123,6 +135,8 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
     if(rd_rt_name(ap->a_cnp,"..")){
         enum rd_rt_key key=parent->key==RD_RT_PROCESS?RD_RT_ROOT:RD_RT_PROCESS;
         if(parent->key==RD_RT_ROOT)key=RD_RT_ROOT;
+        for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++)
+            if(rd_proc_sys_entries[i].key==parent->key){key=rd_proc_sys_entries[i].parent;break;}
         return rd_rt_node_get(parent->fs,key,key==RD_RT_ROOT?0:parent->pid,key==RD_RT_ROOT?0:parent->unique,NULLVP,NULL,ap->a_vpp);
     }
     enum rd_rt_key key=0;pid_t pid=parent->pid;uint64_t unique=parent->unique;
@@ -131,6 +145,7 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
         else if(rd_rt_name(ap->a_cnp,"cmdline"))key=RD_RT_CMDLINE;
         else if(rd_rt_name(ap->a_cnp,"filesystems"))key=RD_RT_FILESYSTEMS;
         else if(rd_rt_name(ap->a_cnp,"mounts"))key=RD_RT_MOUNTS_LINK;
+        else if(rd_rt_name(ap->a_cnp,"sys"))key=RD_RT_SYS;
         else{
             uint64_t number=0;
             for(unsigned i=0;i<ap->a_cnp->cn_namelen;i++){unsigned d=ap->a_cnp->cn_nameptr[i]-'0';if(d>9||number>(INT32_MAX-d)/10)return ENOENT;number=number*10+d;}
@@ -138,6 +153,9 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
             proc_t p=rd_linux_pid_resolve(vfs_context_proc(ctx),(pid_t)number);if(!p)return ENOENT;
             pid=(pid_t)number;unique=proc_uniqueid(p);proc_rele(p);key=RD_RT_PROCESS;
         }
+    }else if(parent->key==RD_RT_SYS||parent->key==RD_RT_KERNEL||parent->key==RD_RT_RANDOM){
+        for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++)
+            if(rd_proc_sys_entries[i].parent==parent->key&&rd_rt_name(ap->a_cnp,rd_proc_sys_entries[i].name)){key=rd_proc_sys_entries[i].key;break;}
     }else if(parent->key==RD_RT_PROCESS){
         if(rd_rt_name(ap->a_cnp,"status"))key=RD_RT_STATUS;
         else if(rd_rt_name(ap->a_cnp,"stat"))key=RD_RT_STAT;
@@ -264,6 +282,8 @@ static int rd_rt_readdir(struct vnop_readdir_args *ap)
     if(offset<1){error=rd_rt_dirent(ap->a_uio,".",node->ino,DT_DIR,1,&count);if(error)goto done;}
     uint64_t parent_ino=RD_RT_ROOT;
     if(node->key==RD_RT_FD_DIR)parent_ino=(node->unique<<8)|RD_RT_PROCESS;
+    if(!node->fs->sysfs)for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++)
+        if(rd_proc_sys_entries[i].key==node->key){parent_ino=rd_proc_sys_entries[i].parent;break;}
     if(node->fs->sysfs)for(unsigned i=0;i<sizeof(rd_sys_entries)/sizeof(rd_sys_entries[0]);i++)
         if(rd_sys_entries[i].key==node->key){parent_ino=rd_sys_entries[i].parent;break;}
     if(offset<2){error=rd_rt_dirent(ap->a_uio,"..",parent_ino,DT_DIR,2,&count);if(error)goto done;}
@@ -275,11 +295,19 @@ static int rd_rt_readdir(struct vnop_readdir_args *ap)
         }
         if(ap->a_eofflag)*ap->a_eofflag=1;goto done;
     }
+    if(node->key==RD_RT_SYS||node->key==RD_RT_KERNEL||node->key==RD_RT_RANDOM){
+        for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++){
+            const struct rd_sys_entry *entry=&rd_proc_sys_entries[i];
+            if(entry->parent==node->key&&offset<i+3){error=rd_rt_dirent(ap->a_uio,entry->name,entry->key,entry->file?DT_REG:DT_DIR,i+3,&count);if(error)goto done;}
+        }
+        if(ap->a_eofflag)*ap->a_eofflag=1;goto done;
+    }
     if(node->key==RD_RT_ROOT){
         if(offset<3){error=rd_rt_dirent(ap->a_uio,"self",RD_RT_SELF,DT_LNK,3,&count);if(error)goto done;}
         if(offset<4){error=rd_rt_dirent(ap->a_uio,"filesystems",RD_RT_FILESYSTEMS,DT_REG,4,&count);if(error)goto done;}
         if(offset<5){error=rd_rt_dirent(ap->a_uio,"mounts",RD_RT_MOUNTS_LINK,DT_LNK,5,&count);if(error)goto done;}
         if(offset<6){error=rd_rt_dirent(ap->a_uio,"cmdline",RD_RT_CMDLINE,DT_REG,6,&count);if(error)goto done;}
+        if(offset<7){error=rd_rt_dirent(ap->a_uio,"sys",RD_RT_SYS,DT_DIR,7,&count);if(error)goto done;}
         if(offset>(uint64_t)INT32_MAX+16){if(ap->a_eofflag)*ap->a_eofflag=1;goto done;}
         size_t capacity=MIN((size_t)uio_resid(ap->a_uio)/24,(size_t)4096);
         if(!capacity){error=ERANGE;goto done;}
@@ -318,7 +346,16 @@ static int rd_rt_read(struct vnop_read_args *ap)
         else error=rd_mount_report_read(ap->a_uio,ctx,node->key==RD_RT_MOUNTINFO);
         goto done;
     }
-    if(node->key==RD_SYS_ONLINE||node->key==RD_SYS_POSSIBLE||node->key==RD_SYS_PRESENT){
+    if(node->key==RD_RT_BOOT_ID||node->key==RD_RT_UUID){
+        /* The native boot identity is shared by every domain/mount. Random
+         * UUID reads use XNU's CSPRNG and UUID flags, never a host-side file.
+         * Generate on each read, matching Linux's proc_do_uuid even at a
+         * nonzero offset; the regular proc offset logic below supplies EOF. */
+        uuid_t value;
+        if(node->key==RD_RT_BOOT_ID){if(uuid_parse(bootsessionuuid_string,value)){error=EIO;goto done;}}
+        else uuid_generate_random(value);
+        uuid_unparse_lower(value,text);text[36]='\n';length=37;
+    }else if(node->key==RD_SYS_ONLINE||node->key==RD_SYS_POSSIBLE||node->key==RD_SYS_PRESENT){
         length=rd_linux_cpu_list(text,4096,node->key==RD_SYS_ONLINE);
         if(length<0){error=EOVERFLOW;goto done;}
     }else if(node->key==RD_RT_FILESYSTEMS)length=snprintf(text,4096,"nodev\tproc\nnodev\ttmpfs\nnodev\tsysfs\nnodev\tcgroup2\n");
@@ -349,8 +386,8 @@ done:
 static int rd_rt_node_get(struct rd_rt_mount *fs,enum rd_rt_key key,pid_t pid,uint64_t unique,vnode_t parent,struct componentname *cn,vnode_t *out)
 {
     if(key==RD_RT_ROOT&&fs->root){int error=vnode_getwithref(fs->root);if(!error)*out=fs->root;return error;}
-    bool cached=fs->sysfs&&key>=RD_SYS_FS&&key<=RD_SYS_BUS;
-    unsigned slot=cached?(unsigned)(key-RD_SYS_FS):0;
+    bool cached=rd_rt_static_node(fs,key);
+    unsigned slot=cached?rd_rt_static_slot(fs,key):0;
 retry:
     if(cached){
         lck_mtx_lock(&fs->nodes_lock);vnode_t vp=fs->sysnodes[slot];uint32_t vid=fs->sysvid[slot];lck_mtx_unlock(&fs->nodes_lock);
@@ -366,6 +403,8 @@ retry:
     struct rd_rt_node *node=kalloc_type(struct rd_rt_node,Z_WAITOK|Z_ZERO);if(!node)return ENOMEM;
     node->fs=fs;node->key=key;node->pid=pid;node->unique=unique;node->ino=(unique<<8)|key;
     node->type=(key==RD_RT_ROOT||key==RD_RT_PROCESS||key==RD_RT_FD_DIR)?VDIR:(key==RD_RT_SELF||key==RD_RT_MOUNTS_LINK||key==RD_RT_FD_LINK)?VLNK:VREG;
+    if(!fs->sysfs)for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++)
+        if(rd_proc_sys_entries[i].key==key){node->type=rd_proc_sys_entries[i].file?VREG:VDIR;break;}
     if(fs->sysfs)for(unsigned i=0;i<sizeof(rd_sys_entries)/sizeof(rd_sys_entries[0]);i++)
         if(rd_sys_entries[i].key==key){node->type=(key==RD_SYS_ONLINE||key==RD_SYS_POSSIBLE||key==RD_SYS_PRESENT)?VREG:VDIR;break;}
     node->mode=node->type==VDIR?0555:node->type==VLNK?0777:0444;

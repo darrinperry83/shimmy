@@ -6,55 +6,69 @@
   "contracts": [
     {
       "id": "boot-identity",
-      "state": "implemented_unqualified",
+      "state": "native_fixture_pass",
       "required_by": [
         "dbus-broker.service",
         "systemd-logind.service"
       ],
       "reference_fixture": "procidentity/probe.c",
-      "native_requirement": "Native boot-session UUID plus native random UUID reads; compare mounts/domains and actual native sysctl."
+      "native_requirement": "Native boot-session UUID plus native random UUID reads; compare mounts/domains and actual native sysctl.",
+      "native_evidence": "../sockets/service-evidence.json",
+      "qualification_note": "Prepared subset passes identical Linux/XNU ELF and 33 default/35 experimental groups; consult evidence for unsupported combinations and the retained initial nonroot connect failure."
     },
     {
       "id": "abstract-unix",
-      "state": "missing",
+      "state": "native_fixture_pass",
       "required_by": [
         "systemctl",
         "dbus-broker.service",
         "systemd-logind.service"
       ],
       "reference_fixture": "service_boot/ipc_probe.c",
-      "native_requirement": "Opaque names, uniqueness, close lifetime and native Unix listen/accept/connect queues in the owning domain."
+      "native_requirement": "Opaque names, uniqueness, close lifetime and native Unix listen/accept/connect queues in the owning domain.",
+      "candidate_fixture": "sockets/service_probe.c",
+      "qualification_note": "Prepared subset passes identical Linux/XNU ELF and 33 default/35 experimental groups; consult evidence for unsupported combinations and the retained initial nonroot connect failure.",
+      "native_evidence": "../sockets/service-evidence.json"
     },
     {
       "id": "stream-send-credentials",
-      "state": "missing",
+      "state": "native_fixture_pass",
       "required_by": [
         "systemd-journald.socket",
         "systemd-journald.service"
       ],
       "reference_fixture": "service_boot/ipc_probe.c",
-      "native_requirement": "Native send-time identity in control messages; immutable peer snapshots remain separate."
+      "native_requirement": "Native send-time identity in control messages; immutable peer snapshots remain separate.",
+      "candidate_fixture": "sockets/service_probe.c",
+      "qualification_note": "Prepared subset passes identical Linux/XNU ELF and 33 default/35 experimental groups; consult evidence for unsupported combinations and the retained initial nonroot connect failure.",
+      "native_evidence": "../sockets/service-evidence.json"
     },
     {
       "id": "pidfd-rights-stream-datagram",
-      "state": "missing",
+      "state": "native_fixture_pass",
       "required_by": [
         "systemd-userdbd.service",
         "systemd-logind.service",
         "systemd notify handoff"
       ],
       "reference_fixture": "service_boot/ipc_probe.c",
-      "native_requirement": "Native process references and fileglob/Unix GC survive transfer, original close, target exit and signal authorization."
+      "native_requirement": "Native process references and fileglob/Unix GC survive transfer, original close, target exit and signal authorization.",
+      "candidate_fixture": "sockets/service_probe.c",
+      "qualification_note": "Prepared subset passes identical Linux/XNU ELF and 33 default/35 experimental groups; consult evidence for unsupported combinations and the retained initial nonroot connect failure.",
+      "native_evidence": "../sockets/service-evidence.json"
     },
     {
       "id": "unix-queue-rdhup",
-      "state": "missing",
+      "state": "native_fixture_pass",
       "required_by": [
         "dbus-broker.service",
         "systemd-journald.service"
       ],
       "reference_fixture": "service_boot/ipc_probe.c",
-      "native_requirement": "Actual queue state and native half-close readiness; never acknowledge an empty queue while bytes remain."
+      "native_requirement": "Actual queue state and native half-close readiness; never acknowledge an empty queue while bytes remain.",
+      "candidate_fixture": "sockets/service_probe.c",
+      "qualification_note": "Prepared subset passes identical Linux/XNU ELF and 33 default/35 experimental groups; consult evidence for unsupported combinations and the retained initial nonroot connect failure.",
+      "native_evidence": "../sockets/service-evidence.json"
     },
     {
       "id": "mount-publication-notification",
@@ -151,5 +165,6 @@
       "native_requirement": "Native VFS create/rename/unlink notifications with names, cookies and lifetime."
     }
   ],
-  "native_full_init_ready": false
+  "native_full_init_ready": false,
+  "candidate_kernel_uuid": "A72E176D-DE9A-3410-81B7-A5DDA68410FC"
 }

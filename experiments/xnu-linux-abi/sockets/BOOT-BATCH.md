@@ -67,3 +67,50 @@ to discover a listener, native credential checks remain authoritative, and
 descriptor flags can be set before publication. Native unsupported boundaries
 (seqpacket, abstract names, nontransferable file types and unimplemented
 capabilities) must remain explicit until independently implemented and tested.
+
+## Prepared IPC continuation
+
+The installed 262.2-1 unit catalogue and the pinned Linux service fixtures are
+in `../service_boot/`. The additional `service_probe.c` is a shared freestanding
+AArch64 ELF: it repeats the qualified stream suite, checks all 108 abstract name
+bytes (including embedded NUL), protocol-scoped collisions and close/rebind,
+checks send-time credentials separately from connection credentials, transfers
+real pidfds through streams and datagrams, and checks queue queries and RDHUP.
+The same binary runs as root and UID 65534. The complete glibc fixture also
+requires seqpacket and named-FIFO events; those gates remain separate.
+
+The candidate maps abstract names to native Unix PCBs under `unp_connect_lock`.
+Lookup takes the native socket reference before dropping that lock, and native
+detach removes the binding before freeing the PCB. There is no filesystem entry,
+extra socket reference, private accept queue, or fd-number mailbox. Keys include
+the personality domain, protocol and exact address length. Native socket and
+fileglob lifetimes own ancillary rights and transferred pidfds.
+
+Run `python3 sockets/verify_streams.py --service` first, then
+`python3 sockets/diagnose_streams_vm.py --service` on the audited candidate.
+`kern.rdxnu_abstract_live` joins the cleanup counters. A compile or Linux
+reference is not a native runtime pass. Abstract autobind, seqpacket, FIFO epoll,
+SCM_RIGHTS with MSG_PEEK and generic sandbox/capability/OOM enforcement remain
+unqualified. Full init and a broker exchange are still separate promotion gates.
+
+A72E176D passes the native prepared subset, 33 default and 35 experimental
+regression groups, including original systemd login/restart and zero final
+counts for all ten tracked resources. Proc boot/random IDs also pass in two
+independent domains against the actual native boot UUID. The first candidate,
+93665078, failed the native unnamed-address expectation and nonroot proc
+parent traversal; native fixes preserve the Linux unnamed address length and
+weak static proc-directory identities. Its failures remain archived.
+
+The first A72E176D full transport run passed root and failed one nonroot
+abstract connect. Its precise return was not captured. The error-capturing
+shared fixture subsequently passed twelve root/nonroot pairs and both full
+matrices; retain the unexplained first failure, do not claim it disproven.
+Two regression runs also retained stale boundary assertions (abstract bind and
+blanket datagram-control rejection); the updated fixture checks the newly
+supported operation and a well-formed unsupported explicit credential message.
+
+Original dbus-broker progresses through PrivateTmp setup and forks, then fails
+206/OOM_ADJUST. The visible root shell works without WindowServer. systemctl
+passes abstract source bind and reaches accept, but PID 1 cannot attach the
+new connection to its event loop (EOPNOTSUPP); no successful private-bus reply
+is claimed. See `service-evidence.json` for exact candidate and test evidence.

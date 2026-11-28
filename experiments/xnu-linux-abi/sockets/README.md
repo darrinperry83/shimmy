@@ -63,9 +63,31 @@ suppress Darwin's peer-close reset so an empty nonblocking receive remains
 EAGAIN; a native supervisor control requires Darwin's ECONNRESET to remain intact.
 `kern.rdxnu_socket_live` must return to zero after cleanup.
 
-This does not qualify seqpacket sockets, abstract names, stream SO_PASSCRED,
-SCM_RIGHTS with MSG_PEEK or nontransferable native descriptor types,
+The original datagram fixture alone does not qualify the continuation below.
+Seqpacket sockets, SCM_RIGHTS with MSG_PEEK or nontransferable native descriptor types,
 explicit credential messages, Internet/netlink transports, full Linux
 socket-buffer sizing, MSG_TRUNC input semantics, concurrent option changes,
 queue exhaustion or the full socket/networking ABI. Native pathname capacity
 is smaller than Linux's maximum; overlong addresses are rejected.
+
+
+The prepared continuation is `service_probe.c`, run with
+`python3 sockets/verify_streams.py --service` and then
+`python3 sockets/diagnose_streams_vm.py --service`. A72E176D passes exact
+108-byte abstract addresses, stream socketpair send-time credentials, pidfd
+transfer over both Unix transports, queue lengths and half-close readiness.
+The unchanged raw ELF passes root and UID 65534 on Linux and XNU. The candidate
+also passes 33 default and 35 experimental groups; all ten final resource
+counts are zero. The visible original systemd login shell accepts commands
+with WindowServer absent.
+
+[service-evidence.json](service-evidence.json) records the scoped proof and
+retained failures. One initial nonroot abstract connect failure remains
+unexplained despite twelve later passing pairs and both complete matrices.
+Abstract autobind, seqpacket/FIFO behavior, explicit credential sends, rights
+with MSG_PEEK, listener credential-option inheritance and RDHUP-only ONESHOT
+need further work/qualification. A systemctl connection now reaches native
+accept, but PID 1 fails event-loop attachment with EOPNOTSUPP, so its private
+D-Bus exchange remains unqualified. Original dbus-broker now reaches child
+setup and fails OOM_ADJUST. Full init, networking and installation remain
+separate gates.

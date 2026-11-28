@@ -1,7 +1,7 @@
 /* Included at the end of kern_event.c: native kqueue owns subscriptions/waits. */
 #define RD_EP_BATCH 32
 struct rd_ep_event { uint32_t events,pad;uint64_t data; };
-struct rd_ep_slot { int fd;bool used,armed;uint32_t events,generation;uint64_t data; };
+struct rd_ep_slot { int fd;bool used,armed,socket;uint32_t events,generation;uint64_t data; };
 struct rd_epoll {
     struct rd_epoll *next;struct proc *owner;struct kqueue *queue;
     lck_mtx_t operation;unsigned cursor;uint32_t serial;
@@ -138,13 +138,14 @@ int rd_linux_epoll_ctl(struct proc *p,int epfd,int op,int fd,user_addr_t address
     struct rd_epoll *e=fp_get_data(fp);lck_mtx_lock(&e->operation);
     if(e->owner!=p||!e->queue){error=ENOTSUP;goto out;}
     struct fileproc *target;error=fp_lookup(p,fd,&target,0);if(error)goto out;
+    bool is_socket=FILEGLOB_DTYPE(target->fp_glob)==DTYPE_SOCKET;
     if(target->fp_glob==fp->fp_glob)error=EINVAL;
     else if(FILEGLOB_DTYPE(target->fp_glob)==DTYPE_VNODE)error=EPERM;
     else if(FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_EVENTFD&&
             FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_TIMERFD&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_SIGNALFD)error=ENOTSUP;
     fp_drop(p,fd,target,0);if(error)goto out;
     struct rd_ep_event event={0};if(op!=2&&copyin(address,&event,sizeof(event))){error=EFAULT;goto out;}
-    if(op!=2&&((event.events&~0x4000001dU)||!(event.events&5))){error=ENOTSUP;goto out;}
+    if(op!=2&&((event.events&~0x4000201dU)||!(event.events&0x2005))){error=ENOTSUP;goto out;}
     int slot=-1,free_slot=-1;struct rd_ep_slot old={0};
     lck_spin_lock(&rd_ep_registry_lock);
     for(unsigned i=0;i<e->capacity;i++){
@@ -161,19 +162,19 @@ int rd_linux_epoll_ctl(struct proc *p,int epfd,int op,int fd,user_addr_t address
     uint32_t generation=++e->serial;if(!generation)generation=++e->serial;
     uint64_t token=((uint64_t)generation<<32)|(unsigned)(slot+1);
     uint32_t wanted=op==2?0:event.events;
-    if(wanted&1)error=rd_ep_change(e,fd,EVFILT_READ,EV_ADD|EV_ENABLE,token);
+    if(wanted&0x2001)error=rd_ep_change(e,fd,EVFILT_READ,EV_ADD|EV_ENABLE,token);
     if(!error&&(wanted&4))error=rd_ep_change(e,fd,EVFILT_WRITE,EV_ADD|EV_ENABLE,token);
     if(error){
         if(!old.used){(void)rd_ep_change(e,fd,EVFILT_READ,EV_DELETE,0);(void)rd_ep_change(e,fd,EVFILT_WRITE,EV_DELETE,0);}
         else{uint64_t prior=((uint64_t)old.generation<<32)|(unsigned)(slot+1);
-            if(old.events&1)(void)rd_ep_change(e,fd,EVFILT_READ,EV_ADD|(old.armed?EV_ENABLE:EV_DISABLE),prior);else(void)rd_ep_change(e,fd,EVFILT_READ,EV_DELETE,0);
+            if(old.events&0x2001)(void)rd_ep_change(e,fd,EVFILT_READ,EV_ADD|(old.armed?EV_ENABLE:EV_DISABLE),prior);else(void)rd_ep_change(e,fd,EVFILT_READ,EV_DELETE,0);
             if(old.events&4)(void)rd_ep_change(e,fd,EVFILT_WRITE,EV_ADD|(old.armed?EV_ENABLE:EV_DISABLE),prior);else(void)rd_ep_change(e,fd,EVFILT_WRITE,EV_DELETE,0);}
         goto out;
     }
-    if(!(wanted&1)&&old.used&&(old.events&1))(void)rd_ep_change(e,fd,EVFILT_READ,EV_DELETE,0);
+    if(!(wanted&0x2001)&&old.used&&(old.events&0x2001))(void)rd_ep_change(e,fd,EVFILT_READ,EV_DELETE,0);
     if(!(wanted&4)&&old.used&&(old.events&4))(void)rd_ep_change(e,fd,EVFILT_WRITE,EV_DELETE,0);
     lck_spin_lock(&rd_ep_registry_lock);
-    e->slots[slot]=(struct rd_ep_slot){.fd=fd,.used=op!=2,.armed=op!=2,.events=wanted,.generation=generation,.data=event.data};
+    e->slots[slot]=(struct rd_ep_slot){.fd=fd,.used=op!=2,.armed=op!=2,.socket=is_socket,.events=wanted,.generation=generation,.data=event.data};
     lck_spin_unlock(&rd_ep_registry_lock);
 out:lck_mtx_unlock(&e->operation);fp_drop(p,epfd,fp,0);return error;
 }
@@ -185,7 +186,16 @@ static int rd_ep_callback(struct kevent_qos_s *kev,kevent_ctx_t ctx)
     struct rd_ep_slot *s=&scan->slots[index];if(!s->used||!s->armed||s->generation!=(uint32_t)(kev->udata>>32))return 0;
     uint32_t bits=0;
     if(kev->flags&EV_ERROR)bits|=8;
-    if(kev->flags&EV_EOF){bits|=kev->filter==EVFILT_WRITE?8:16;
+    if(s->socket){
+        struct fileproc *fp=NULL;int error=fp_get_ftype(current_proc(),s->fd,DTYPE_SOCKET,ENOTSOCK,&fp);
+        if(!error){struct socket *so=fp_get_data(fp);socket_lock(so,1);
+            if(so->so_error)bits|=8;
+            if(so->so_state&SS_CANTRCVMORE)bits|=0x2001;
+            if((so->so_state&(SS_CANTRCVMORE|SS_CANTSENDMORE))==(SS_CANTRCVMORE|SS_CANTSENDMORE))bits|=16;
+            socket_unlock(so,1);fp_drop(current_proc(),s->fd,fp,0);
+        }
+        if(!(kev->flags&EV_EOF))bits|=kev->filter==EVFILT_READ?1:4;
+    }else if(kev->flags&EV_EOF){bits|=kev->filter==EVFILT_WRITE?8:16;
         if(kev->filter==EVFILT_READ&&kev->data>0)bits|=1;
     }else bits|=kev->filter==EVFILT_READ?1:4;
     bits&=s->events|24;

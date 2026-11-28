@@ -44,12 +44,32 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
  native=native.replace('static int rd_sock_receive(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_receive(')
  edits[p]=(before,(s+'\n'+native).encode())
  p,before,s=read('bsd/kern/uipc_usrreq.c')
- s=replace_once(s,'static int\nuipc_send(', 'int rd_linux_socket_listen_cred(struct socket *,proc_t);\nint rd_linux_socket_stream_connect(struct socket *,struct socket *,struct socket *,proc_t);\nvoid rd_linux_socket_pending_detach(struct socket *);\nbool rd_linux_socket_peer_reset(struct socket *,int);\nint rd_linux_socket_credentials(struct socket *,proc_t,struct mbuf **);\nstatic int\nuipc_send(')
+ s=replace_once(s,'static int\nuipc_accept(', 'bool rd_linux_socket_domain(struct socket *,uint64_t *);\nstatic struct sockaddr rd_linux_sun_noname={.sa_len=2,.sa_family=AF_UNIX};\nstatic int\nuipc_accept(')
+ s=s.replace('*nam = dup_sockaddr(SA(&sun_noname), 1);','uint64_t rd_domain=0;\n\t\t*nam = dup_sockaddr(rd_linux_socket_domain(so,&rd_domain)?&rd_linux_sun_noname:SA(&sun_noname), 1);')
+ s=replace_once(s,'\t\t\tfrom = &sun_noname;', '\t\t\tuint64_t rd_domain=0;from=rd_linux_socket_domain(so,&rd_domain)?&rd_linux_sun_noname:&sun_noname;')
+ s=replace_once(s,'\tif (unp == 0 || unp->unp_vnode == 0) {', '    uint64_t rd_domain=0;\n\tif (unp == 0 || (unp->unp_vnode == 0 && !(unp->unp_addr && unp->unp_addr->sun_len>2 && !unp->unp_addr->sun_path[0] && rd_linux_socket_domain(so,&rd_domain)))) {')
+ s=replace_once(s,'static int\nuipc_send(', 'int rd_linux_socket_listen_cred(struct socket *,proc_t);\nint rd_linux_socket_stream_connect(struct socket *,struct socket *,struct socket *,proc_t);\nvoid rd_linux_socket_pending_detach(struct socket *);\nbool rd_linux_socket_peer_reset(struct socket *,int);\nint rd_linux_socket_credentials(struct socket *,struct socket *,proc_t,struct mbuf **);\nstatic int\nuipc_send(')
  anchor='\t\tif (sbappendaddr(&so2->so_rcv, from, m, control, &error)) {'
- s=replace_once(s,anchor,'''        error=rd_linux_socket_credentials(so2,p,&control);
+ s=replace_once(s,anchor,'''        error=rd_linux_socket_credentials(so2,so,p,&control);
         if(error){if(so!=so2)socket_unlock(so2,1);if(nam)unp_disconnect(unp);break;}
 '''+anchor)
+ s=replace_once(s,'\t\tdidreceive = control ?', '        error=rd_linux_socket_credentials(so2,so,p,&control);\n        if(error){if(so!=so2)socket_unlock(so2,1);break;}\n\t\tdidreceive = control ?')
  s=replace_once(s,'\tso->so_error = (u_short)errno;', '\tif(!rd_linux_socket_peer_reset(so,errno))so->so_error = (u_short)errno;')
+ # Abstract names reuse the native listener reference and connect2 path.
+ s=replace_once(s,'static void\nunp_detach(', (HERE/'sockets/abstract.inc').read_text()+'\nstatic void\nunp_detach(')
+ s=replace_once(s,'\tint so_locked = 1;', '\tif(unp->unp_addr&&rd_abstract_address(SA(unp->unp_addr)))rd_abstract_detach(unp->unp_socket);\n\tint so_locked = 1;')
+ start=s.index('static int\nunp_bind(');end=s.index('static int\nunp_connect(',start)
+ bind=s[start:end]
+ bind=replace_once(bind,'\t/*\n\t * Check if the socket is already bound to an address\n\t */\n\tif (unp->unp_vnode != NULL) {', '    uint64_t rd_domain=0;bool rd_owned=rd_linux_socket_domain(so,&rd_domain);\n    if(rd_owned&&rd_abstract_address(nam))return rd_abstract_bind(so,nam,rd_domain);\n    if (unp->unp_vnode != NULL || (rd_owned&&unp->unp_addr)) {')
+ bind=bind.replace('\tif (unp->unp_vnode != NULL) {','\tif (unp->unp_vnode != NULL || (rd_owned&&unp->unp_addr)) {')
+ s=s[:start]+bind+s[end:]
+ start=s.index('static int\nunp_connect(');end=s.index('\nint\nunp_connect2(',start)
+ connect=s[start:end]
+ connect=replace_once(connect,'\tstruct vnode *vp;', '\tstruct vnode *vp = NULL;')
+ connect=replace_once(connect,'\tchar *path = UNP_FORGE_PATH(soun, len);', '    if(rd_abstract_address(nam)){\n        uint64_t domain=0;if(!rd_linux_socket_domain(so,&domain))return EAFNOSUPPORT;\n        socket_unlock(so,0);lck_mtx_lock(&unp_connect_lock);\n        struct rd_abstract *entry=rd_abstract_find(domain,so->so_type,nam);\n        if(!entry){lck_mtx_unlock(&unp_connect_lock);socket_lock(so,0);return ECONNREFUSED;}\n        so2=entry->socket;socket_lock(so2,1);lck_mtx_unlock(&unp_connect_lock);\n        goto rd_have_listener;\n    }\n\tchar *path = UNP_FORGE_PATH(soun, len);')
+ connect=replace_once(connect,'\tif (so2->so_pcb == NULL) {','rd_have_listener:\n\tif (so2->so_pcb == NULL) {')
+ connect=replace_once(connect,'\tvnode_put(vp);','\tif(vp)vnode_put(vp);')
+ s=s[:start]+connect+s[end:]
  s=replace_once(s,'static int\nunp_listen(', 'int rd_linux_socket_listen_cred(struct socket *,proc_t);\nint rd_linux_socket_stream_connect(struct socket *,struct socket *,struct socket *,proc_t);\nvoid rd_linux_socket_pending_detach(struct socket *);\nstatic int\nunp_listen(')
  s=replace_once(s,'\tunp->unp_flags |= UNP_HAVEPCCACHED;\n\treturn 0;', '\tunp->unp_flags |= UNP_HAVEPCCACHED;\n\treturn rd_linux_socket_listen_cred(unp->unp_socket,p);')
  s=replace_once(s,'\tint so_locked = 1;', '\trd_linux_socket_pending_detach(unp->unp_socket);\n\tint so_locked = 1;')
@@ -65,6 +85,9 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
 \t\t/* Hold the reference on listening socket until the end */''')
  s=replace_once(s,'int\nunp_externalize(', 'bool rd_linux_socket_recv_cloexec(void);\nint\nunp_externalize(')
  s=replace_once(s,'\t\tfp->fp_glob = rp[i];', '\t\tfp->fp_glob = rp[i];\n\t\tif(rd_linux_socket_recv_cloexec())fp->fp_flags|=FP_CLOEXEC;')
+ edits[p]=(before,s.encode())
+ p,before,s=read('bsd/kern/kern_descrip.c')
+ s=replace_once(s,'\tcase DTYPE_NETPOLICY:\n\t\treturn (fg->fg_lflags & FG_CONFINED) == 0;', '\tcase DTYPE_NETPOLICY:\n\tcase DTYPE_RDXNU_PIDFD:\n\t\treturn (fg->fg_lflags & FG_CONFINED) == 0;')
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/kern/kern_event.c')
  s=replace_once(s,'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY)error=ENOTSUP;', 'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_SOCKET)error=ENOTSUP;')

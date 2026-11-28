@@ -68,8 +68,9 @@ static int main_probe(void)
 #ifdef RD_SOCKET_CONSTRAINTS
  CHECK(S(198,2,2,0,0,0,0)==-97&&S(198,1,5,0,0,0,0)==-93);
  long limited=S(198,1,2,0,0,0,0);CHECK(limited>=0);struct addr abstract={1,""};
- CHECK(S(200,limited,&abstract,8,0,0,0)==-95);
- struct msg rights={0,0,0,parts,1,&control,sizeof(control),0,0};CHECK(S(211,limited,&rights,0,0,0,0)==-95);
+ CHECK(S(200,limited,&abstract,8,0,0,0)==0);
+ control.length=28;control.level=1;control.type=2;
+ struct msg explicit_credentials={0,0,0,parts,1,&control,sizeof(control),0,0};CHECK(S(211,limited,&explicit_credentials,0,0,0,0)==-95);
  CHECK(S(57,limited,0,0,0,0,0)==0);static const char bound[]="XNU_SOCKET_BOUNDARIES_PASS\n";S(64,1,bound,sizeof(bound)-1,0,0,0);
 #endif
  static const char pass[]="LINUX_UNIX_DATAGRAM_CORE_PASS\n";CHECK(S(64,1,pass,sizeof(pass)-1,0,0,0)==sizeof(pass)-1);return 0;
