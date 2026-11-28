@@ -198,12 +198,92 @@ static int route_probe(void)
     return 0;
 }
 
+static int seqpacket_probe(void)
+{
+    struct addr address={1,"/sequence"};
+    long listener=S(198,1,0x80005,0,0,0,0);
+    CHECK(listener>=0 && S(200,listener,&address,12,0,0,0)==0);
+    CHECK(S(201,listener,4,0,0,0,0)==0);
+    long client=S(198,1,0x80805,0,0,0,0);
+    CHECK(client>=0 && S(203,client,&address,12,0,0,0)==0);
+    long receiver=S(242,listener,0,0,0x80800,0,0);
+    CHECK(receiver>=0);
+    int type=0;
+    unsigned length=sizeof(type);
+    CHECK(S(209,receiver,1,3,&type,&length,0)==0 && type==5);
+
+    CHECK(S(206,client,"first",5,0,0,0)==5);
+    CHECK(S(206,client,"second",6,0,0,0)==6);
+    char buffer[16]={0};
+    struct iov part={buffer,2};
+    struct msg message={.iov=&part,.count=1};
+    CHECK(S(212,receiver,&message,0x22,0,0,0)==5 && (message.flags&0x20));
+    CHECK(buffer[0]=='f' && buffer[1]=='i');
+    CHECK(S(212,receiver,&message,0,0,0,0)==2 && (message.flags&0x20));
+    part.size=sizeof(buffer);
+    CHECK(S(212,receiver,&message,0,0,0,0)==6 && !(message.flags&0x20));
+    CHECK(buffer[0]=='s' && buffer[5]=='d');
+    CHECK(S(206,client,"",0,0,0,0)==0);
+    CHECK(S(206,client,"R",1,0,0,0)==1);
+    CHECK(S(207,receiver,buffer,sizeof(buffer),0,0,0)==0);
+    CHECK(S(207,receiver,buffer,sizeof(buffer),0,0,0)==1 && buffer[0]=='R');
+
+    int passcred=1;
+    CHECK(S(208,receiver,1,16,&passcred,sizeof(passcred),0)==0);
+    struct control control={0};
+    message.control=&control;
+    message.capacity=sizeof(control);
+    CHECK(S(206,client,"c",1,0,0,0)==1);
+    CHECK(S(212,receiver,&message,0,0,0,0)==1 && buffer[0]=='c');
+    CHECK(control.level==1 && control.type==2 && control.pid==S(172,0,0,0,0,0,0));
+    passcred=0;
+    CHECK(S(208,receiver,1,16,&passcred,sizeof(passcred),0)==0);
+    long passed=S(56,-100,"/probe",0,0,0,0);
+    CHECK(passed>=0);
+    struct {U length;int level,type,fd,pad;} rights={20,1,1,(int)passed,0};
+    struct iov outgoing={"F",1};
+    struct msg send_message={.iov=&outgoing,.count=1,.control=&rights,.capacity=sizeof(rights)};
+    CHECK(S(211,client,&send_message,0,0,0,0)==1);
+    rights.fd=-1;
+    message.control=&rights;
+    message.capacity=sizeof(rights);
+    CHECK(S(212,receiver,&message,0x40000000,0,0,0)==1 && buffer[0]=='F' && rights.fd>=0);
+    CHECK(rights.length==20 && rights.level==1 && rights.type==1 && S(25,rights.fd,1,0,0,0,0)==1);
+    CHECK(S(57,rights.fd,0,0,0,0,0)==0 && S(57,passed,0,0,0,0,0)==0);
+    CHECK(S(57,receiver,0,0,0,0,0)==0 && S(57,client,0,0,0,0,0)==0);
+    CHECK(S(57,listener,0,0,0,0,0)==0 && S(35,-100,address.path,0,0,0,0)==0);
+
+    int pair[2];
+    CHECK(S(199,1,0x80805,0,pair,0,0)==0);
+    int capacity=32768;
+    CHECK(S(208,pair[0],1,7,&capacity,sizeof(capacity),0)==0);
+    static char payload[16384];
+    unsigned queued=0;
+    long sent;
+    for (;queued<32;queued++) {
+        sent=S(206,pair[0],payload,sizeof(payload),0,0,0);
+        if (sent<0) break;
+        CHECK(sent==sizeof(payload));
+    }
+    CHECK(queued>0 && queued<32 && sent==-11);
+    for (unsigned i=0;i<queued;i++) {
+        CHECK(S(207,pair[1],payload,sizeof(payload),0,0,0)==sizeof(payload));
+    }
+    CHECK(S(206,pair[0],payload,sizeof(payload),0,0,0)==sizeof(payload));
+    CHECK(S(207,pair[1],payload,sizeof(payload),0,0,0)==sizeof(payload));
+    CHECK(S(57,pair[0],0,0,0,0,0)==0);
+    CHECK(S(207,pair[1],payload,sizeof(payload),0,0,0)==0);
+    CHECK(S(57,pair[1],0,0,0,0,0)==0);
+    return 0;
+}
+
 static int main_probe(void)
 {
  CHECK(pair_probe()==0);
  CHECK(timeout_probe()==0);
  CHECK(inet_probe()==0);
  CHECK(route_probe()==0);
+ CHECK(seqpacket_probe()==0);
  unsigned own_uid=(unsigned)S(174,0,0,0,0,0,0),own_gid=(unsigned)S(176,0,0,0,0,0,0);
  struct addr address={1,"/notify"};int on=1;long fd=S(198,1,0x80802,0,0,0,0);CHECK(fd>=0);
  CHECK(S(25,fd,1,0,0,0,0)==1);CHECK((S(25,fd,3,0,0,0,0)&0x800)!=0);
@@ -239,7 +319,7 @@ static int main_probe(void)
  CHECK(S(21,ep,2,fd,0,0,0)==0&&S(57,ep,0,0,0,0,0)==0);
  CHECK(S(57,fd,0,0,0,0,0)==0&&S(35,-100,"/notify",0,0,0,0)==0);
 #ifdef RD_SOCKET_CONSTRAINTS
- CHECK(S(198,127,2,0,0,0,0)==-97&&S(198,1,5,0,0,0,0)==-93);
+ CHECK(S(198,127,2,0,0,0,0)==-97&&S(198,1,6,0,0,0,0)==-93);
  long limited=S(198,1,2,0,0,0,0);CHECK(limited>=0);struct addr abstract={1,""};
  CHECK(S(200,limited,&abstract,8,0,0,0)==0);
  control.length=28;control.level=1;control.type=2;

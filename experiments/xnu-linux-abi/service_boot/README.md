@@ -526,3 +526,16 @@ sockets when it opens them.
 See `out/checkpoints/4e8a1381-c462-3d86-94db-bca6abb2a646/service-health.log`.
 All 49 VM groups passed on this build, and all tracked resource counts returned
 to zero. See `out/qualification/1795865450426910000`.
+
+Candidate `0637A641` adds native Unix `SOCK_SEQPACKET`. XNU queues each
+message as a record and enforces its send buffer limit independently of the
+space currently available. Linux and XNU probes cover pathname listen and
+accept, socketpairs, empty records, peeking, truncation, sender credentials,
+descriptor passing, and recovery after a full queue. The stock Arch
+`systemd-coredump.socket` is active and listening at `/run/systemd/coredump`.
+Core dump capture and storage remain unqualified. The three failed units
+in this boot are `systemd-resolved.service` and its two sockets. See
+`out/checkpoints/0637a641-0d32-3b67-9a0e-8478f3f7e28a`.
+All 49 VM qualification groups passed, and all tracked resource counters
+returned to zero. The adjacent public XNU tag passed the source-only audit.
+See `out/qualification/1795867210579234000`.

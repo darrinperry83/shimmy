@@ -1,6 +1,7 @@
 """Native Unix datagram socket ABI and send-time credential attachment."""
 from pathlib import Path
 from elf_prepare import replace_once
+import seqpacket_prepare
 HERE=Path(__file__).resolve().parent
 
 def overlay(root,edits):
@@ -46,6 +47,10 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
  native=replace_once(native,'static int rd_sock_send(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_send(')
  native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+(HERE/'sockets/route_dump.inc').read_text()+'\nint64_t rd_linux_socket_call(')
  edits[p]=(before,(s+'\n'+native).encode())
+ for relative, transform in [('bsd/kern/uipc_proto.c',seqpacket_prepare.protocol),
+                            ('bsd/sys/unpcb.h',seqpacket_prepare.pcb)]:
+  p,before,s=read(relative)
+  edits[p]=(before,transform(s).encode())
  p,before,s=read('bsd/kern/uipc_usrreq.c')
  s=replace_once(s,'static int\nuipc_accept(', 'bool rd_linux_socket_domain(struct socket *,uint64_t *);\nstatic struct sockaddr rd_linux_sun_noname={.sa_len=2,.sa_family=AF_UNIX};\nstatic int\nuipc_accept(')
  s=s.replace('*nam = dup_sockaddr(SA(&sun_noname), 1);','uint64_t rd_domain=0;\n\t\t*nam = dup_sockaddr(rd_linux_socket_domain(so,&rd_domain)?&rd_linux_sun_noname:SA(&sun_noname), 1);')
@@ -88,7 +93,7 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
 \t\t/* Hold the reference on listening socket until the end */''')
  s=replace_once(s,'int\nunp_externalize(', 'bool rd_linux_socket_recv_cloexec(void);\nint\nunp_externalize(')
  s=replace_once(s,'\t\tfp->fp_glob = rp[i];', '\t\tfp->fp_glob = rp[i];\n\t\tif(rd_linux_socket_recv_cloexec())fp->fp_flags|=FP_CLOEXEC;')
- edits[p]=(before,s.encode())
+ edits[p]=(before,seqpacket_prepare.local(s).encode())
  p,before,s=read('bsd/kern/uipc_socket.c')
  head = ('int\nsoreceive(struct socket *so, struct sockaddr **psa, struct uio *uio,\n'
          '    struct mbuf **mp0, struct mbuf **controlp, int *flagsp)')
@@ -111,7 +116,7 @@ rd_soreceive_record(struct socket *so, struct sockaddr **psa, struct uio *uio,
     if (record_length) *record_length = m ? m_length(m) : 0;
 \tmoff = 0;
 \toffset = 0;''')
- edits[p]=(before,(s[:start]+tail).encode())
+ edits[p]=(before,seqpacket_prepare.socket_core(s[:start]+tail).encode())
  p,before,s=read('bsd/kern/kern_descrip.c')
  s=replace_once(s,'\tcase DTYPE_NETPOLICY:\n\t\treturn (fg->fg_lflags & FG_CONFINED) == 0;', '\tcase DTYPE_NETPOLICY:\n\tcase DTYPE_RDXNU_PIDFD:\n\t\treturn (fg->fg_lflags & FG_CONFINED) == 0;')
  edits[p]=(before,s.encode())

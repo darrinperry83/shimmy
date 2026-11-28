@@ -122,6 +122,7 @@ static int rd_sock_prepare(proc_t p,int family,uint32_t type,int protocol,struct
  if(native_family==AF_UNSPEC)return EAFNOSUPPORT;
  if(type&~0x8080fU)return EINVAL;
  int native_type=(type&15)==1?SOCK_STREAM:(type&15)==2?SOCK_DGRAM:0;
+ if(native_family==AF_UNIX&&(type&15)==5)native_type=SOCK_SEQPACKET;
  if(!native_type)return EPROTONOSUPPORT;
  if(native_family==AF_UNIX){
   if(protocol)return EPROTONOSUPPORT;
