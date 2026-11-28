@@ -1,5 +1,29 @@
 # VM test route
 
+## Recovery RPC iteration
+
+The pinned optional Tart guest agent also runs temporarily in this disposable
+VM's Recovery environment. After unlocking and verifying the expected guest
+Data volume, start its already-verified native binary with `--run-rpc` from the
+Recovery root terminal. The process ends on reboot; no Recovery LaunchDaemon
+or host service is installed. VM commands can then copy the staged recovery
+script and hash helper into `/tmp/rdxnu` and run the guarded boot installer over
+RPC, retaining the full output as a local log.
+
+`boot_vm_auth.c` supports RPC stdin without a terminal by allocating a fresh
+native PTY. It disables echo before supplying owner-authentication responses.
+Interactive terminal callers retain their existing terminal settings. The
+helper still refuses physical hosts, and the staged recovery script still
+checks the VM platform, Apple build, target and collection/artifact hashes.
+This route successfully configured the 0B6B19D4 VM collection through the
+normal boot-policy owner authentication. It does not authorize a physical-Mac
+installation or replace the qualification of the running kernel after reboot.
+
+Keep credentials out of committed scripts and proof logs. Temporary bootstrap
+scripts containing disposable VM credentials are removed after use. Shared
+artifacts use unique names so Recovery's shared-folder cache cannot return an
+older script after an in-place edit.
+
 A macOS guest can test the modified XNU syscall entry without rebooting the
 host. It requires a VMAPPLE kernel and the guest's matching driver collection.
 The physical T6020 collection is retained separately; it is not a VM boot image.

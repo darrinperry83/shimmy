@@ -34,13 +34,31 @@ int main(int argc, char **argv) {
         strpbrk(argv[1], "\r\n") || strpbrk(argv[2], "\r\n")) return 2;
     int terminal;
     struct termios settings;
-    if (tcgetattr(STDIN_FILENO, &settings)) return 1;
-    settings.c_lflag &= ~ECHO;
-    pid_t child = forkpty(&terminal, NULL, &settings, NULL);
+    struct termios *initial_settings = NULL;
+    if (isatty(STDIN_FILENO)) {
+        if (tcgetattr(STDIN_FILENO, &settings)) {
+            perror("AUTH_STDIN_TERMIOS");
+            return 1;
+        }
+        settings.c_lflag &= ~ECHO;
+        initial_settings = &settings;
+    }
+    /* RPC stdin is a pipe. Give the authorization command a fresh native PTY
+     * in that case, then disable echo before supplying any responses. */
+    pid_t child = forkpty(&terminal, NULL, initial_settings, NULL);
     if (child < 0) { perror("forkpty"); return 1; }
     if (!child) {
         execl("/bin/sh", "sh", "/tmp/rdxnu/recovery.sh", "configure", NULL);
         _exit(127);
+    }
+    if (initial_settings == NULL &&
+        (tcgetattr(terminal, &settings) ||
+         (settings.c_lflag &= ~ECHO, tcsetattr(terminal, TCSANOW, &settings)))) {
+        perror("AUTH_PTY_TERMIOS");
+        kill(-child, SIGTERM);
+        close(terminal);
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
+        return 1;
     }
     char pending[8192] = {0}, chunk[1024];
     size_t used = 0;
