@@ -126,6 +126,8 @@ rd_soreceive_record(struct socket *so, struct sockaddr **psa, struct uio *uio,
  s=replace_once(s,'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY)error=ENOTSUP;', 'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_SOCKET)error=ENOTSUP;')
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/net/rtsock.c')
+ s=replace_once(s,'SYSCTL_NODE(_net, PF_ROUTE, routetable, CTLFLAG_RD | CTLFLAG_LOCKED,',
+     'SYSCTL_NODE(_net, PF_ROUTE, routetable, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN,')
  s=replace_once(s,'void\nrt_ifmsg(struct ifnet *ifp)', '''bool rd_linux_rtnl_watching(void);
 void rd_linux_rtnl_link(struct ifnet *,bool);
 void rd_linux_rtnl_address(struct ifnet *,bool,const struct sockaddr *,

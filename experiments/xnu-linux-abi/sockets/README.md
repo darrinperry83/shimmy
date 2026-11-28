@@ -136,6 +136,16 @@ the originating group in `sockaddr_nl` and, when requested, a
 The routing callbacks copy event state before returning. A kernel worker
 delivers the records through the existing socket queues.
 
+Route table dumps use XNU's native routing table reader. Linux callers can
+enumerate IPv4 and IPv6 routes with their destination prefix, output interface,
+gateway, and main or local table. Route changes and route multicast
+notifications are separate from the dump interface.
+
+Inside the test Linux userspace, run
+`python3 sockets/route_table_probe.py GATEWAY INTERFACE` with the gateway and
+interface from the native guest's `route -n get default`. The probe compares
+the same default route through raw rtnetlink and stock `ip`.
+
 Run `python3 sockets/route_probe.py` in the test Linux userspace. After it
 prints `RDXNU_ROUTE_SUBSCRIBED`, add and remove the test address
 `192.0.2.78/32` on the disposable guest's native loopback interface. The

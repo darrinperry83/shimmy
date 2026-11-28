@@ -6,22 +6,42 @@
 #include <net/if_private.h>
 #include <net/if_types.h>
 #include <net/kpi_interface.h>
+#include <net/route.h>
 #include <sys/kpi_mbuf.h>
 #include <sys/sockio_private.h>
+#include <sys/sysctl.h>
 #include <netinet6/scope6_var.h>
 
 struct rd_route_header { uint32_t length; uint16_t type, flags; uint32_t sequence, port; };
 struct rd_route_link { uint8_t family, pad; uint16_t type; uint32_t index, flags, change; };
 struct rd_route_addr { uint8_t family, prefix, flags, scope; uint32_t index; };
+struct rd_route_entry {
+    uint8_t family, destination_prefix, source_prefix, tos, table, protocol, scope, type;
+    uint32_t flags;
+};
 struct rd_route_attribute { uint16_t length, type; };
 _Static_assert(sizeof(struct rd_route_header)==16 && sizeof(struct rd_route_link)==16 &&
-    sizeof(struct rd_route_addr)==8 && sizeof(struct rd_route_attribute)==4,"Linux rtnetlink layout");
+    sizeof(struct rd_route_addr)==8 && sizeof(struct rd_route_entry)==12 &&
+    sizeof(struct rd_route_attribute)==4,"Linux rtnetlink layout");
 
-enum { RD_ROUTE_REQUEST_MAX=152, RD_ROUTE_RESPONSE_MAX=8192, RD_ROUTE_MULTI=2 };
+/* iproute2 sends its fixed 128-byte attribute area, including zero padding. */
+enum {
+    RD_ROUTE_REQUEST_MAX=sizeof(struct rd_route_header)+sizeof(struct rd_route_entry)+128,
+    RD_ROUTE_RESPONSE_MAX=8192, RD_ROUTE_MULTI=2,
+};
 enum { RD_NL_REQUEST=1, RD_NL_ACK=4, RD_NL_CAPPED=0x100, RD_NL_DUMP=0x300 };
-enum { RD_NL_ERROR=2, RD_RTM_NEWLINK=16, RD_RTM_GETLINK=18 };
+enum {
+    RD_NL_ERROR=2, RD_RTM_NEWLINK=16, RD_RTM_GETLINK=18, RD_RTM_GETADDR=22,
+    RD_RTM_NEWROUTE=24, RD_RTM_GETROUTE=26,
+    RD_RT_TABLE_MAIN=254, RD_RT_TABLE_LOCAL=255,
+    RD_RTA_DST=1, RD_RTA_OIF=4, RD_RTA_GATEWAY=5, RD_RTA_TABLE=15,
+    RD_RTN_UNICAST=1, RD_RTN_LOCAL=2, RD_RTN_BROADCAST=3, RD_RTN_MULTICAST=5,
+    RD_RTN_BLACKHOLE=6, RD_RTN_UNREACHABLE=7, RD_RTPROT_KERNEL=2,
+    RD_RT_SCOPE_LINK=253, RD_RT_SCOPE_HOST=254,
+};
 enum { RD_LINK_LOWER_UP=0x10000, RD_IFLA_OPERSTATE=16, RD_IFLA_CARRIER=33 };
 enum { RD_OPER_UNKNOWN=0, RD_OPER_DOWN=2, RD_OPER_UP=6 };
+enum { RD_EXT_FILTER_VF=1, RD_EXT_FILTER_SKIP_STATS=8, RD_EXT_FILTER_NAME_ONLY=256 };
 struct rd_route_dump {
     uint8_t *bytes;
     size_t used, capacity;
@@ -179,6 +199,19 @@ rd_route_address_bytes(struct sockaddr_storage *storage, sa_family_t family, uin
 }
 
 static int
+rd_route_prefix(const uint8_t *mask, size_t length)
+{
+    int prefix=0;
+    bool zero=false;
+    for (size_t i=0;i<length;i++) for (unsigned bit=0x80;bit;bit>>=1) {
+        if (!(mask[i] & bit)) zero=true;
+        else if (zero) return -1;
+        else prefix++;
+    }
+    return prefix;
+}
+
+static int
 rd_route_addr_message(struct rd_route_dump *dump, uint32_t index, uint16_t flags,
     const char *name, struct sockaddr_storage *local, const struct sockaddr_storage *mask,
     struct sockaddr_storage *peer, uint16_t message)
@@ -194,12 +227,9 @@ rd_route_addr_message(struct rd_route_dump *dump, uint32_t index, uint16_t flags
         rd_route_address_bytes(peer,family,destination);
     }
     struct rd_route_addr info={.family=(uint8_t)rd_sock_linux_family(family),.index=index};
-    bool zero=false;
-    for (size_t i=0;i<length;i++) for (unsigned bit=0x80;bit;bit>>=1) {
-        if (!(netmask[i] & bit)) zero=true;
-        else if (zero) return EINVAL;
-        else info.prefix++;
-    }
+    int prefix=rd_route_prefix(netmask,length);
+    if (prefix<0) return EINVAL;
+    info.prefix=(uint8_t)prefix;
     if (flags & IFF_LOOPBACK) {
         info.scope=254;
         info.flags=0x80;
@@ -221,7 +251,7 @@ rd_route_addr_message(struct rd_route_dump *dump, uint32_t index, uint16_t flags
 }
 
 static int
-rd_route_snapshot(struct rd_route_dump *dump, bool links, uint8_t family)
+rd_route_interface_snapshot(struct rd_route_dump *dump, bool links, uint8_t family)
 {
     ifnet_t *interfaces=NULL;
     uint32_t count=0;
@@ -256,38 +286,159 @@ rd_route_snapshot(struct rd_route_dump *dump, bool links, uint8_t family)
         if (error) break;
     }
     ifnet_list_free(interfaces);
-    if (error) return error;
+    return error?error:dump->error;
+}
+
+/* NET_RT_DUMP2 uses the native routing table reader, including its locks and
+ * sockaddr scope handling. Use the kernel-buffer variant of the sysctl. */
+extern int kernel_sysctl(proc_t, int *, size_t, void *, size_t *, void *, size_t);
+
+static int
+rd_route_table_entry(struct rd_route_dump *dump, const struct rt_msghdr2 *header,
+    const uint8_t *cursor, size_t remaining, uint32_t table)
+{
+    int flags=header->rtm_flags;
+    if (!(flags&RTF_UP)) return 0;
+    if ((flags&(RTF_WASCLONED|RTF_LLINFO)) && !(flags&(RTF_LOCAL|RTF_BROADCAST))) return 0;
+
+    struct sockaddr_storage addresses[3]={};
+    for (unsigned i=0;i<=RTAX_NETMASK;i++) {
+        if (!(header->rtm_addrs & (1U<<i))) continue;
+        if (remaining<4) return EIO;
+        size_t length=cursor[0], padded=length?(length+3)&~3UL:4;
+        if (padded>remaining || length>sizeof(addresses[i])) return EIO;
+        if (i==RTAX_DST && length<2) return EIO;
+        memcpy(&addresses[i],cursor,length);
+        cursor+=padded;
+        remaining-=padded;
+    }
+    sa_family_t family=addresses[RTAX_DST].ss_family;
+    if (family!=AF_INET && family!=AF_INET6) return 0;
+    size_t length=family==AF_INET?4:16;
+    uint32_t index=header->rtm_index;
+    uint32_t route_table=flags&(RTF_LOCAL|RTF_BROADCAST)?RD_RT_TABLE_LOCAL:RD_RT_TABLE_MAIN;
+    if (table && table!=route_table) return 0;
+    uint8_t destination[16]={}, mask[16]={}, gateway[16]={};
+    rd_route_address_bytes(&addresses[RTAX_DST],family,destination);
+    /* Routing masks may be shortened and carry no sa_family. The sockaddr
+     * copies above zero-extend them before extracting the address field. */
+    if (family==AF_INET) memcpy(mask,&((struct sockaddr_in *)&addresses[RTAX_NETMASK])->sin_addr,length);
+    else memcpy(mask,&((struct sockaddr_in6 *)&addresses[RTAX_NETMASK])->sin6_addr,length);
+    int prefix=flags&RTF_HOST?(int)length*8:rd_route_prefix(mask,length);
+    if (prefix<0) return 0;
+    bool through_gateway=(flags&RTF_GATEWAY) && addresses[RTAX_GATEWAY].ss_family==family;
+    if (through_gateway) rd_route_address_bytes(&addresses[RTAX_GATEWAY],family,gateway);
+
+    struct rd_route_entry entry={
+        .family=(uint8_t)rd_sock_linux_family(family),.destination_prefix=(uint8_t)prefix,
+        .table=(uint8_t)route_table,
+        .protocol=(flags&(RTF_GATEWAY|RTF_STATIC))?0:RD_RTPROT_KERNEL,
+        .type=RD_RTN_UNICAST,.scope=through_gateway?0:RD_RT_SCOPE_LINK,
+    };
+    if (flags&RTF_LOCAL) {
+        entry.type=RD_RTN_LOCAL;
+        entry.scope=RD_RT_SCOPE_HOST;
+    } else if (flags&RTF_BROADCAST) entry.type=RD_RTN_BROADCAST;
+    else if (flags&RTF_MULTICAST) entry.type=RD_RTN_MULTICAST;
+    else if (flags&RTF_BLACKHOLE) entry.type=RD_RTN_BLACKHOLE;
+    else if (flags&RTF_REJECT) entry.type=RD_RTN_UNREACHABLE;
+
     size_t base=dump->used;
-    rd_route_put(dump,NULL,sizeof(struct rd_route_header)+sizeof(int32_t));
-    rd_route_header(dump,base,3);
+    rd_route_put(dump,NULL,sizeof(struct rd_route_header));
+    rd_route_put(dump,&entry,sizeof(entry));
+    rd_route_attr(dump,RD_RTA_TABLE,&route_table,sizeof(route_table));
+    if (prefix) rd_route_attr(dump,RD_RTA_DST,destination,(uint16_t)length);
+    if (index) rd_route_attr(dump,RD_RTA_OIF,&index,sizeof(index));
+    if (through_gateway) rd_route_attr(dump,RD_RTA_GATEWAY,gateway,(uint16_t)length);
+    rd_route_header(dump,base,RD_RTM_NEWROUTE);
     return dump->error;
 }
 
 static int
+rd_route_table_snapshot(proc_t p, struct rd_route_dump *dump, uint8_t family, uint32_t table)
+{
+    int mib[]={CTL_NET,PF_ROUTE,0,family==2?AF_INET:family==10?AF_INET6:0,NET_RT_DUMP2,0};
+    size_t count=sizeof(mib)/sizeof(*mib), required=0;
+#if CONFIG_MACF
+    /* The in-kernel sysctl path does not apply the caller's syscall policy. */
+    char name[64];
+    snprintf(name,sizeof(name),"net.routetable.0.%d.%d.0",mib[3],NET_RT_DUMP2);
+    int policy=mac_system_check_sysctlbyname(kauth_cred_get(),name,mib,(u_int)count,0,0,0,0);
+    if (policy) return policy;
+#endif
+    int error=kernel_sysctl(p,mib,count,NULL,&required,NULL,0);
+    if (error || !required) return error;
+    enum { RD_NATIVE_ROUTE_LIMIT=256*1024 };
+    if (required>RD_NATIVE_ROUTE_LIMIT) return ENOBUFS;
+    /* Keep headroom for entries appearing between sizing and copying. */
+    size_t capacity=MIN(required+4096,RD_NATIVE_ROUTE_LIMIT), used=capacity;
+    uint8_t *snapshot=kalloc_data(capacity,Z_WAITOK);
+    if (!snapshot) return ENOMEM;
+    error=kernel_sysctl(p,mib,count,snapshot,&used,NULL,0);
+    if (!error && used>capacity) error=ENOBUFS;
+    for (size_t off=0;!error && off<used;) {
+        struct rt_msghdr2 header;
+        if (used-off<sizeof(header)) {
+            error=EIO;
+            break;
+        }
+        memcpy(&header,snapshot+off,sizeof(header));
+        if (header.rtm_msglen<sizeof(header) || header.rtm_msglen>used-off ||
+            header.rtm_version!=RTM_VERSION || header.rtm_type!=RTM_GET2) {
+            error=EIO;
+            break;
+        }
+        error=rd_route_table_entry(dump,&header,snapshot+off+sizeof(header),
+            header.rtm_msglen-sizeof(header),table);
+        off+=header.rtm_msglen;
+    }
+    kfree_data(snapshot,capacity);
+    return error;
+}
+
+static int
 rd_route_parse_dump(const uint8_t *bytes, const struct rd_route_header *header,
-    bool *links, uint8_t *family)
+    uint8_t *family, uint32_t *table)
 {
     size_t length=header->length;
     if (header->flags!=(RD_NL_REQUEST|RD_NL_DUMP) &&
         header->flags!=(RD_NL_REQUEST|RD_NL_ACK|RD_NL_DUMP)) return ENOTSUP;
-    *links=header->type==RD_RTM_GETLINK;
-    if (!*links && header->type!=22) return ENOTSUP;
-    size_t fields=*links?sizeof(struct rd_route_link):sizeof(struct rd_route_addr);
+    bool links=header->type==RD_RTM_GETLINK, routes=header->type==RD_RTM_GETROUTE;
+    if (!links && !routes && header->type!=RD_RTM_GETADDR) return ENOTSUP;
+    size_t fields=links?sizeof(struct rd_route_link):
+        routes?sizeof(struct rd_route_entry):sizeof(struct rd_route_addr);
+    /* rtnetlink route dumps accept both the legacy rtgenmsg and rtmsg. */
+    if (routes && length==sizeof(*header)+1) fields=1;
     if (length<sizeof(*header)+fields) return EINVAL;
     *family=bytes[sizeof(*header)];
-    if (*family!=0 && *family!=2 && *family!=10 && !(*links && *family==17)) return ENOTSUP;
+    if (*family!=0 && *family!=2 && *family!=10 && !(links && *family==17)) return ENOTSUP;
+    size_t basic=sizeof(*header)+fields;
+    if (routes) {
+        if (fields==1) return 0;
+        struct rd_route_entry filter;
+        memcpy(&filter,bytes+sizeof(*header),sizeof(filter));
+        *table=filter.table;
+        if (filter.destination_prefix || filter.source_prefix || filter.tos ||
+            filter.protocol || filter.scope || filter.type || filter.flags) return ENOTSUP;
+        if (length==basic) return 0;
+        if (length!=basic+8) return ENOTSUP;
+        struct rd_route_attribute attr;
+        memcpy(&attr,bytes+basic,sizeof(attr));
+        if (attr.type!=RD_RTA_TABLE || attr.length!=8) return ENOTSUP;
+        memcpy(table,bytes+basic+sizeof(attr),sizeof(*table));
+        return 0;
+    }
     const uint8_t zeros[sizeof(struct rd_route_link)]={};
     if (memcmp(bytes+sizeof(*header)+1,zeros,fields-1)) return ENOTSUP;
-    size_t basic=sizeof(*header)+fields;
     if (length==basic) return 0;
-    if (!*links || length!=basic+8) return ENOTSUP;
+    if (!links || length!=basic+8) return ENOTSUP;
     struct rd_route_attribute attr;
     uint32_t mask;
     memcpy(&attr,bytes+basic,sizeof(attr));
     memcpy(&mask,bytes+basic+sizeof(attr),sizeof(mask));
     /* iproute2 requests VF metadata and may ask to omit statistics. Neither
      * appears in this read-only snapshot. */
-    return attr.type==29 && attr.length==8 && !(mask&~9U) ? 0 : ENOTSUP;
+    return attr.type==29 && attr.length==8 && !(mask&~(RD_EXT_FILTER_VF|RD_EXT_FILTER_SKIP_STATS)) ? 0 : ENOTSUP;
 }
 
 struct rd_route_link_query {
@@ -324,7 +475,7 @@ rd_route_parse_getlink(const uint8_t *bytes, struct rd_route_link_query *query)
         } else if (attr.type==29 && size==sizeof(uint32_t)) { /* IFLA_EXT_MASK */
             uint32_t mask;
             memcpy(&mask,value,sizeof(mask));
-            if (mask&~9U) return ENOTSUP;
+            if (mask&~(RD_EXT_FILTER_VF|RD_EXT_FILTER_SKIP_STATS|RD_EXT_FILTER_NAME_ONLY)) return ENOTSUP;
         } else {
             return ENOTSUP;
         }
@@ -449,7 +600,7 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
         if (target.port || target.groups) return ENOTSUP;
     }
     ssize_t length=uio_resid(uio);
-    if (length<24 || length>RD_ROUTE_REQUEST_MAX) return EINVAL;
+    if (length<(ssize_t)sizeof(struct rd_route_header)+1 || length>RD_ROUTE_REQUEST_MAX) return EINVAL;
     uint8_t request[RD_ROUTE_REQUEST_MAX];
     int error=uiomove(request,(int)length,uio);
     if (error) return error;
@@ -462,10 +613,10 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     }
     bool single=query.header.type==RD_RTM_GETLINK &&
         (query.header.flags==RD_NL_REQUEST || query.header.flags==(RD_NL_REQUEST|RD_NL_ACK));
-    bool links=false;
     uint8_t family=0;
+    uint32_t table=0;
     error=single?rd_route_parse_getlink(request,&query):
-        rd_route_parse_dump(request,&query.header,&links,&family);
+        rd_route_parse_dump(request,&query.header,&family,&table);
     if (error) return error;
     struct rd_netlink_address local={.family=RD_AF_NETLINK};
     error=rd_uevent_bind_address(p,endpoint,&local,true);
@@ -480,8 +631,14 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
         .capacity=RD_ROUTE_RESPONSE_MAX,.flags=RD_ROUTE_MULTI};
     dump.bytes=kalloc_data(RD_ROUTE_RESPONSE_MAX,Z_WAITOK|Z_ZERO);
     if (!dump.bytes) return ENOMEM;
-    error=rd_route_snapshot(&dump,links,family);
-    if (!error) error=rd_route_send_dump(endpoint,&dump);
+    error=query.header.type==RD_RTM_GETROUTE?rd_route_table_snapshot(p,&dump,family,table):
+        rd_route_interface_snapshot(&dump,query.header.type==RD_RTM_GETLINK,family);
+    if (!error) {
+        size_t base=dump.used;
+        rd_route_put(&dump,NULL,sizeof(struct rd_route_header)+sizeof(int32_t));
+        rd_route_header(&dump,base,3);
+        error=rd_route_send_dump(endpoint,&dump);
+    }
     kfree_data(dump.bytes,RD_ROUTE_RESPONSE_MAX);
     if (!error) *result=length;
     return error;
