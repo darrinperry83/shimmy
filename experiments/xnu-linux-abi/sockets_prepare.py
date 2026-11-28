@@ -20,7 +20,7 @@ def overlay(root,edits):
     case EALREADY: return 114; case EINPROGRESS: return 115;
     case ENOTSUP: return 95;''')
  s=replace_once(s,'static int64_t rd_linux_memory(', (HERE/'sockets/dispatch.inc').read_text()+'\nstatic int64_t rd_linux_memory(')
- s=replace_once(s,'    else if(nr==136)', '    else if(((nr>=198&&nr<=212)||nr==242))value=rd_linux_socket_dispatch(p,state,nr);\n    else if(nr==136)')
+ s=replace_once(s,'    else if(nr==136)', '    else if((nr>=198&&nr<=212)||nr==242||nr==269)value=rd_linux_socket_dispatch(p,state,nr);\n    else if(nr==136)')
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/kern/uipc_syscalls.c')
  s=replace_once(s,'int\naccept_nocancel(proc_ref_t p, struct accept_nocancel_args *uap,\n    int32_ref_t retval)', 'static int\nrd_accept_native(proc_ref_t p, struct accept_nocancel_args *uap,\n    int32_ref_t retval,bool rd_linux,uint32_t rd_linux_flags)')
@@ -42,7 +42,7 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
 '''+s[end:]
  s=replace_once(s,'static int\nrd_accept_native(', 'static int rd_sock_adopt(struct fileproc *,uint32_t);\nstatic int rd_sock_name(struct sockaddr *,user_addr_t,user_addr_t);\nstatic int\nrd_accept_native(')
  native=(HERE/'sockets/native.inc').read_text().replace('struct rd_sock_iov {',(HERE/'sockets/stream.inc').read_text()+'\nstruct rd_sock_iov {')
- native=native.replace('static int rd_sock_receive(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_receive(')
+ native=replace_once(native,'static int rd_sock_send(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_send(')
  edits[p]=(before,(s+'\n'+native).encode())
  p,before,s=read('bsd/kern/uipc_usrreq.c')
  s=replace_once(s,'static int\nuipc_accept(', 'bool rd_linux_socket_domain(struct socket *,uint64_t *);\nstatic struct sockaddr rd_linux_sun_noname={.sa_len=2,.sa_family=AF_UNIX};\nstatic int\nuipc_accept(')

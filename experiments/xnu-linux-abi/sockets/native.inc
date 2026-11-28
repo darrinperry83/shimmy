@@ -195,6 +195,8 @@ static int rd_sock_flags(uint64_t input,bool receive,int *out)
 struct rd_sock_iov {uint64_t base,length;};
 struct rd_sock_msg {uint64_t name;uint32_t namelen,pad;uint64_t iov,iovlen,control,controllen;uint32_t flags,pad2;};
 _Static_assert(sizeof(struct rd_sock_msg)==56,"Linux msghdr");
+struct rd_sock_mmsg {struct rd_sock_msg message;uint32_t length,pad;};
+_Static_assert(sizeof(struct rd_sock_mmsg)==64,"Linux mmsghdr");
 static int rd_sock_uio(proc_t p,user_addr_t base,uint64_t count,bool receive,uio_t *out)
 {
  (void)p;if(count>1024)return EMSGSIZE;
@@ -204,6 +206,63 @@ static int rd_sock_uio(proc_t p,user_addr_t base,uint64_t count,bool receive,uio
   if(v.length>INT_MAX-total){error=EINVAL;break;}total+=v.length;error=uio_addiov(uio,v.base,v.length);if(error)break;}
  if(error){uio_free(uio);return error;}*out=uio;return 0;
 }
+static int rd_sock_message_uio(proc_t p,user_addr_t address,bool receive,struct rd_sock_msg *msg,uio_t *uio)
+{
+ if(copyin(address,msg,sizeof(*msg)))return EFAULT;
+ if(msg->controllen>UINT32_MAX)return ENOTSUP;
+ return rd_sock_uio(p,msg->iov,msg->iovlen,receive,uio);
+}
+
+static int rd_sock_send(proc_t p,struct socket *so,uio_t uio,int flags,struct rd_sock_msg *msg,uint64_t address_length,int64_t *result)
+{
+ struct rd_sock_address address;
+ struct sockaddr *to=NULL;
+ if(msg->name){
+  int error=rd_sock_address(msg->name,address_length,&address);
+  if(error)return error;
+  to=(struct sockaddr *)&address;
+ }
+#if CONFIG_MACF_SOCKET_SUBSET
+ int check=mac_socket_check_send(kauth_cred_get(),so,to);
+ if(check)return check;
+#endif
+ struct mbuf *control=NULL;
+ int error=rd_sock_send_control(msg,&control);
+ if(error)return error;
+ ssize_t before=uio_resid(uio);
+ error=so->so_proto->pr_usrreqs->pru_sosend(so,to,uio,NULL,control,flags);
+ *result=before-uio_resid(uio);
+ if(*result&&(error==ERESTART||error==EINTR||error==EWOULDBLOCK))error=0;
+ if(error==EPIPE&&!(flags&MSG_NOSIGNAL)&&!(so->so_flags&SOF_NOSIGPIPE))psignal(p,SIGPIPE);
+ return error;
+}
+
+static int rd_sock_send_batch(proc_t p,struct socket *so,user_addr_t address,uint32_t count,uint32_t input_flags,int64_t *result)
+{
+ if(!count)return 0;
+ int flags=0,error=rd_sock_flags(input_flags,false,&flags);
+ if(error)return error;
+ count=MIN(count,1024U);
+ for(uint32_t sent=0;sent<count;sent++){
+  struct rd_sock_msg msg;
+  uio_t uio=NULL;
+  int64_t bytes=0;
+  error=rd_sock_message_uio(p,address,false,&msg,&uio);
+  if(error)break;
+  error=rd_sock_send(p,so,uio,flags,&msg,msg.namelen,&bytes);
+  bool partial=uio_resid(uio)!=0;
+  uio_free(uio);
+  if(error)break;
+  uint32_t length=(uint32_t)bytes;
+  error=copyout(&length,address+offsetof(struct rd_sock_mmsg,length),sizeof(length));
+  if(error)break;
+  *result=sent+1;
+  if(partial)break;
+  address+=sizeof(struct rd_sock_mmsg);
+ }
+ return *result?0:error;
+}
+
 static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool cloexec,struct rd_sock_msg *msg,user_addr_t length_address,user_addr_t message_address,int64_t *result)
 {
 #if CONFIG_MACF_SOCKET_SUBSET
@@ -234,6 +293,7 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
  int error=0,result=0;if(nr==198){error=rd_sock_create(p,(int)a[0],(uint32_t)a[1],(int)a[2],&result);return error?-rd_linux_socket_errno(error):result;}
  if(nr==199){error=rd_sock_pair(p,(int)a[0],(uint32_t)a[1],(int)a[2],a[3]);return error?-rd_linux_socket_errno(error):0;}
  if(nr==242&&(a[3]&~0x80800ULL))return -22;
+ if(nr==269&&((uint32_t)a[3]&0x80000000U))return -22;
  struct fileproc *fp=NULL;error=fp_get_ftype(p,(int)a[0],DTYPE_SOCKET,ENOTSOCK,&fp);if(error)return -rd_linux_socket_errno(error);
  struct socket *so=fp_get_data(fp);if(fp->fp_glob->fg_ops->fo_close!=rd_sock_close){fp_drop(p,(int)a[0],fp,0);return -95;}
  struct rd_sock *s=__DECONST(struct rd_sock *,fp->fp_glob->fg_ops);int64_t value=0;
@@ -285,25 +345,18 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
      error=nr==208?sosetoptlock(so,&option,1):sogetoptlock(so,&option,1);if(!error&&nr==209){length=(uint32_t)option.sopt_valsize;error=copyout(&length,a[4],4);}}
    }
   }
+ }else if(nr==269){
+  error=rd_sock_send_batch(p,so,a[1],(uint32_t)a[2],(uint32_t)a[3],&value);
  }else if(nr==206||nr==207||nr==211||nr==212){
   bool receive=nr==207||nr==212,message=nr==211||nr==212;struct rd_sock_msg msg={0};uio_t uio=NULL;int flags=0;
   error=rd_sock_flags(message?a[2]:a[3],receive,&flags);
-  if(!error&&message){if(copyin(a[1],&msg,sizeof(msg)))error=EFAULT;else if(msg.controllen>UINT32_MAX)error=ENOTSUP;else error=rd_sock_uio(p,msg.iov,msg.iovlen,receive,&uio);}
+  if(!error&&message)error=rd_sock_message_uio(p,a[1],receive,&msg,&uio);
   if(!error&&!message){if(a[2]>INT_MAX)error=EINVAL;else{uio=uio_create(1,0,UIO_USERSPACE64,receive?UIO_READ:UIO_WRITE);if(!uio)error=ENOMEM;else error=uio_addiov(uio,a[1],a[2]);}msg.name=a[4];}
   if(!error&&receive){
    /* Native soreceive does not expose original datagram length after truncation. */
    if((message?a[2]:a[3])&0x20)error=ENOTSUP;
    else{msg.pad2=(uint32_t)msg.controllen;error=rd_sock_receive(p,so,uio,flags,message&&(a[2]&0x40000000),&msg,message?a[1]+8:a[5],message?a[1]:0,&value);}
-  }else if(!error){struct rd_sock_address address,*to=NULL;if(msg.name){error=rd_sock_address(msg.name,message?msg.namelen:a[5],&address);to=&address;}
-   if(!error){
-#if CONFIG_MACF_SOCKET_SUBSET
-    error=mac_socket_check_send(kauth_cred_get(),so,(struct sockaddr *)to);
-#endif
-    if(!error){struct mbuf *control=NULL;if(message)error=rd_sock_send_control(&msg,&control);ssize_t before=uio_resid(uio);if(!error)error=so->so_proto->pr_usrreqs->pru_sosend(so,(struct sockaddr *)to,uio,NULL,control,flags);
-     if(error&&before!=uio_resid(uio)&&(error==ERESTART||error==EINTR||error==EWOULDBLOCK))error=0;
-     if(error==EPIPE&&!(flags&MSG_NOSIGNAL)&&!(so->so_flags&SOF_NOSIGPIPE))psignal(p,SIGPIPE);value=before-uio_resid(uio);}
-   }
-  }
+  }else if(!error)error=rd_sock_send(p,so,uio,flags,&msg,message?msg.namelen:a[5],&value);
   if(uio)uio_free(uio);
  }else if(nr==210){if(a[1]>2)error=EINVAL;else error=soshutdown(so,(int)a[1]);}
  else error=ENOSYS;

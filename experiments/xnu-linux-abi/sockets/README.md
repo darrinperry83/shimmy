@@ -8,6 +8,14 @@ Linux/XNU fixtures cover partial reads, half-close/EOF, readiness, peer exit,
 truncation, failed copyout and process exit with open or unaccepted sockets.
 SO_REUSEADDR and listener queries use actual native state.
 
+`sendmmsg` holds the native socket once per call and sends through the same
+path as `sendmsg`. It writes back the byte count for each completed message
+and stops after a short stream write so a later message cannot overtake its
+unsent bytes. The shared fixture passed as root and as UID 65534 on Linux
+and XNU candidate 9E47F0DA. It covers ordered sends, the completed count
+after a later failure, descriptor passing, a failed length copyout after
+delivery, and a short nonblocking write.
+
 Peer supplementary groups use the same authorization-backed group view as
 `getgroups`. The socket retains the snapshot from listen, connect or socket-pair
 creation. When the supplied buffer is too small, SO_PEERGROUPS returns ERANGE

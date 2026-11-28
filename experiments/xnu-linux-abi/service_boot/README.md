@@ -339,3 +339,12 @@ event loop. It reached the controller write, where syscall 269
 The original launcher still fails its libcap-ng credential drop. See
 `out/qualification/1795851032653418000` and
 `out/checkpoints/5a793073-f484-35c0-be20-4628c7c5dc38`.
+
+On 9E47F0DA, the isolated Arch broker running as the dbus account replied
+successfully to the original libsystemd client's `AddName` call and stayed
+running until the probe stopped it. The Linux and XNU probes both returned
+`direct_broker_AddName=1`. The original systemd service still fails during
+the launcher's libcap-ng credential transition, and the full boot gate
+remains pending. All 49 VM qualification groups passed under
+`out/qualification/1795851639568363000`. The broker and Linux reference logs
+are in `out/checkpoints/9e47f0da-2b13-3f63-9227-7c2e336c8de4`.

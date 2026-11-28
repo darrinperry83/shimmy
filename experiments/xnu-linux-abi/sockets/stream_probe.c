@@ -9,6 +9,7 @@ struct addr {unsigned short family;char path[108];};
 struct cred {int pid;unsigned uid,gid;};
 struct iov {void *base;U size;};
 struct msg {void *name;unsigned namelen,pad;struct iov *iov;U count;void *control;U capacity;unsigned flags,pad2;};
+struct mmsg {struct msg message;unsigned length,pad;};
 struct rights {U length;int level,type,fd,pad;};
 struct event {unsigned events,pad;U data;};
 static int option(int fd,int name,int expected)
@@ -79,6 +80,57 @@ static int transfer(void)
  reused=S(56,-100,"/probe",0,0,0,0);CHECK(reused==file&&closefd((int)reused));
  CHECK(closefd(pair[0])&&closefd(pair[1]));return 0;
 }
+static int batch_send(void)
+{
+ int pair[2];CHECK(S(199,1,0x80801,0,pair,0,0)==0);
+ const unsigned flags=0x4040;
+ CHECK(S(269,-1,0,0,flags,0,0)==-9);
+ CHECK(S(269,pair[0],0,0,flags,0,0)==0);
+ CHECK(S(269,pair[0],1,1,flags,0,0)==-14);
+ CHECK(S(269,pair[0],0,0,0x80000000,0,0)==-22);
+
+ struct iov iov[3]={{"A",1},{"BC",2},{"D",1}};
+ struct mmsg batch[3]={
+  {.message={.iov=&iov[0],.count=1},.length=99},
+  {.message={.iov=&iov[1],.count=1},.length=99},
+  {.message={.iov=&iov[2],.count=1},.length=99},
+ };
+ CHECK(S(269,pair[0],batch,2,flags,0,0)==2&&batch[0].length==1&&batch[1].length==2&&batch[2].length==99);
+ char bytes[3];
+ CHECK(S(63,pair[1],bytes,1,0,0,0)==1&&bytes[0]=='A');
+ CHECK(S(63,pair[1],bytes,2,0,0,0)==2&&bytes[0]=='B'&&bytes[1]=='C');
+ batch[1].message.iov=(void *)1;
+ batch[1].length=99;
+ CHECK(S(269,pair[0],batch,3,flags,0,0)==1&&batch[1].length==99&&batch[2].length==99);
+ CHECK(S(63,pair[1],bytes,1,0,0,0)==1&&bytes[0]=='A');
+ CHECK(S(63,pair[1],bytes,1,0,0,0)==-11);
+
+ long file=S(56,-100,"/probe",0,0,0,0);CHECK(file>=0);
+ struct rights rights={20,1,1,(int)file,0};
+ batch[2].message.control=&rights;batch[2].message.capacity=sizeof(rights);
+ CHECK(S(269,pair[0],&batch[2],1,flags,0,0)==1&&batch[2].length==1&&closefd((int)file));
+ struct iov receive={bytes,1};
+ struct msg message={.iov=&receive,.count=1,.control=&rights,.capacity=sizeof(rights)};
+ rights.fd=-1;
+ CHECK(S(212,pair[1],&message,0x40000000,0,0,0)==1&&bytes[0]=='D'&&rights.fd>=0);
+ CHECK(S(25,rights.fd,1,0,0,0,0)==1&&closefd(rights.fd));
+
+ const U page=16384;
+ long mapping=S(222,0,page*2,3,0x22,-1,0);CHECK(mapping>0);
+ struct msg *last_header=(void *)((U)mapping+page-sizeof(struct msg));
+ *last_header=batch[0].message;
+ CHECK(S(226,(U)mapping+page,page,1,0,0,0)==0);
+ CHECK(S(269,pair[0],last_header,1,flags,0,0)==-14);
+ CHECK(S(63,pair[1],bytes,1,0,0,0)==1&&bytes[0]=='A');
+ CHECK(S(215,mapping,page*2,0,0,0,0)==0);
+
+ static char big[1024*1024];
+ iov[0]=(struct iov){big,sizeof(big)};
+ batch[1].message.iov=&iov[1];
+ CHECK(S(269,pair[0],batch,2,flags,0,0)==1&&batch[0].length>0&&batch[0].length<sizeof(big)&&batch[1].length==99);
+ CHECK(closefd(pair[0])&&closefd(pair[1]));
+ return 0;
+}
 static int listening(void)
 {
  struct addr address={1,"/bus"};long listener=S(198,1,0x80801,0,0,0,0);CHECK(listener>=0);
@@ -121,7 +173,7 @@ static int listening(void)
 }
 void _start(void)
 {
- int status=peer_groups();if(!status)status=transfer();if(!status)status=listening();
+ int status=peer_groups();if(!status)status=transfer();if(!status)status=batch_send();if(!status)status=listening();
  if(!status){static const char pass[]="LINUX_SERVICE_STREAM_IPC_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}
  S(94,status,0,0,0,0,0);for(;;){}
 }
