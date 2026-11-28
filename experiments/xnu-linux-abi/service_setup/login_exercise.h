@@ -32,6 +32,9 @@ static int rd_login_progress(int master)
   return 0;
  }
  if(rd_login_sent==2||(rd_login_sent==1&&!rd_login_seen[0]))return 0;
+ /* Stock boot also starts noninteractive Bash scripts, including shadow's
+  * /bin/sh. Wait for the console login prompt before sending commands. */
+ if(!strstr(rd_login_tail,"[root@rdxnu-installer ~]# "))return 0;
  int mib[]={CTL_KERN,KERN_PROC,KERN_PROC_ALL,0};size_t bytes=0;
  if(sysctl(mib,4,NULL,&bytes,NULL,0))return -1;
  bytes+=32*sizeof(struct kinfo_proc);struct kinfo_proc *table=malloc(bytes);if(!table)return -1;
@@ -39,15 +42,17 @@ static int rd_login_progress(int master)
  pid_t shell=0;
  size_t count_procs=bytes/sizeof(*table);
  for(size_t i=0;i<count_procs;i++){
-  if(table[i].kp_eproc.e_ucred.cr_uid!=0||(rd_login_sent&&table[i].kp_proc.p_pid==rd_login_pid[0]))continue;
+  pid_t pid=table[i].kp_proc.p_pid;
+  if(table[i].kp_eproc.e_ucred.cr_uid!=0||table[i].kp_eproc.e_tpgid!=pid||
+     strcmp(table[i].kp_proc.p_comm,"bash")||(rd_login_sent&&pid==rd_login_pid[0]))continue;
   pid_t ancestor=table[i].kp_eproc.e_ppid;
   for(unsigned depth=0;ancestor!=child&&ancestor>1&&depth<8;depth++){
    pid_t next=0;for(size_t j=0;j<count_procs;j++)if(table[j].kp_proc.p_pid==ancestor){next=table[j].kp_eproc.e_ppid;break;}ancestor=next;
   }
   if(ancestor!=child)continue;
-  char path[PROC_PIDPATHINFO_MAXSIZE];int length=proc_pidpath(table[i].kp_proc.p_pid,path,sizeof(path));
+  char path[PROC_PIDPATHINFO_MAXSIZE];int length=proc_pidpath(pid,path,sizeof(path));
   static const char suffix[]="/usr/bin/bash";
-  if(length>(int)sizeof(suffix)-1&&!strcmp(path+strlen(path)-(sizeof(suffix)-1),suffix)){shell=table[i].kp_proc.p_pid;break;}
+  if(length>(int)sizeof(suffix)-1&&!strcmp(path+strlen(path)-(sizeof(suffix)-1),suffix)){shell=pid;break;}
  }
  free(table);if(!shell)return 0;
  const char *check_bus=rd_login_sent?
@@ -63,5 +68,7 @@ static int rd_login_progress(int master)
   "%stest -o monitor && test \"$(/usr/bin/id -u)\" = 0 && "
   "printf '%%s%%s\\n' RDXNU_SYSTEMD_ LOGIN_%u; exit\n",check_bus,rd_login_sent+1);
  if(count<0||count>=(int)sizeof(command)||write(master,command,(size_t)count)!=count)return -1;
- rd_login_pid[rd_login_sent++]=shell;return 0;
+ rd_login_pid[rd_login_sent++]=shell;
+ rd_login_tail[0]='\0';rd_login_used=0;
+ return 0;
 }

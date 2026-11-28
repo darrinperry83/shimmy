@@ -448,3 +448,13 @@ and user-manager sessions. A PAM helper still aborts at `sigwait`.
 `out/checkpoints/4f685a35-f239-3227-9b93-d3b191af7ddd/service-health.log`
 records 13 failed units. All 49 baseline regression groups passed under
 `out/qualification/1795857844662437000`.
+
+The `3145ABE7` login replay exposed a forced-unmount lifetime bug. The saved
+panic resolves to `rd_cg_reclaim` during a systemd process's descriptor cleanup.
+Candidate `139D5A8D` retains the cgroup mount state and domain tree until its
+last vnode is reclaimed. A replay completed the same timeout teardown without
+panicking, and every sampled resource counter returned to zero. The login
+fixture then waited for the actual foreground Bash prompt so it would skip
+noninteractive boot scripts using the same binary. It verified two distinct
+original getty/login sessions, a system-bus reply and locale1 activation.
+See `out/checkpoints/139d5a8d-c9f9-38f0-b811-ff7bb2bd5227/login-acceptance.log`.
