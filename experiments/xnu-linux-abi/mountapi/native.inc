@@ -39,6 +39,14 @@ static void rd_fs_release(void *object)
     if(fs->mp&&!fs->attached){os_atomic_inc(&rd_fs_cleanup_pending,relaxed);thread_call_enter(fs->cleanup);}
     else rd_fs_free(fs);
 }
+static struct rd_fscontext *rd_fs_allocate(proc_t p)
+{
+    struct rd_fscontext *fs=kalloc_type(struct rd_fscontext,Z_WAITOK|Z_ZERO);if(!fs)return NULL;
+    os_ref_init(&fs->refs,NULL);lck_mtx_init(&fs->lock,&rd_fs_group,LCK_ATTR_NULL);
+    fs->domain=rd_linux_domain_hold(p);fs->cleanup=thread_call_allocate(rd_fs_cleanup,fs);
+    if(!fs->cleanup){rd_linux_domain_release(fs->domain);lck_mtx_destroy(&fs->lock,&rd_fs_group);kfree_type(struct rd_fscontext,fs);return NULL;}
+    os_atomic_inc(&rd_fs_live,relaxed);return fs;
+}
 static int rd_fs_close(struct fileglob *fg,vfs_context_t ctx)
 {(void)ctx;rd_fs_release(fg_get_data(fg));return 0;}
 static const struct fileops rd_fs_ops={
@@ -64,11 +72,7 @@ int rd_linux_fsopen(proc_t p,user_addr_t name,uint64_t flags,int32_t *result)
     /* ramfs and noswap must probe unavailable honestly: the Apple tmpfs
      * driver has not established a guarantee that it will never swap. */
     if(strcmp(type,"tmpfs"))return ENODEV;
-    struct rd_fscontext *fs=kalloc_type(struct rd_fscontext,Z_WAITOK|Z_ZERO);if(!fs)return ENOMEM;
-    os_ref_init(&fs->refs,NULL);lck_mtx_init(&fs->lock,&rd_fs_group,LCK_ATTR_NULL);
-    fs->domain=rd_linux_domain_hold(p);fs->cleanup=thread_call_allocate(rd_fs_cleanup,fs);
-    if(!fs->cleanup){rd_linux_domain_release(fs->domain);lck_mtx_destroy(&fs->lock,&rd_fs_group);kfree_type(struct rd_fscontext,fs);return ENOMEM;}
-    os_atomic_inc(&rd_fs_live,relaxed);
+    struct rd_fscontext *fs=rd_fs_allocate(p);if(!fs)return ENOMEM;
     error=rd_tmpfs_options(0,&fs->args,&fs->attributes,01777);
     struct fileproc *fp;int fd;
     if(!error)error=falloc_withinit(p,current_cached_proc_cred(p),vfs_context_current(),&fp,&fd,NULL,NULL);
@@ -228,4 +232,50 @@ int rd_linux_move_mount(proc_t p,int fromfd,user_addr_t from,int tofd,user_addr_
         }
     }
     lck_mtx_unlock(&fs->lock);fp_drop(p,fromfd,fp,0);return error;
+}
+/* Detach a leaf tmpfs from the namespace without revoking native open-file
+ * or cwd references. Its eventual destruction uses the same non-forced
+ * native unmount path as anonymous mount descriptors. */
+static int rd_linux_detach_leaf(proc_t p,mount_t mp)
+{
+    if(strcmp(mp->mnt_vfsstat.f_fstypename,"tmpfs"))return ENOTSUP;
+    struct rd_fscontext *owner=rd_fs_allocate(p);if(!owner)return ENOMEM;
+    int error=0;mount_lock(mp);
+    if(mp->mnt_lflag&(MNT_LUNMOUNT|MNT_LMOUNT|MNT_LDEAD))error=EBUSY;
+    else if(rd_linux_mount_detached(p,mp)||(mp->mnt_flag&MNT_ROOTFS)||!mp->mnt_vnodecovered)error=EINVAL;
+    if(!error)mp->mnt_lflag|=MNT_LMOUNT;mount_unlock(mp);
+    if(error){rd_fs_release(owner);return error;}
+    lck_rw_lock_exclusive(&mp->mnt_rwlock);
+    /* Guest mount/move/unmount are serialized by rd_mount_commands. Reject
+     * trees until recursive detach and descendant ownership are implemented. */
+    mount_t child;mount_list_lock();
+    TAILQ_FOREACH(child,&mountlist,mnt_list)
+        if(child!=mp&&child->mnt_vnodecovered&&vnode_mount(child->mnt_vnodecovered)==mp){error=ENOTSUP;break;}
+    mount_list_unlock();
+    vnode_t covered=mp->mnt_vnodecovered;
+    if(!error){
+        rd_mount_set_unpublished(mp,true);
+        vnode_lock_spin(covered);
+        if(covered->v_mountedhere!=mp)error=EINVAL;
+        else{
+            /* Keep the mount-owned usecount and covered pointer as a private
+             * metadata anchor. A slow '..' lookup already in flight must
+             * never encounter a NULL/freed covered vnode. New Linux lookups
+             * treat an unpublished root as its own parent. */
+            covered->v_mountedhere=NULL;CLR(covered->v_flag,VMOUNTEDHERE|VMOUNT);
+            wakeup(&covered->v_flag);
+        }
+        vnode_unlock(covered);
+        if(error)rd_mount_set_unpublished(mp,false);
+    }
+    if(!error){
+        mp->mnt_realrootvp=NULLVP;
+        name_cache_lock();mount_generation++;name_cache_unlock();
+        mount_list_remove(mp);
+        owner->mp=mp;owner->anchor=covered;owner->mounted=true;
+        os_atomic_inc(&rd_fs_detached,relaxed);
+    }
+    mount_lock(mp);mp->mnt_lflag&=~MNT_LMOUNT;mount_unlock(mp);
+    lck_rw_done(&mp->mnt_rwlock);
+    rd_fs_release(owner);return error;
 }

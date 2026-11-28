@@ -7,7 +7,7 @@ def overlay(root,edits):
     text=replace_once(data.decode(),'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
         (HERE/'service_setup/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     text=replace_once(text,'    if(nr==81||nr==436)',
-        '    if(nr==158||nr==159)value=rd_linux_service_setup(p,state,nr);\n    else if(nr==144||nr==146)value=rd_linux_identity(p,state,nr);\n    else if(nr==81||nr==436)')
+        '    if(nr==101||nr==115)value=rd_linux_service_sleep(state,nr);\n    else if(nr==140||nr==141)value=rd_linux_service_priority(p,state,nr);\n    else if(nr==158||nr==159)value=rd_linux_service_setup(p,state,nr);\n    else if((nr>=143&&nr<=147)||nr==149)value=rd_linux_identity(p,state,nr);\n    else if(nr==81||nr==436)')
     # Group state belongs to the task credential, survives exec and is copied
     # at fork. It is separate from shared-map bookkeeping and signal actions.
     text=replace_once(text,'    s->signal_trampoline=old->signal_trampoline;',
@@ -27,7 +27,17 @@ def overlay(root,edits):
         '    struct rd_linux_mm_state *mm;\n    uint32_t groups[16],group_count;\n    bool groups_valid;')
     edits[path]=(before,text.encode())
     path=root/'bsd/kern/kern_prot.c';before,data=edits[path] if path in edits else (path.read_bytes(),path.read_bytes())
-    edits[path]=(before,data+b'\n'+(HERE/'service_setup/groups.inc').read_bytes())
+    edits[path]=(before,data+b'\n'+(HERE/'service_setup/groups.inc').read_bytes()+b'\n'+(HERE/'service_setup/identity.inc').read_bytes())
+    path=root/'bsd/kern/kern_synch.c';before,data=edits[path] if path in edits else (path.read_bytes(),path.read_bytes())
+    edits[path]=(before,data+b'\n'+(HERE/'service_setup/sleep.inc').read_bytes())
+    path=root/'bsd/kern/tty.c';before,data=edits[path] if path in edits else (path.read_bytes(),path.read_bytes())
+    text=replace_once(data.decode(),'int\nttioctl_locked(struct tty *tp, u_long cmd, caddr_t data, int flag, proc_t p)\n{',
+        'static int rd_linux_tty_detach(proc_t,struct tty *);\nint\nttioctl_locked(struct tty *tp, u_long cmd, caddr_t data, int flag, proc_t p)\n{\n    if(cmd==TIOCNOTTY&&(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX))return rd_linux_tty_detach(p,tp);')
+    edits[path]=(before,text.encode()+b'\n'+(HERE/'service_setup/tty_detach.inc').read_bytes())
+    path=root/'bsd/kern/tty_tty.c';before,data=edits[path] if path in edits else (path.read_bytes(),path.read_bytes())
+    text=replace_once(data.decode(),'\tif (cmd == TIOCNOTTY) {',
+        '\tif (cmd == TIOCNOTTY && !(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)) {')
+    edits[path]=(before,text.encode())
     path=root/'bsd/kern/kern_resource.c';before,data=edits[path]
     text=replace_once(data.decode(),'#include <sys/resourcevar.h>',
         '#include <sys/resourcevar.h>\n#include <kern/rdxnu_linux_state.h>')

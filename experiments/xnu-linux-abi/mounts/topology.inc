@@ -2,6 +2,11 @@
  * references: native iteration/busy locks protect each reporting operation. */
 static LCK_GRP_DECLARE(rd_mount_group,"rd_linux_mounts");
 static LCK_MTX_DECLARE(rd_mount_lock,&rd_mount_group);
+/* Serialize guest topology mutations, never ordinary filesystem I/O. Native
+ * mount/vnode locks still protect publication against native callers. */
+static LCK_MTX_DECLARE(rd_mount_commands,&rd_mount_group);
+void rd_linux_mount_command_begin(void){lck_mtx_lock(&rd_mount_commands);}
+void rd_linux_mount_command_end(void){lck_mtx_unlock(&rd_mount_commands);}
 struct rd_mount_owner {struct rd_mount_owner *next;mount_t mp;uint64_t domain;bool unpublished;};
 static struct rd_mount_owner *rd_mount_owners;
 static void rd_mount_set_unpublished(mount_t mp,bool value)

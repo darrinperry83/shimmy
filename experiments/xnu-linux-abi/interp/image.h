@@ -18,6 +18,9 @@ static void rd_interp_release(struct rd_interp_image *interp, vfs_context_t cont
 static int rd_interp_prepare(struct image_params *imgp, struct rd_elf_plan *main,
                             struct rd_interp_image **out)
 {
+    /* Refuse identity transitions while exec can still return EACCES to the
+     * original image, before XNU's point of no return. */
+    if(!rd_elf_identity_allowed(imgp))return EACCES;
     if (!main->interpreter[0]) return 0;
     struct rd_interp_image *interp = kalloc_type(struct rd_interp_image,Z_WAITOK|Z_ZERO);
     if (!interp) return ENOMEM;

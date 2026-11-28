@@ -49,7 +49,7 @@ static int64_t rd_linux_terminal_select(proc_t p,arm_saved_state_t *state)
         if(copyout(&duration,ts,sizeof(duration)))error=EFAULT;}
     if(error==ERESTART)error=EINTR;return error?-rd_linux_errno(error):result;
 }
-static int64_t rd_linux_mount_dispatch(struct proc *p,arm_saved_state_t *state,uint64_t nr)
+static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *state,uint64_t nr)
 {
     user_addr_t a0=get_saved_state_reg(state,0),a1=get_saved_state_reg(state,1);
     if(nr==179){int e=rd_linux_sysinfo(p,a0);return e?-rd_linux_errno(e):0;}
@@ -87,4 +87,12 @@ static int64_t rd_linux_mount_dispatch(struct proc *p,arm_saved_state_t *state,u
     if(strcmp(type,"tmpfs"))return -19; /* No such filesystem, never synthetic success. */
     e=rd_linux_mount_tmpfs(p,a1,get_saved_state_reg(state,4),get_saved_state_reg(state,3));
     return e?-rd_linux_errno(e):0;
+}
+void rd_linux_mount_command_begin(void);
+void rd_linux_mount_command_end(void);
+static int64_t rd_linux_mount_dispatch(struct proc *p,arm_saved_state_t *state,uint64_t nr)
+{
+    bool topology=nr==39||nr==40;if(topology)rd_linux_mount_command_begin();
+    int64_t result=rd_linux_mount_dispatch_inner(p,state,nr);
+    if(topology)rd_linux_mount_command_end();return result;
 }

@@ -36,6 +36,7 @@ CASES=[
  ('entry',['entry/diagnose_vm.py']),
  ('fdcleanup',['fdcleanup/diagnose_vm.py']),
  ('service-setup',['service_setup/diagnose_vm.py']),
+ ('identity',['service_setup/diagnose_identity_vm.py']),
  ('procstat',['procstat/diagnose_vm.py']),
  ('pidfd',['pidfd/diagnose_vm.py']),
  ('console-bootstrap',['init/diagnose_console_bootstrap_vm.py']),
@@ -149,6 +150,11 @@ def qualify(args):
    report['manager_exit_expected']=wait_status in (0,9)
    if not data or not data['diagnostic_cleanup_pass']:raise RuntimeError('manager cleanup failed')
    save()
+ if args.enable_vfork:
+  status,data=run('systemd-login',[ABI/'service_setup/diagnose_login_vm.py'])
+  if status or not data or not data['native_systemd_getty_login_restart_pass']:
+   raise RuntimeError('systemd login/restart failed; evidence at '+str(target))
+  report['native_systemd_getty_login_restart_pass']=True;save()
  # Descendants and native final releases may outlive the diagnostic leader.
  # Keep every observed count and require convergence within a bounded window;
  # never rerun a failed contract or hide a persistent live object.

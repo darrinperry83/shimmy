@@ -11,3 +11,15 @@ static int64_t rd_linux_empty_ambient(arm_saved_state_t *state)
  if(operation==2)return -1; /* No inheritable capability can authorize a raise. */
  return -22;
 }
+/* The only supported securebits/keepcaps policy is the native default:
+ * root-based authorization and no privilege retention after an irreversible
+ * uid drop. Refuse policy changes until every corresponding check exists. */
+static int64_t rd_linux_default_securebits(proc_t p,arm_saved_state_t *state)
+{
+ uint64_t option=get_saved_state_reg(state,0),value=get_saved_state_reg(state,1);
+ if(option==7||option==27)return 0;
+ if(option==8)return value>1?-22:(value?-95:0);
+ kauth_cred_t cred=kauth_cred_proc_ref(p);bool root=kauth_cred_getuid(cred)==0;kauth_cred_unref(&cred);
+ if(!root)return -1;
+ return value?-95:0;
+}

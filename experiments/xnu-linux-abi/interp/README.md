@@ -55,3 +55,11 @@ the captured header page; nested interpreters and static TLS are rejected.
 Systemd's existing unbooted-user-manager diagnostic remains a separate negative
 control. This profile establishes a normal executable-path prerequisite for
 services; it does not bypass systemd's boot checks.
+
+The service-login extension permits set-id main executables when their bits
+cannot change the caller's effective UID/GID. This covers already-root PAM
+helpers; actual privilege transitions fail EACCES before task replacement.
+`AT_SECURE` reflects unequal real/effective IDs, allowing the original glibc
+loader to filter unsafe environment variables. The identity fixture checks
+these boundaries and exec preservation. Set-id interpreters and full
+privilege-changing ELF execution remain unsupported.

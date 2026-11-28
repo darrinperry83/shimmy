@@ -141,12 +141,13 @@ int rd_linux_mount_pts(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags
             vnode_put(nd.ni_vp);vnode_put(nd.ni_dvp);nameidone(&nd);}}
     struct munmap_args unmap={.addr=scratch,.len=PAGE_SIZE};int32_t result;(void)munmap(p,&unmap,&result);return error;
 }
+static int rd_linux_detach_leaf(proc_t,mount_t);
 int rd_linux_unmount_tmpfs(proc_t p,user_addr_t path,uint64_t flags)
 {
     vfs_context_t ctx=vfs_context_current();int error=suser(vfs_context_ucred(ctx),NULL);
     if(error)return error;
     if(!rd_linux_domain_id(p)||!p->p_fd.fd_rdir)return EPERM;
-    if(flags&~8ULL)return ENOTSUP; /* Lazy/force/expire need separate Linux semantics. */
+    if(flags&~10ULL)return ENOTSUP; /* Force/expire need separate Linux semantics. */
     struct nameidata nd;NDINIT(&nd,LOOKUP,OP_UNMOUNT,FOLLOW|AUDITVNPATH1,UIO_USERSPACE64,path,ctx);
     if(flags&8)nd.ni_flag|=NAMEI_NOFOLLOW_ANY;
     error=namei(&nd);if(error)return error;
@@ -157,6 +158,7 @@ int rd_linux_unmount_tmpfs(proc_t p,user_addr_t path,uint64_t flags)
     else error=mac_mount_check_umount(ctx,mp);
 #endif
     if(error){vnode_put(vp);return error;}
+    if(flags&2){error=rd_linux_detach_leaf(p,mp);vnode_put(vp);return error;}
     mount_ref(mp,0);vnode_put(vp);return safedounmount(mp,0,ctx);
 }
 int rd_linux_remount(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags)
@@ -190,6 +192,7 @@ int rd_linux_getcwd(proc_t p,user_addr_t destination,uint64_t capacity,user_ssiz
     if(!capacity)return ERANGE;
     proc_dirs_lock_shared(p);vnode_t cwd=p->p_fd.fd_cdir;uint32_t vid=cwd?vnode_vid(cwd):0;if(cwd)vnode_hold(cwd);proc_dirs_unlock_shared(p);
     if(!cwd)return ENOENT;int error=vnode_getwithvid(cwd,vid);vnode_drop(cwd);if(error)return error;
+    if(rd_linux_mount_detached(p,vnode_mount(cwd))){vnode_put(cwd);return ENOENT;}
     char *text=kalloc_data(MAXPATHLEN,Z_WAITOK);if(!text){vnode_put(cwd);return ENOMEM;}
     int length=MAXPATHLEN;error=build_path(cwd,text,MAXPATHLEN,&length,0,vfs_context_current());vnode_put(cwd);
     if(!error){size_t bytes=strlen(text)+1;if(bytes>capacity)error=ERANGE;else{error=copyout(text,destination,bytes);if(!error)*result=(user_ssize_t)bytes;}}

@@ -100,7 +100,10 @@ int rd_linux_terminal_ioctl(proc_t p,int fd,uint32_t request,user_addr_t address
     case 0x5411:command=TIOCOUTQ;bytes=sizeof(int);output=true;break;
     case 0x5421:command=FIONBIO;bytes=sizeof(int);input=true;break;
     case 0x540c:command=TIOCEXCL;break;case 0x540d:command=TIOCNXCL;break;
-    case 0x540e:if(address){error=ENOTSUP;goto done;}command=TIOCSCTTY;break;
+    /* Linux's force flag also permits ordinary acquisition of an unowned
+     * terminal. Always try XNU's ownership checks. Stealing another session's
+     * tty remains refused by the native implementation; never fake success. */
+    case 0x540e:if(address>1){error=EINVAL;goto done;}command=TIOCSCTTY;break;
     case 0x5422:command=TIOCNOTTY;break;
     case 0x540f:command=TIOCGPGRP;bytes=sizeof(int);output=true;break;
     case 0x5410:command=TIOCSPGRP;bytes=sizeof(int);input=true;break;

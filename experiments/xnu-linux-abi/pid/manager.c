@@ -19,9 +19,16 @@
 #include <stdbool.h>
 static pid_t child;
 static volatile sig_atomic_t expired;
+#ifdef RD_EXERCISE_LOGIN
+#include "../service_setup/login_exercise.h"
+#endif
 static int drain_console(int fd){
  char text[4096];ssize_t got;
- while((got=read(fd,text,sizeof(text)))>0){ssize_t at=0;while(at<got){ssize_t n=write(1,text+at,(size_t)(got-at));if(n<0&&errno==EINTR)continue;if(n<=0)return -1;at+=n;}}
+ while((got=read(fd,text,sizeof(text)))>0){
+#ifdef RD_EXERCISE_LOGIN
+  rd_login_observe(text,(size_t)got);
+#endif
+  ssize_t at=0;while(at<got){ssize_t n=write(1,text+at,(size_t)(got-at));if(n<0&&errno==EINTR)continue;if(n<=0)return -1;at+=n;}}
  return got==0||errno==EAGAIN||errno==EWOULDBLOCK||errno==EIO?0:-1;
 }
 static void timeout(int signal){(void)signal;expired=1;if(child>0)kill(-child,SIGKILL);static const char message[]="PID1_MANAGER_TIMEOUT\n";write(2,message,sizeof(message)-1);}
@@ -46,11 +53,20 @@ static int cleanup_mounts(const char *root){
 int main(int argc,char **argv){
  if((argc<2||argc>4)||geteuid()!=0)return 2;
  bool capture=argc>=3&&!strcmp(argv[2],"console");if(argc>=3&&!capture)return 2;
+#ifdef RD_EXERCISE_LOGIN
+ if(!capture)return 2;
+#endif
  int master=-1,slave=-1;
  if(capture){master=posix_openpt(O_RDWR|O_NOCTTY);if(master<0||grantpt(master)||unlockpt(master))return 2;
   char *name=ptsname(master);if(!name||(slave=open(name,O_RDWR|O_NOCTTY))<0||fcntl(master,F_SETFL,O_NONBLOCK))return 2;}
  char root[PATH_MAX];if(!realpath(argv[1],root)||!strcmp(root,"/"))return 2;
- signal(SIGALRM,timeout);alarm(20);fflush(NULL);pid_t parent=getpid();child=fork();if(child<0)return 2;
+ signal(SIGALRM,timeout);
+#ifdef RD_EXERCISE_LOGIN
+ alarm(45);
+#else
+ alarm(20);
+#endif
+ fflush(NULL);pid_t parent=getpid();child=fork();if(child<0)return 2;
  if(!child){
   uint32_t command=capture?2:1;uint64_t key=0;size_t size=sizeof(key);struct rlimit core={0,0};
   if(setrlimit(RLIMIT_CORE,&core)||setsid()<0)_exit(120);
@@ -62,16 +78,27 @@ int main(int argc,char **argv){
  }
  int status=0;pid_t got;
  if(capture){close(slave);for(;;){
-   if(drain_console(master))goto capture_error;got=waitpid(child,&status,WNOHANG);if(got==child)break;if(got<0&&errno!=EINTR)goto capture_error;
+   if(drain_console(master))goto capture_error;
+#ifdef RD_EXERCISE_LOGIN
+   if(rd_login_progress(master))goto capture_error;
+#endif
+   got=waitpid(child,&status,WNOHANG);if(got==child)break;if(got<0&&errno!=EINTR)goto capture_error;
    struct pollfd event={.fd=master,.events=POLLIN};if(poll(&event,1,100)<0&&errno!=EINTR)goto capture_error;
   }}else do{got=waitpid(child,&status,0);}while(got<0&&errno==EINTR);
  alarm(0);child=0;if(got<0||getpid()!=parent)return 1;
  if(cleanup_mounts(root))return 1;
- if(capture){if(drain_console(master))return 1;close(master);puts("PID1_MANAGER_NATIVE_CONSOLE_CAPTURE_PASS");}
+ if(capture){if(drain_console(master)){perror("PID1_MANAGER_FINAL_DRAIN_ERROR");return 1;}close(master);puts("PID1_MANAGER_NATIVE_CONSOLE_CAPTURE_PASS");}
  puts("PID1_MANAGER_MOUNT_CLEANUP_PASS");
  printf("XNU_PID1_MANAGER_ATTEMPT status=%d exited=%d code=%d signal=%d\n",status,WIFEXITED(status)!=0,WIFEXITED(status)?WEXITSTATUS(status):-1,WIFSIGNALED(status)?WTERMSIG(status):0);
+#ifdef RD_EXERCISE_LOGIN
+ printf("SYSTEMD_LOGIN_EXERCISE sessions=%u first_pid=%d second_pid=%d first_output=%d second_output=%d timeout=%d\n",rd_login_sent,rd_login_pid[0],rd_login_pid[1],rd_login_seen[0],rd_login_seen[1],expired);
+ if(rd_login_pass()&&!expired){puts("XNU_SYSTEMD_GETTY_LOGIN_RESTART_PASS");return 0;}
+ return expired?124:1;
+#else
  return expired?124:0;
+#endif
  capture_error:
+ perror("PID1_MANAGER_CAPTURE_ERROR");
  if(child>0){kill(-child,SIGKILL);while(waitpid(child,&status,0)<0&&errno==EINTR){}child=0;}
  alarm(0);(void)cleanup_mounts(root);if(master>=0)close(master);return expired?124:1;
 }

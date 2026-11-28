@@ -76,6 +76,28 @@ int main(void)
     CHECK(close(file)==0&&close(dir)==0&&close(mfd)==0&&close(fs)==0);
     CHECK(umount("/tmp/attached")==0);
     puts("LINUX_MOUNTAPI_ATTACH_READONLY_PASS");
+    /* Lazy credential teardown must preserve old files/cwd and allow a new
+     * mount at the same name. The old deferred cleanup must not detach it. */
+    CHECK(mount("tmpfs","/tmp/attached","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
+    dir=open("/tmp/attached",O_RDONLY|O_DIRECTORY);CHECK(dir>=0);
+    CHECK(mkdirat(dir,"nested",0700)==0);
+    file=openat(dir,"survivor",O_CREAT|O_EXCL|O_RDWR,0600);CHECK(file>=0&&write(file,"old",3)==3);
+    CHECK(fchdir(dir)==0&&umount2("/tmp/attached",MNT_DETACH|UMOUNT_NOFOLLOW)==0);
+    char cwd[256];errno=0;CHECK(getcwd(cwd,sizeof(cwd))==NULL&&errno==ENOENT);
+    CHECK(fstat(dir,&st)==0);
+    parent=openat(dir,"..",O_RDONLY|O_DIRECTORY);
+    CHECK(parent>=0&&fstat(parent,&up)==0&&up.st_dev==st.st_dev&&up.st_ino==st.st_ino&&close(parent)==0);
+    nested=openat(dir,"nested",O_RDONLY|O_DIRECTORY);CHECK(nested>=0);
+    parent=openat(nested,"..",O_RDONLY|O_DIRECTORY);
+    CHECK(parent>=0&&fstat(parent,&up)==0&&up.st_dev==st.st_dev&&up.st_ino==st.st_ino&&close(parent)==0&&close(nested)==0);
+    CHECK(mount("tmpfs","/tmp/attached","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
+    int replacement=open("/tmp/attached/new",O_CREAT|O_EXCL|O_RDWR,0600);
+    CHECK(replacement>=0&&write(replacement,"new",3)==3);
+    CHECK(lseek(file,0,SEEK_SET)==0&&read(file,data,sizeof(data))==3&&!memcmp(data,"old",3));
+    CHECK(chdir("/")==0&&close(dir)==0&&close(file)==0&&sleep(2)==0);
+    CHECK(lseek(replacement,0,SEEK_SET)==0&&read(replacement,data,sizeof(data))==3&&!memcmp(data,"new",3));
+    CHECK(close(replacement)==0&&umount("/tmp/attached")==0);
+    puts("LINUX_MOUNTAPI_LAZY_REPLACEMENT_PASS");
     /* Reopened native directories and cwd retain an orphaned detached mount.
      * Wait across deferred unmount retries, then check the original inode. */
     fs=context();CHECK(fs>=0&&config(fs,FSCONFIG_CMD_CREATE,NULL,NULL)==0);
@@ -83,7 +105,7 @@ int main(void)
     dir=openat(mfd,".",O_RDONLY|O_DIRECTORY);CHECK(dir>=0);
     file=openat(dir,"survivor",O_CREAT|O_RDWR,0600);CHECK(file>=0&&write(file,"alive",5)==5);
     CHECK(fchdir(dir)==0&&close(fs)==0&&close(mfd)==0&&close(dir)==0);
-    sleep(2);CHECK(lseek(file,0,SEEK_SET)==0);memset(data,0,sizeof(data));
+    CHECK(sleep(2)==0&&lseek(file,0,SEEK_SET)==0);memset(data,0,sizeof(data));
     CHECK(read(file,data,sizeof(data))==5&&!strcmp(data,"alive"));CHECK(close(file)==0);
     file=open("survivor",O_RDONLY);CHECK(file>=0&&close(file)==0&&chdir("/")==0);
     puts("LINUX_MOUNTAPI_DETACHED_LIFETIME_PASS");

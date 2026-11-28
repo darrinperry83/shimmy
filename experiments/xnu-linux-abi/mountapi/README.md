@@ -51,11 +51,22 @@ unavailable: the Apple driver has not established those guarantees. Systemd
 has explicit fallback probes for these cases.
 
 This is not the entire Linux mount API. Open-tree cloning, fspick,
-mount_setattr, arbitrary attached-tree moves, mount namespaces, BENEATH
-replacement and lazy detach are not supplied by this batch. Systemd's first
-credentials setup passes on the tested candidate; replacement on service
-restart still requires lazy-detach support. Its first getty attempt proceeds
-to the independently missing capability API.
+mount_setattr, arbitrary attached-tree moves, mount namespaces and BENEATH
+replacement remain unavailable.
+
+The service-login extension implements `umount2(MNT_DETACH)` for an owned leaf
+tmpfs, including the no-follow flag. It disconnects native publication and
+global enumeration, preserves old open files/cwd, and permits a replacement at
+the same target. Deferred cleanup never disconnects the replacement. Guest
+mount/move/unmount commands share a topology mutex; ordinary I/O does not.
+Unpublished roots cannot escape through `..`, and getcwd reports ENOENT.
+
+Recursive detach and reattaching an already-published mount descriptor remain
+unsupported. The old covered vnode is retained as a metadata anchor until the
+detached filesystem is reclaimed, so it can keep the former parent filesystem
+busy longer than Linux does. Complete detached-tree/parent lifetime semantics
+remain unqualified. The leaf lifecycle supports systemd's credentials
+replacement fallback and is checked separately from full mount-ABI claims.
 
 ## Validation
 

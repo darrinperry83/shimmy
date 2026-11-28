@@ -128,8 +128,22 @@ static int pts_batch(void){
  PROGRESS("TTY_PHASE_INSTANCES");
  long child=SC(220,17,0,0,0);CHECK(child>=0);
  if(!child){PROGRESS("TTY_CHILD_BEFORE_CLOSE");CHECK(close(master)==0);PROGRESS("TTY_CHILD_AFTER_CLOSE");long self=SC(172,0,0,0,0);CHECK(SC(157,0,0,0,0)==self);PROGRESS("TTY_CHILD_SESSION");
-  CHECK(tty_ioctl(slave,0x540e,0)==0);PROGRESS("TTY_CHILD_CTTY");int group=0;CHECK(tty_ioctl(slave,0x540f,&group)==0&&group==self);
+  CHECK(tty_ioctl(slave,0x540e,(void *)1)==0&&tty_ioctl(slave,0x540e,0)==0);PROGRESS("TTY_CHILD_CTTY");int group=0;CHECK(tty_ioctl(slave,0x540f,&group)==0&&group==self);
   long controlling=open("/dev/tty",0x102);CHECK(controlling>=0);PROGRESS("TTY_CHILD_CONTROLLING_OPEN");CHECK(SC(64,controlling,"CTTY_READY\n",11,0)==11);PROGRESS("TTY_CHILD_READY_SENT");char input[16]={};CHECK(SC(63,controlling,input,15,0)==9&&equal(input,"terminal\n"));PROGRESS("TTY_CHILD_INPUT_READ");
+  /* A member loses only its own ctty; the session leader detaches the entire
+   * session, preserving the open slave for a later TIOCSCTTY acquisition. */
+  long member=SC(220,17,0,0,0);CHECK(member>=0);
+  if(!member){CHECK(tty_ioctl(slave,0x5422,0)==0&&tty_ioctl(slave,0x540f,&group)==-25);CHECK(tty_ioctl(slave,0x540e,(void *)1)==-1);return 43;}
+  int status=0;CHECK(SC(260,member,&status,0,0)==member&&status==(43<<8));
+  CHECK(tty_ioctl(slave,0x540f,&group)==0&&group==self);
+  u64 blocked=1|(1ULL<<17),pending=0,previous=0;
+  CHECK(sc(135,0,(u64)&blocked,(u64)&previous,8,0,0)==0);
+  CHECK(tty_ioctl(slave,0x5422,0)==0&&tty_ioctl(slave,0x540f,&group)==-25);
+  CHECK(SC(136,&pending,8,0,0)==0&&(pending&blocked)==blocked);
+  struct {u64 handler,flags,restorer,mask;} ignore={.handler=1};
+  CHECK(sc(134,1,(u64)&ignore,0,8,0,0)==0&&sc(135,2,(u64)&previous,0,8,0,0)==0);
+  CHECK(open("/dev/tty",0x102)==-6);
+  CHECK(tty_ioctl(slave,0x540e,(void *)1)==0&&tty_ioctl(slave,0x540f,&group)==0&&group==self);
   CHECK(SC(64,controlling,"CTTY_PASS\n",10,0)==10&&close(controlling)==0);return 42;}
  struct {int fd;short events,revents;} poll={(int)master,1,0};struct {long sec,nsec;} timeout={5,0};
  PROGRESS("TTY_PARENT_POLL");CHECK(sc(73,(u64)&poll,1,(u64)&timeout,0,8,0)==1);PROGRESS("TTY_PARENT_POLL_DONE");

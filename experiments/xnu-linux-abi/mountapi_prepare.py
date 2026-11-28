@@ -13,8 +13,8 @@ def overlay(root, edits):
     path, before, text = read('bsd/kern/rdxnu_linux_exec.h')
     text = replace_once(text, 'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
         (HERE/'mountapi/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
-    text = replace_once(text, '    if(nr==158||nr==159)',
-        '    if(nr==429||nr==430||nr==431||nr==432)value=rd_linux_mountapi_dispatch(p,state,nr);\n    else if(nr==158||nr==159)')
+    text = replace_once(text, '    else if(nr==158||nr==159)',
+        '    else if(nr==429||nr==430||nr==431||nr==432)value=rd_linux_mountapi_dispatch(p,state,nr);\n    else if(nr==158||nr==159)')
     edits[path] = before, text.encode()
     path, before, text = read('bsd/sys/file_internal.h')
     text = replace_once(text, 'DTYPE_RDXNU_PIDFD = 17', 'DTYPE_RDXNU_PIDFD = 17,\n\tDTYPE_RDXNU_FSOPEN = 18')
@@ -30,11 +30,21 @@ dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx)
 static int
 rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detached)
 {''')
+    text = replace_once(text, 'static int rd_dounmount(struct mount *,int,int,vfs_context_t,bool);',
+        'bool rd_linux_mount_detached(proc_t,mount_t);\nstatic int rd_dounmount(struct mount *,int,int,vfs_context_t,bool);')
     start = text.index('rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detached)\n{')
     end = text.index('\n/*\n * Unmount any mounts', start)
     body = text[start:end]
+    body = replace_once(body, '\tmount_lock(mp);\n\n\t/*\n\t * If already an unmount', '''\tmount_lock(mp);
+    /* Private cleanup owns an unpublished mount. A public unmount through
+     * an old directory fd must not remove its already-unlisted mount twice. */
+    if(!detached&&rd_linux_mount_detached(vfs_context_proc(ctx),mp)){
+        if(withref)mount_drop(mp,1);mount_unlock(mp);return EINVAL;
+    }
+\t/*
+\t * If already an unmount''')
     for old, new in (
-        ('if (!(flags & MNT_FORCE)) {', 'if (!detached && !(flags & MNT_FORCE)) {'),
+        ('if (!(flags & MNT_FORCE)) {', 'if (!detached && !rd_linux_mount_detached(vfs_context_proc(ctx),mp) && !(flags & MNT_FORCE)) {'),
         ('IOBSDMountChange(mp, kIOMountChangeUnmount);', 'if(!detached)IOBSDMountChange(mp, kIOMountChangeUnmount);'),
         ('\tmount_list_remove(mp);', '\tif(!detached)mount_list_remove(mp);'),
         ('if ((coveredvp = mp->mnt_vnodecovered) != NULLVP) {', 'if (!detached && (coveredvp = mp->mnt_vnodecovered) != NULLVP) {'),

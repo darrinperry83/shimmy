@@ -9,9 +9,17 @@ reserved arguments fail EINVAL.
 
 There is no per-process capability cache to diverge from native credentials and
 no native credential mutation in this handler. This does not implement capget,
-capset, bounding-set changes, file capabilities, securebits or capability-based
+capset, bounding-set changes, file capabilities or capability-based
 privilege separation. Those APIs remain unsupported. In particular, an empty
 ambient set does not mean a native root process has dropped its privileges.
+
+The immutable native default policy is now queryable: `PR_GET_SECUREBITS` and
+`PR_GET_KEEPCAPS` return zero. Setting securebits to the same zero policy requires
+native root authority; clearing already-clear keepcaps is idempotent. Nonzero
+policy changes return `EOPNOTSUPP`. This avoids systemd attempting to change a
+policy already in effect, without claiming capability grants, retention or
+unenforced privilege drops. Fork/exec and unprivileged queries are covered by
+the service identity fixture.
 
 ```
 python3 experiments/xnu-linux-abi/ambient/verify.py --linux-reference
