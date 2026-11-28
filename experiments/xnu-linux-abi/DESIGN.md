@@ -201,6 +201,12 @@ python3 stage_boot_candidate.py --candidate out/t6020/*mounts
 For the first hardware experiment, boot a separate matching full Darwin
 installation with its own recovery and boot policy. The installed RMatrixOS
 Asahi stub is based on 22G74 and contains no matching 25F80 runtime system.
+Add an ordinary APFS volume in the existing container for the test macOS
+install. Let the installer create its System and Data volume group. The
+Arch root uses its own case-sensitive APFS volume. The installation target
+record binds the test volume's original UUID to the exact kernel bundle.
+Run `installer/inspect_physical_target.py <physical-target.json>` to
+recheck that identity and the installed build before using Recovery.
 The staged bundle includes a native syscall probe and the original Arch
 dynamic loader to identify the running kernel and test Linux ELF execution.
 The VM console uses AppleParavirtDisplay. Built-in display and keyboard
