@@ -458,3 +458,12 @@ fixture then waited for the actual foreground Bash prompt so it would skip
 noninteractive boot scripts using the same binary. It verified two distinct
 original getty/login sessions, a system-bus reply and locale1 activation.
 See `out/checkpoints/139d5a8d-c9f9-38f0-b811-ff7bb2bd5227/login-acceptance.log`.
+
+The `139D5A8D` boot also exercises blocked signal waits for the PAM helper,
+native task I/O priority for the shadow check, and the original static PIE
+Arch `ldconfig` with its libc-managed TLS. The real `shadow.service`,
+`ldconfig.service`, and `systemd-update-done.service` complete successfully.
+The Linux reference and XNU VFS fixture cover data and metadata flushes,
+nanosecond timestamps, `UTIME_OMIT`, held file descriptors, and symlink
+updates. The candidate's `durable-file-acceptance.log` and `login-acceptance.log`
+record the fixture and original unit results.

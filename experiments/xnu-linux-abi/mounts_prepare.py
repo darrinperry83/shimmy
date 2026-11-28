@@ -22,7 +22,7 @@ def overlay(root,edits):
     s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
         '    else if(nr==161){int error=rd_linux_sethostname(p,get_saved_state_reg(state,0),(int)get_saved_state_reg(state,1));value=error?-rd_linux_errno(error):0;}\n    else if (nr == 291) value=rd_linux_statx(p,state);')
     s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
-        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if(nr==32||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||(nr>=52&&nr<=55)||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==179||nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==47||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
+        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if(nr==32||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||(nr>=52&&nr<=55)||nr==82||nr==83||nr==88||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==179||nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==47||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
     # MAP_STACK is a Linux hint, not Darwin's similarly numbered flag.
     s=replace_once(s,'if ((flags & ~0x1832ULL) || !(flags & 2)) return -95;',
         'if ((flags & ~0x21833ULL) || ((flags & 3)!=1 && (flags & 3)!=2) || ((flags & 1)&&(flags & 0x20))) return -95;')
@@ -43,6 +43,32 @@ def overlay(root,edits):
             s=replace_once(s,'if(isstat64==2)rd_linux_mount_id=vfs_mount_id(vnode_mount((vnode_t)data))+1;',
                 'if(isstat64==2){rd_linux_mount_id=vfs_mount_id(vnode_mount((vnode_t)data))+1;rd_linux_mount_root=vnode_isvroot((vnode_t)data);}')
         else:
+            a=s.index('static int\nsetutimes(')
+            b=s.index('\n/*',a)
+            timestamps=s[a:b]
+            timestamps=replace_once(timestamps,
+                'setutimes(vfs_context_t ctx, vnode_t vp, const struct timespec *ts,\n    int nullflag)',
+                'setutimes_fields(vfs_context_t ctx, vnode_t vp, const struct timespec *ts,\n    int nullflag, unsigned fields)')
+            timestamps=replace_once(timestamps,
+                '\tVATTR_SET(&va, va_access_time, ts[0]);\n\tVATTR_SET(&va, va_modify_time, ts[1]);',
+                '    if (fields & RD_UTIME_ACCESS) {\n        VATTR_SET(&va, va_access_time, ts[0]);\n    }\n    if (fields & RD_UTIME_MODIFY) {\n        VATTR_SET(&va, va_modify_time, ts[1]);\n    }')
+            timestamps=replace_once(timestamps,
+                '\terror = mac_vnode_check_setutimes(ctx, vp, ts[0], ts[1]);',
+                '    struct timespec policy_times[2] = {ts[0], ts[1]};\n    if (fields != (RD_UTIME_ACCESS | RD_UTIME_MODIFY)) {\n        struct vnode_attr previous;\n        VATTR_INIT(&previous);\n        if (!(fields & RD_UTIME_ACCESS)) {\n            VATTR_WANTED(&previous, va_access_time);\n        }\n        if (!(fields & RD_UTIME_MODIFY)) {\n            VATTR_WANTED(&previous, va_modify_time);\n        }\n        error = vnode_getattr(vp, &previous, ctx);\n        if (error) {\n            goto out;\n        }\n        if (VATTR_IS_SUPPORTED(&previous, va_access_time)) {\n            policy_times[0] = previous.va_access_time;\n        }\n        if (VATTR_IS_SUPPORTED(&previous, va_modify_time)) {\n            policy_times[1] = previous.va_modify_time;\n        }\n    }\n    error = mac_vnode_check_setutimes(ctx, vp, policy_times[0], policy_times[1]);')
+            timestamps=replace_once(timestamps,
+                'mac_vnode_notify_setutimes(ctx, vp, ts[0], ts[1]);',
+                'mac_vnode_notify_setutimes(ctx, vp, policy_times[0], policy_times[1]);')
+            s=(s[:a]+'enum { RD_UTIME_ACCESS = 1, RD_UTIME_MODIFY = 2 };\n\n'+timestamps+
+                '\nstatic int\nsetutimes(vfs_context_t ctx, vnode_t vp, const struct timespec *ts, int nullflag)\n'
+                '{\n    return setutimes_fields(ctx, vp, ts, nullflag, RD_UTIME_ACCESS | RD_UTIME_MODIFY);\n}\n'+s[b:])
+            a=s.index('static int\nfsync_common(')
+            b=s.index('\n/*',a)
+            flush=s[a:b]
+            flush=replace_once(flush,'\tif ((error = vnode_getwithref(vp))) {',
+                '    if ((os_atomic_load(&p->p_ladvflag, relaxed) & P_RDXNU_LINUX) && rd_linux_path_fileglob(fp->fp_glob)) {\n'
+                '        file_drop(uap->fd);\n        return EBADF;\n    }\n\tif ((error = vnode_getwithref(vp))) {')
+            s=s[:a]+'bool rd_linux_path_fileglob(struct fileglob *);\n\n'+flush+s[b:]
+            s+='\n'+(HERE/'mounts/timestamps.inc').read_text()
             s=replace_once(s,'#include <sys/mount_internal.h>','#include <sys/mount_internal.h>\n#include "rdxnu_linux_statfs.h"')
             s=replace_once(s,'error = copyout(sfsp, uap->buf, sizeof(*sfsp));',
                 'error = (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)?rd_linux_statfs_copyout(sfsp,uap->buf):copyout(sfsp,uap->buf,sizeof(*sfsp));')

@@ -8,6 +8,7 @@ bool rd_linux_reactor_getfl(struct proc *,int,int64_t *);
 int rd_linux_timer_create(struct proc *,int,uint32_t,int32_t *);
 int rd_linux_timer_control(struct proc *,int,bool,uint32_t,user_addr_t,user_addr_t);
 int rd_linux_signalfd(struct proc *,int,user_addr_t,uint64_t,uint32_t,int32_t *);
+int rd_linux_sigtimedwait(struct proc *,user_addr_t,user_addr_t,user_addr_t,uint64_t,int32_t *);
 int rd_linux_futex(struct proc *,user_addr_t,uint32_t,int32_t,user_addr_t,int32_t *);
 static int64_t rd_linux_reactor(struct proc *p,arm_saved_state_t *state,uint64_t nr)
 {
@@ -20,6 +21,7 @@ static int64_t rd_linux_reactor(struct proc *p,arm_saved_state_t *state,uint64_t
     else if(nr==85)error=rd_linux_timer_create(p,(int)a0,(uint32_t)a1,&result);
     else if(nr==86)error=rd_linux_timer_control(p,(int)a0,true,(uint32_t)a1,a2,a3);
     else if(nr==87)error=rd_linux_timer_control(p,(int)a0,false,0,a1,0);
+    else if(nr==137)error=rd_linux_sigtimedwait(p,a0,a1,a2,a3,&result);
     else error=rd_linux_signalfd(p,(int)a0,a1,a2,(uint32_t)a3,&result);
     if(error==ERESTART)error=EINTR;
     if(error==ETIMEDOUT)return -110;

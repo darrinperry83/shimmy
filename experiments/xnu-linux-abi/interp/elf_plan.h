@@ -52,6 +52,7 @@ static int rd_elf_plan_at(const void *header, size_t available, uint64_t file_si
     plan.phnum = e.phnum;
     plan.low = UINT64_MAX;
     int valid_entry = 0, has_tls = 0;
+    struct rd_elf_phdr tls = {0};
     for (unsigned i = 0; i < e.phnum; i++) {
         struct rd_elf_phdr p;
         memcpy(&p, bytes + e.phoff + i * e.phentsize, sizeof(p));
@@ -66,12 +67,17 @@ static int rd_elf_plan_at(const void *header, size_t available, uint64_t file_si
             memcpy(plan.interpreter, path, p.filesz);
             continue;
         }
-        /* The dynamic linker owns TLS allocation; reject unbounded metadata. */
+        /* The userspace loader or static libc initializes TLS. Only accept
+         * a bounded template backed by readable bytes in the image. */
         if (p.type == 7) {
             if (has_tls || p.filesz > p.memsz || p.offset > file_size ||
                 p.filesz > file_size - p.offset || p.memsz > RD_ELF_MAX_SPAN ||
+                p.vaddr > UINT64_MAX - bias ||
                 (p.align > 1 && (p.align & (p.align - 1)))) return 2;
-            has_tls = 1; continue;
+            has_tls = 1;
+            p.vaddr += bias;
+            tls = p;
+            continue;
         }
         if (p.type == 0x6474e551 && (p.flags & 1)) return 2;
         if (p.type != 1) {
@@ -109,8 +115,22 @@ static int rd_elf_plan_at(const void *header, size_t available, uint64_t file_si
             plan.phdr = p.vaddr + e.phoff - p.offset;
         plan.loads[plan.count++] = p;
     }
-    if ((has_tls && !plan.interpreter[0]) || !plan.count || !valid_entry || !plan.phdr ||
+    if (!plan.count || !valid_entry || !plan.phdr ||
         plan.high - plan.low > RD_ELF_MAX_SPAN) return 2;
+    if (has_tls) {
+        int covered = 0;
+        for (unsigned i = 0; i < plan.count; i++) {
+            const struct rd_elf_phdr *load = &plan.loads[i];
+            if (tls.vaddr < load->vaddr || tls.offset < load->offset) continue;
+            uint64_t relative = tls.vaddr - load->vaddr;
+            if (relative == tls.offset - load->offset && relative <= load->filesz &&
+                tls.filesz <= load->filesz - relative) {
+                covered = 1;
+                break;
+            }
+        }
+        if (!covered) return 2;
+    }
     plan.initial_entry = plan.entry;
     *out = plan;
     return 0;

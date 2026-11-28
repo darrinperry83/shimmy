@@ -112,6 +112,12 @@ static int sleep_contract(int native)
 }
 static int priority_child(void)
 {
+ const unsigned priorities[]={2U<<13|7U,3U<<13,2U<<13|4U,0U};
+ for(unsigned i=0;i<sizeof(priorities)/sizeof(priorities[0]);i++){
+  CHECK(syscall(SYS_ioprio_set,1,0,priorities[i])==0);
+  CHECK(syscall(SYS_ioprio_get,1,0)==(long)priorities[i]);
+ }
+ errno=0;CHECK(syscall(SYS_ioprio_get,0,0)==-1&&errno==EINVAL);
  CHECK(setpriority(PRIO_PROCESS,0,5)==0&&getpriority(PRIO_PROCESS,0)==5);
  CHECK(syscall(SYS_getpriority,PRIO_PROCESS,0)==15);
  CHECK(setgid(1302)==0&&setuid(1202)==0);

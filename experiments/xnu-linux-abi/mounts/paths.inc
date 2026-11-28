@@ -1,6 +1,8 @@
 /* Mountpoint and installer path operations use the same native lookup,
  * credentials and MAC policy as all other XNU filesystem operations. */
 #include <sys/stdio.h>
+int rd_linux_fsync(proc_t, int, bool);
+int rd_linux_utimensat(int, user_addr_t, user_addr_t, uint32_t);
 static int64_t rd_linux_mount_paths(struct proc *p,arm_saved_state_t *state,uint64_t nr)
 {
     uint64_t a0=get_saved_state_reg(state,0),a1=get_saved_state_reg(state,1);
@@ -33,7 +35,11 @@ static int64_t rd_linux_mount_paths(struct proc *p,arm_saved_state_t *state,uint
         if (nr == 54) a4 &= ~0x1000ULL;
         else a3 &= ~0x1000ULL;
     }
-    if(nr==32){
+    if(nr==82||nr==83){
+        error=rd_linux_fsync(p,(int)a0,nr==83);
+    }else if(nr==88){
+        error=rd_linux_utimensat(fd,a1,a2,(uint32_t)a3);
+    }else if(nr==32){
         struct flock_args args={.fd=(int)a0,.how=(int)a1};error=sys_flock(p,&args,&result);
     }else if(nr==49){
         struct chdir_args args={.path=a0};error=sys_chdir(p,&args,&result);

@@ -7,7 +7,7 @@ def overlay(root,edits):
     text=replace_once(data.decode(),'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
         (HERE/'service_setup/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     text=replace_once(text,'    if(nr==81||nr==436)',
-        '    if(nr==101||nr==115)value=rd_linux_service_sleep(state,nr);\n    else if(nr==140||nr==141)value=rd_linux_service_priority(p,state,nr);\n    else if(nr==158||nr==159)value=rd_linux_service_setup(p,state,nr);\n    else if((nr>=143&&nr<=147)||nr==149)value=rd_linux_identity(p,state,nr);\n    else if(nr==81||nr==436)')
+        '    if(nr==30||nr==31)value=rd_linux_service_ioprio(p,state,nr==30);\n    else if(nr==101||nr==115)value=rd_linux_service_sleep(state,nr);\n    else if(nr==140||nr==141)value=rd_linux_service_priority(p,state,nr);\n    else if(nr==158||nr==159)value=rd_linux_service_setup(p,state,nr);\n    else if((nr>=143&&nr<=147)||nr==149)value=rd_linux_identity(p,state,nr);\n    else if(nr==81||nr==436)')
     # Group state belongs to the task credential, survives exec and is copied
     # at fork. It is separate from shared-map bookkeeping and signal actions.
     text=replace_once(text,'    s->signal_trampoline=old->signal_trampoline;',
@@ -48,4 +48,4 @@ def overlay(root,edits):
         if(!(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX) ||
             !rd_linux_vfork_borrowed(current_task()))
             vm_map_set_user_wire_limit(current_map(), (vm_size_t)newrlim->rlim_cur);''')
-    edits[path]=(before,text.encode());return edits
+    edits[path]=(before,text.encode()+b'\n'+(HERE/'service_setup/ioprio.inc').read_bytes());return edits

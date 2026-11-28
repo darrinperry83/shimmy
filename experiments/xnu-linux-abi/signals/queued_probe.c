@@ -15,6 +15,31 @@ static int closefd(long fd){return SC(57,fd,0,0,0)==0;}
 static void digits(char *out,long number){char tmp[24];unsigned n=0;do{tmp[n++]=(char)('0'+number%10);number/=10;}while(number);for(unsigned i=0;i<n;i++)out[i]=tmp[n-i-1];out[n]=0;}
 static long parse(const char *p){long n=0;while(*p>='0'&&*p<='9')n=n*10+*p++-'0';return n;}
 static long send(long pid,unsigned signal){return SC(129,pid,signal,0,0);}
+static int timed_wait(void)
+{
+ u64 saved=0,mask=BIT(15)|BIT(34);
+ CHECK(SC(135,0,&mask,&saved,8)==0);
+ const struct {long sec,nsec;} immediate={0,0},delay={0,50000000},limit={2,0};
+ struct {int signal,error,code,pad,pid;unsigned uid;char reserved[104];} info={};
+ CHECK(SC(137,&mask,0,&immediate,7)==-22);
+ CHECK(SC(137,&mask,&info,&immediate,8)==-11);
+ long self=SC(172,0,0,0,0);
+ CHECK(send(self,34)==0&&send(self,15)==0);
+ CHECK(SC(137,&mask,&info,&immediate,8)==15&&info.signal==15&&info.code==0&&info.pid==self);
+ CHECK(SC(137,&mask,&info,&immediate,8)==34&&info.signal==34&&info.pid==self);
+ CHECK(SC(137,&mask,0,&delay,8)==-11);
+ long child=SC(220,17,0,0,0);
+ CHECK(child>=0);
+ if(!child){
+  CHECK(SC(73,0,0,&delay,0)==0&&send(self,15)==0);
+  SC(94,0,0,0,0);for(;;){}
+ }
+ CHECK(SC(137,&mask,&info,&limit,8)==15&&info.signal==15&&info.pid==child);
+ int status=-1;
+ CHECK(SC(260,child,&status,0,0)==child&&status==0);
+ CHECK(SC(135,2,&saved,0,8)==0);
+ return 0;
+}
 int queued_main(u64 *stack){
  long self=SC(172,0,0,0,0),uid=SC(174,0,0,0,0);
  if(stack[0]==4){
@@ -34,6 +59,7 @@ int queued_main(u64 *stack){
   CHECK(SC(63,fd,records,128,0)==128&&records[0].signo==64&&records[0].pid==(unsigned)self&&records[0].uid==(unsigned)uid);
   CHECK(SC(63,fd,records,128,0)==-11&&closefd(fd));return 0;
  }
+ CHECK(timed_wait()==0);
  u64 mask=BIT(16)|BIT(30)|BIT(34)|BIT(64);CHECK(SC(135,0,&mask,0,8)==0);
  long fd=SC(74,-1,&mask,8,0x800),ep=SC(20,0x80000,0,0,0);CHECK(fd>=0&&ep>=0);
  CHECK(SC(63,fd,records,127,0)==-22&&SC(63,fd,records,128,0)==-11);

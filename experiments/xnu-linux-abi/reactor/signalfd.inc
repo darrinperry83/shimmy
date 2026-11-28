@@ -46,30 +46,98 @@ struct rd_sig_record {
     uint64_t call_addr;uint32_t arch;unsigned char spare[28];
 };
 _Static_assert(sizeof(struct rd_sig_record)==128,"Linux signalfd record");
-static uint64_t rd_sigfd_pending_locked(struct proc *p,uint64_t mask)
+static uint64_t rd_sig_pending_locked(struct proc *p,struct uthread *caller,uint64_t mask)
 {
     sigset_t native=p->p_siglist;struct uthread *uth;
-    TAILQ_FOREACH(uth,&p->p_uthlist,uu_list)native|=uth->uu_siglist;
+    if(caller)native|=caller->uu_siglist;
+    else TAILQ_FOREACH(uth,&p->p_uthlist,uu_list)native|=uth->uu_siglist;
     uint64_t pending=rd_virtual_pending_locked(p);
     for(unsigned i=1;i<32;i++)if(rd_sig_native(i)&&(native&sigmask(rd_sig_native(i))))pending|=1ULL<<(i-1);
     return pending&mask;
 }
+static uint64_t rd_sigfd_pending_locked(struct proc *p,uint64_t mask)
+{return rd_sig_pending_locked(p,NULL,mask);}
+
+static bool rd_sig_take_locked(proc_t p,struct uthread *caller,uint64_t pending,struct rd_sig_record *record)
+{
+    unsigned linux_signal=1;
+    while(!(pending&(1ULL<<(linux_signal-1))))linux_signal++;
+    int native=rd_sig_native(linux_signal);
+    bzero(record,sizeof(*record));
+    if(!native)return rd_virtual_take_locked(p,linux_signal,record);
+    sigset_t bit=sigmask(native);
+    if(!caller){
+        struct uthread *uth;
+        TAILQ_FOREACH(uth,&p->p_uthlist,uu_list)if(uth->uu_siglist&bit){caller=uth;break;}
+    }
+    if(caller&&(caller->uu_siglist&bit))caller->uu_siglist&=~bit;
+    else p->p_siglist&=~bit;
+    record->signo=linux_signal;
+    lck_spin_lock(&rd_sigmeta_lock);
+    struct rd_linux_proc_state *state=p->p_stats->ps_rd_linux;
+    if(state){
+        struct rd_signal_meta *meta=&state->signals[linux_signal];
+        record->pid=meta->pid;record->uid=meta->uid;record->code=meta->code;record->status=meta->status;
+        *meta=(struct rd_signal_meta){0};
+    }
+    lck_spin_unlock(&rd_sigmeta_lock);
+    return true;
+}
+
+int rd_linux_sigtimedwait(proc_t p,user_addr_t set,user_addr_t info,user_addr_t timeout,uint64_t size,int32_t *result)
+{
+    if(size!=sizeof(uint64_t))return EINVAL;
+    uint64_t mask;
+    if(copyin(set,&mask,sizeof(mask)))return EFAULT;
+    mask&=~((1ULL<<8)|(1ULL<<18));
+    struct uthread *caller=current_uthread();
+    if(mask&~caller->rd_linux_mask)return ENOTSUP;
+    uint64_t deadline=0;
+    if(timeout){
+        struct {int64_t sec,nsec;} duration;
+        if(copyin(timeout,&duration,sizeof(duration)))return EFAULT;
+        if(duration.sec<0||duration.nsec<0||duration.nsec>=NSEC_PER_SEC)return EINVAL;
+        uint64_t nanos=UINT64_MAX,delta;
+        if((uint64_t)duration.sec<=(UINT64_MAX-duration.nsec)/NSEC_PER_SEC)
+            nanos=(uint64_t)duration.sec*NSEC_PER_SEC+duration.nsec;
+        nanoseconds_to_absolutetime(nanos,&delta);
+        uint64_t rounded;
+        absolutetime_to_nanoseconds(delta,&rounded);
+        if(rounded<nanos&&delta<UINT64_MAX)delta++;
+        uint64_t now=mach_absolute_time();
+        deadline=now+MIN(delta,UINT64_MAX-now);
+    }
+    struct rd_sig_record record;
+    int error=0;
+    proc_lock(p);
+    for(;;){
+        uint64_t pending=rd_sig_pending_locked(p,caller,mask);
+        if(pending&&rd_sig_take_locked(p,caller,pending,&record))break;
+        if(timeout&&mach_absolute_time()>=deadline){error=EAGAIN;break;}
+        error=msleep1(&p->p_siglist,&p->p_mlock,PWAIT|PCATCH,"linux_sigtimedwait",deadline);
+        if(error)break;
+    }
+    proc_unlock(p);
+    if(error==EWOULDBLOCK)return EAGAIN;
+    if(error)return error;
+    *result=(int32_t)record.signo;
+    if(!info)return 0;
+    struct {
+        int32_t signo,error,code,pad,pid;
+        uint32_t uid;
+        int32_t status;
+        unsigned char unused[100];
+    } output={.signo=(int32_t)record.signo,.code=record.code,
+              .pid=(int32_t)record.pid,.uid=record.uid,.status=record.status};
+    _Static_assert(sizeof(output)==128,"Linux siginfo");
+    return copyout(&output,info,sizeof(output));
+}
+
 static int rd_sigfd_take(struct proc *p,struct fileproc *fp,struct rd_sig_record *record,bool block)
 {
     struct rd_sigfd *s=fp_get_data(fp);int error=0;proc_lock(p);
     for(;;){uint64_t mask=os_atomic_load(&s->mask,relaxed),pending=rd_sigfd_pending_locked(p,mask);
-        if(pending){unsigned linux_signal=1;while(!(pending&(1ULL<<(linux_signal-1))))linux_signal++;
-            int native=rd_sig_native(linux_signal);bzero(record,sizeof(*record));
-            if(!native){if(!rd_virtual_take_locked(p,linux_signal,record)){error=EAGAIN;}break;}
-            sigset_t bit=sigmask(native);
-            struct uthread *uth;bool taken=false;
-            TAILQ_FOREACH(uth,&p->p_uthlist,uu_list)if(uth->uu_siglist&bit){uth->uu_siglist&=~bit;taken=true;break;}
-            if(!taken)p->p_siglist&=~bit;
-            bzero(record,sizeof(*record));record->signo=linux_signal;
-            lck_spin_lock(&rd_sigmeta_lock);struct rd_linux_proc_state *state=p->p_stats->ps_rd_linux;
-            if(state&&linux_signal){struct rd_signal_meta *m=&state->signals[linux_signal];record->pid=m->pid;record->uid=m->uid;record->code=m->code;record->status=m->status;*m=(struct rd_signal_meta){0};}
-            lck_spin_unlock(&rd_sigmeta_lock);break;
-        }
+        if(pending){if(!rd_sig_take_locked(p,NULL,pending,record))error=EAGAIN;break;}
         if(fileproc_get_vflags(fp)&FPV_DRAIN){error=EBADF;break;}
         if(!block||(fp->fp_glob->fg_flag&FNONBLOCK)){error=EAGAIN;break;}
         error=msleep(&p->p_siglist,&p->p_mlock,PWAIT|PCATCH,"linux_signalfd",0);if(error)break;

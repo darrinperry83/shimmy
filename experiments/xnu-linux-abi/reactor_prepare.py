@@ -10,7 +10,7 @@ def overlay(root,edits):
     s=replace_once(s,'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
         (HERE/'reactor/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     s=replace_once(s,'    if (nr == 25 && get_saved_state_reg(state,1)==3',
-        '    if(nr==57 && rd_linux_epoll_close_alias(p,(int)get_saved_state_reg(state,0)))value=-95;\n    else if(nr==221 && rd_linux_epoll_exec_guard(p))value=-95;\n    else if(nr==20||nr==21||nr==22||nr==74||nr==85||nr==86||nr==87||nr==98)value=rd_linux_reactor(p,state,nr);\n    else if(nr==25 && get_saved_state_reg(state,1)==3 && rd_linux_reactor_getfl(p,(int)get_saved_state_reg(state,0),&value)) {}\n    else if (nr == 25 && get_saved_state_reg(state,1)==3')
+        '    if(nr==57 && rd_linux_epoll_close_alias(p,(int)get_saved_state_reg(state,0)))value=-95;\n    else if(nr==221 && rd_linux_epoll_exec_guard(p))value=-95;\n    else if(nr==20||nr==21||nr==22||nr==74||nr==85||nr==86||nr==87||nr==98||nr==137)value=rd_linux_reactor(p,state,nr);\n    else if(nr==25 && get_saved_state_reg(state,1)==3 && rd_linux_reactor_getfl(p,(int)get_saved_state_reg(state,0),&value)) {}\n    else if (nr == 25 && get_saved_state_reg(state,1)==3')
     s=replace_once(s,'    struct rd_linux_proc_state *s = p->p_stats->ps_rd_linux;\n    if (!s) return;\n    p->p_stats->ps_rd_linux = NULL;',
         '    struct rd_linux_proc_state *s = rd_signal_state_detach(p);\n    if (!s) return;')
     s=replace_once(s,'    child->p_stats->ps_rd_linux = s;','    rd_signal_state_assign(child,s);')
@@ -75,7 +75,7 @@ def overlay(root,edits):
     s=replace_once(s,'(sig_proc->p_sigignore & mask)) {','(sig_proc->p_sigignore & mask) && !rd_linux_keep_blocked_default(sig_proc,signum)) {')
     s=replace_once(s,'if (sig_proc->p_sigignore & mask) {','if ((sig_proc->p_sigignore & mask) && !rd_linux_keep_blocked_default(sig_proc,signum)) {')
     signal=(HERE/'reactor/signalfd.inc').read_text()
-    signal=replace_once(signal,'static uint64_t rd_sigfd_pending_locked(', (HERE/'signals/queued.inc').read_text()+'\nstatic uint64_t rd_sigfd_pending_locked(')
+    signal=replace_once(signal,'static uint64_t rd_sig_pending_locked(', (HERE/'signals/queued.inc').read_text()+'\nstatic uint64_t rd_sig_pending_locked(')
     s+='\n'+signal
     s+='\n'+(HERE/'reactor/futex.inc').read_text();edits[path]=(before,s.encode())
     import timer_prepare

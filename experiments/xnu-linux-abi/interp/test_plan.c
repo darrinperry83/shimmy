@@ -4,7 +4,7 @@
 #include <stdlib.h>
 static unsigned char bytes[16384],changed[16384];
 int main(int argc,char **argv){
- assert(argc==3);FILE *f=fopen(argv[1],"rb");assert(f);fseek(f,0,SEEK_END);uint64_t size=ftell(f);rewind(f);
+ assert(argc==3||argc==4);FILE *f=fopen(argv[1],"rb");assert(f);fseek(f,0,SEEK_END);uint64_t size=ftell(f);rewind(f);
  size_t n=fread(bytes,1,sizeof bytes,f);fclose(f);struct rd_elf_plan p={0},sentinel;
  assert(!rd_elf_plan(bytes,n,size,&p));assert(!strcmp(p.interpreter,"/lib/ld-linux-aarch64.so.1"));
  assert(p.entry==p.initial_entry && p.entry>=0x40000000ULL);
@@ -26,5 +26,18 @@ int main(int argc,char **argv){
  assert(rd_elf_plan_at(bytes,n,size,&p,0x80000000ULL,0)==2);
  f=fopen(argv[2],"rb");assert(f);fseek(f,0,SEEK_END);size=ftell(f);rewind(f);n=fread(bytes,1,sizeof bytes,f);fclose(f);
  assert(!rd_elf_plan_at(bytes,n,size,&p,0x80000000ULL,0));assert(p.entry>=0x80000000ULL && !p.interpreter[0]);
+ if(argc==4){
+  f=fopen(argv[3],"rb");assert(f);fseek(f,0,SEEK_END);size=ftell(f);rewind(f);n=fread(bytes,1,sizeof bytes,f);fclose(f);
+  assert(!rd_elf_plan(bytes,n,size,&p)&&!p.interpreter[0]);
+  struct rd_elf_ehdr *header=(void *)bytes;
+  struct rd_elf_phdr *ph=(void *)(bytes+header->phoff);
+  unsigned tls=0;
+  while(tls<header->phnum&&ph[tls].type!=7)tls++;
+  assert(tls<header->phnum&&ph[tls].filesz);
+  ph[tls].vaddr+=0x1000;
+  memset(&p,0xa5,sizeof p);sentinel=p;
+  assert(rd_elf_plan(bytes,n,size,&p)==2&&!memcmp(&p,&sentinel,sizeof p));
+  puts("STATIC_TLS_TEMPLATE_PASS");
+ }
  puts("INTERP_PLAN_PASS: dynamic program, independent interpreter bias, malformed and nested interpreter controls");
 }

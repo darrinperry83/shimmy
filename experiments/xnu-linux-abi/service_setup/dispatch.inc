@@ -1,6 +1,14 @@
 int rd_linux_groups(proc_t,bool,int,user_addr_t,int32_t *);
 int rd_linux_setidentity(proc_t,uint64_t,uint32_t,uint32_t,uint32_t);
 int rd_linux_nanosleep(int,int,user_addr_t,user_addr_t);
+int rd_linux_ioprio(proc_t,int,pid_t,uint32_t,bool,int32_t *);
+static int64_t rd_linux_service_ioprio(proc_t p,arm_saved_state_t *state,bool setting)
+{
+    int32_t result=0;
+    int error=rd_linux_ioprio(p,(int)get_saved_state_reg(state,0),(pid_t)get_saved_state_reg(state,1),
+        (uint32_t)get_saved_state_reg(state,2),setting,&result);
+    return error?-rd_linux_errno(error):result;
+}
 static int64_t rd_linux_service_sleep(arm_saved_state_t *state,uint64_t nr)
 {
     uint64_t a=get_saved_state_reg(state,0),b=get_saved_state_reg(state,1);
