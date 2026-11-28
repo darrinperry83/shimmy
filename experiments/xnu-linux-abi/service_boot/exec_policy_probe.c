@@ -11,6 +11,8 @@ enum {
     OPEN_DIRECTORY = 0x4000,
     PR_SET_NO_NEW_PRIVS = 38,
     PR_GET_NO_NEW_PRIVS = 39,
+    PR_SET_MDWE = 65,
+    PR_GET_MDWE = 66,
     LIMIT_REALTIME_PRIORITY = 14,
 };
 
@@ -52,9 +54,84 @@ static long uid_from_nonzero_svc(void)
     return (long)uid;
 }
 
+static volatile int delivered_signal;
+
+static void record_signal(int number)
+{
+    delivered_signal = number;
+}
+
+static int check_mdwe_memory(int enabled)
+{
+    enum { page = 16384, read = 1, write = 2, exec = 4, private_anon = 0x22 };
+    long mapping = S(222, 0, 2 * page, read | exec, private_anon, -1, 0);
+    CHECK(mapping > 0);
+    CHECK(S(226, mapping, page, read | exec, 0, 0, 0) == 0);
+    CHECK(S(226, mapping + page, page, read, 0, 0, 0) == 0);
+    CHECK(S(226, mapping, 2 * page, read | exec, 0, 0, 0) == (enabled ? -13 : 0));
+    if (enabled) {
+        CHECK(S(226, mapping, page, read | write | exec, 0, 0, 0) == -13);
+        CHECK(S(222, 0, page, read | write | exec, private_anon, -1, 0) == -13);
+    }
+    CHECK(S(215, mapping, 2 * page, 0, 0, 0, 0) == 0);
+    mapping = S(222, 0, page, read | write, private_anon, -1, 0);
+    CHECK(mapping > 0);
+    CHECK(S(226, mapping, page, read | exec, 0, 0, 0) == (enabled ? -13 : 0));
+    CHECK(S(215, mapping, page, 0, 0, 0, 0) == 0);
+    return 0;
+}
+
+static int wait_pass(long child)
+{
+    int status = -1;
+    CHECK(S(260, child, &status, 0, 0, 0, 0) == child);
+    CHECK(status == 0);
+    return 0;
+}
+
+static int check_mdwe(unsigned flags)
+{
+    long child = S(220, 17, 0, 0, 0, 0, 0);
+    CHECK(child >= 0);
+    if (child) return wait_pass(child);
+
+    CHECK(S(167, PR_GET_MDWE, 0, 0, 0, 0, 0) == 0);
+    CHECK(S(167, PR_GET_MDWE, 0, 1, 0, 0, 0) == -22);
+    CHECK(S(167, PR_SET_MDWE, 2, 0, 0, 0, 0) == -22);
+    CHECK(S(167, PR_SET_MDWE, flags, 0, 0, 0, 0) == 0);
+    CHECK(S(167, PR_SET_MDWE, flags, 0, 0, 0, 0) == 0);
+    CHECK(S(167, PR_SET_MDWE, 0, 0, 0, 0, 0) == -1);
+    CHECK(S(167, PR_GET_MDWE, 0, 0, 0, 0, 0) == flags);
+    CHECK(check_mdwe_memory(1) == 0);
+
+    const struct { void (*handler)(int); U flags, restorer, mask; } action = {record_signal, 0, 0, 0};
+    CHECK(S(134, 10, &action, 0, 8, 0, 0) == 0); /* rt_sigaction(SIGUSR1) */
+    CHECK(S(129, S(172, 0, 0, 0, 0, 0, 0), 10, 0, 0, 0, 0) == 0);
+    CHECK(delivered_signal == 10);
+
+    unsigned inherited = flags == 1;
+    long grandchild = S(220, 17, 0, 0, 0, 0, 0);
+    if (!grandchild) {
+        int result = S(167, PR_GET_MDWE, 0, 0, 0, 0, 0) == inherited &&
+                     check_mdwe_memory(inherited) == 0 ? 0 : 206;
+        S(93, result, 0, 0, 0, 0, 0);
+        __builtin_unreachable();
+    }
+    CHECK(grandchild > 0 && wait_pass(grandchild) == 0);
+    const char *args[] = {"/probe", "mdwe", inherited ? "1" : "0", 0}, *env[] = {0};
+    TRACE("MDWE_EXEC_ERROR", S(221, args[0], args, env, 0, 0, 0));
+    CHECK(0 && "exec with MDWE");
+    return 205;
+}
+
 static int run(void *entry)
 {
     U *stack = entry;
+    if (stack[0] == 3) {
+        int inherited = *(const char *)stack[3] == '1';
+        CHECK(S(167, PR_GET_MDWE, 0, 0, 0, 0, 0) == inherited);
+        return check_mdwe_memory(inherited);
+    }
     if (stack[0] == 2) {
         TRACE("EXEC_POLICY_REEXEC_NNP", S(167, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0, 0));
         TRACE("EXEC_POLICY_REEXEC_UID", S(175, 0, 0, 0, 0, 0, 0));
@@ -68,6 +145,9 @@ static int run(void *entry)
     CHECK(S(167, PR_GET_NO_NEW_PRIVS, 1, 0, 0, 0, 0) == -22);
     CHECK(S(167, PR_SET_NO_NEW_PRIVS, 1, 1, 0, 0, 0) == -22);
     CHECK(uid_from_nonzero_svc() == S(174, 0, 0, 0, 0, 0, 0));
+    CHECK(check_mdwe(1) == 0);
+    CHECK(check_mdwe(3) == 0);
+    CHECK(S(167, PR_GET_MDWE, 0, 0, 0, 0, 0) == 0);
     const U zero[2] = {0, 0}, invalid[2] = {1, 0};
     CHECK(S(164, LIMIT_REALTIME_PRIORITY, invalid, 0, 0, 0, 0) == -22);
     CHECK(S(164, LIMIT_REALTIME_PRIORITY, 1, 0, 0, 0, 0) == -14);

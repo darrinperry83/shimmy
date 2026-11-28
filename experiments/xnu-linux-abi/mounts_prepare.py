@@ -166,4 +166,7 @@ def overlay(root,edits):
     import oom_policy_prepare
     edits = vfswatch_prepare.overlay(root,mountmonitor_prepare.overlay(root,mountnotify_prepare.overlay(root,service_events_prepare.overlay(root,mountapi_prepare.overlay(root,service_setup_prepare.overlay(root,fdcleanup_prepare.overlay(root,pidfd_prepare.overlay(root,vfork_prepare.overlay(root,selfsignal_prepare.overlay(root,ambient_prepare.overlay(root,sockets_prepare.overlay(root,lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits)))))))))))))))
     import exec_policy_prepare
-    return exec_policy_prepare.overlay(root, oom_policy_prepare.overlay(root, edits))
+    import mdwe_prepare
+    edits = oom_policy_prepare.overlay(root, edits)
+    edits = exec_policy_prepare.overlay(root, edits)
+    return mdwe_prepare.overlay(root, edits)

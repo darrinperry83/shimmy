@@ -240,3 +240,28 @@ TTY job control and original systemd/getty/login restart. All cleanup
 counters returned to zero. Journald passed the resource-limit setup and
 failed at `228/SECCOMP`. Userdbd reached `218/CAPABILITIES`. The runtime
 report and raw logs are under `out/qualification/1795844216108978000`.
+
+## MemoryDenyWriteExecute
+
+Systemd's `228/SECCOMP` exit on 6A3F5C71 came from
+`PR_SET_MDWE` in `MemoryDenyWriteExecute=`. The Linux personality now
+stores that policy alongside the native address space's Linux metadata.
+Writable-executable mmap requests are denied, and native VM range
+preflight rejects execute gains against the locked entries. The original
+loader and kernel signal trampoline still install their own executable
+pages. The Linux setting is sticky and follows the address space across
+shared-map vfork, with Linux's inheritance rules for fork and exec.
+
+The same exec-policy ELF passed on Linux and VM kernel 62697E10. It
+checks writable-executable denial, mixed-protection ranges, previously
+executable mappings, both inheritance modes, and signal delivery after
+enabling MDWE. This exercises `PR_SET_MDWE` and `PR_GET_MDWE`.
+
+All 49 VM qualification groups passed with zero live resources at
+cleanup. Original systemd enabled MDWE and executed journald. Journald
+then exited with status 1. A temporary diagnostic drop-in captured
+`Failed to enable SO_TIMESTAMP: Protocol not available`, followed by
+journald's `ERRNO=92` notification. The drop-in was removed after the
+capture. Userdbd still exits at `218/CAPABILITIES`. The qualification
+logs are under `out/qualification/1795845306291193000`, and the direct
+journald trace is in the VM kernel's checkpoint.

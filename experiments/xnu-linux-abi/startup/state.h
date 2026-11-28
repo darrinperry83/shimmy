@@ -5,6 +5,7 @@ struct rd_linux_mm_state {
     lck_mtx_t lock;
     os_refcnt_t refs;
     uint64_t base,current;
+    unsigned mdwe;
 };
 struct rd_linux_proc_state {
     lck_mtx_t heap_lock;

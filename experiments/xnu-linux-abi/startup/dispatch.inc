@@ -32,6 +32,24 @@ static struct rd_linux_proc_state *rd_linux_state_new(void)
     s->mm=rd_linux_mm_new();
     return s;
 }
+
+enum {
+    RD_MDWE_REFUSE_EXEC_GAIN = 1,
+    RD_MDWE_NO_INHERIT = 2,
+};
+
+static unsigned rd_linux_mdwe(struct proc *p)
+{
+    struct rd_linux_proc_state *state = p->p_stats->ps_rd_linux;
+    return state ? os_atomic_load(&state->mm->mdwe, acquire) : 0;
+}
+
+static unsigned rd_linux_mdwe_inherit(struct proc *p)
+{
+    unsigned flags = rd_linux_mdwe(p);
+    return flags & RD_MDWE_NO_INHERIT ? 0 : flags;
+}
+
 void rd_linux_state_free(struct proc *p)
 {
     struct rd_linux_proc_state *s = p->p_stats->ps_rd_linux;
@@ -49,6 +67,7 @@ void rd_linux_state_fork(struct proc *parent, struct proc *child)
     lck_mtx_lock(&old->heap_lock);
     lck_mtx_lock(&old->mm->lock);
     s->mm->base=old->mm->base;s->mm->current=old->mm->current;
+    s->mm->mdwe = rd_linux_mdwe_inherit(parent);
     lck_mtx_unlock(&old->mm->lock);
     s->signal_trampoline=old->signal_trampoline;
     memcpy(s->signal_restorer,old->signal_restorer,sizeof(s->signal_restorer));
@@ -91,11 +110,13 @@ static void rd_linux_state_exec(struct proc *p, thread_t thread, bool linux, uin
      * from the calling thread, alongside XNU's native mask inheritance. */
     uint64_t inherited_mask=rd_linux_machine_mask(current_thread());
     bool inherited_linux=current_uthread()->rd_linux_enabled!=0;
+    unsigned mdwe = rd_linux_mdwe_inherit(p);
     rd_linux_state_free(p);
     uint64_t mask=0;
     if (linux) {
         struct rd_linux_proc_state *s = rd_linux_state_new();
         s->mm->base = s->mm->current = base;
+        s->mm->mdwe = mdwe;
         p->p_stats->ps_rd_linux = s;
         struct uthread *ut = get_bsdthread_info(thread);
         mask=rd_linux_mask_from_native(ut->uu_sigmask);
