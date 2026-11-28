@@ -513,3 +513,16 @@ Its CPU usage property is still unset on this build. See
 All 49 VM groups passed and all tracked counters returned to zero in
 `out/qualification/1795864690399460000`. The adjacent public XNU source tag
 `xnu-12377.101.15` composes the updated overlays in the source-only audit.
+
+Candidate `4E8A1381` lets native INET receive discard internal flow
+ancillary records while preserving the Linux Unix-socket control path.
+Arch user processes received valid DNS answers over connected and
+unconnected UDP sockets from the VM's configured gateway. Stock
+`getent` and hostname-based curl still failed with a temporary resolver
+file, while curl with a supplied address continued to return HTTP 200.
+Glibc's resolver requires extended ICMP error reporting on its UDP
+sockets when it opens them.
+[Glibc change adding that requirement](https://sourceware.org/pipermail/glibc-cvs/2019q1/066411.html)
+See `out/checkpoints/4e8a1381-c462-3d86-94db-bca6abb2a646/service-health.log`.
+All 49 VM groups passed on this build, and all tracked resource counts returned
+to zero. See `out/qualification/1795865450426910000`.

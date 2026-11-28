@@ -293,14 +293,18 @@ static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool c
  int check=mac_socket_check_receive(kauth_cred_get(),so);if(check)return check;
 #endif
  struct sockaddr *from=NULL;struct mbuf *control=NULL;ssize_t before=uio_resid(uio);int native_flags=flags;
+ /* INET can attach internal flow metadata even when the caller enabled no
+  * Linux control options. XNU can discard those mbufs after queue processing.
+  * Unix control records still need translation and SCM_RIGHTS cleanup. */
+ struct mbuf **native_control=SOCK_DOM(so)==AF_UNIX?&control:NULL;
  struct rd_sock_recv_scope scope;rd_sock_recv_enter(&scope,cloexec);
  ssize_t record_length=0;
  bool size_record=full_length&&(so->so_proto->pr_flags&PR_ATOMIC);
  int error;
  if(size_record)
-  error=rd_soreceive_record(so,&from,uio,NULL,&control,&native_flags,&record_length);
+  error=rd_soreceive_record(so,&from,uio,NULL,native_control,&native_flags,&record_length);
  else
-  error=so->so_proto->pr_usrreqs->pru_soreceive(so,&from,uio,NULL,&control,&native_flags);
+  error=so->so_proto->pr_usrreqs->pru_soreceive(so,&from,uio,NULL,native_control,&native_flags);
  rd_sock_recv_leave(&scope);
  if(error&&before!=uio_resid(uio)&&(error==ERESTART||error==EINTR||error==EWOULDBLOCK))error=0;
  if(!error){
