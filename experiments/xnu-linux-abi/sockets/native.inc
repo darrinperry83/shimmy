@@ -411,7 +411,7 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
    else{lck_spin_lock(&rd_sock_lock);enabled=a[2]==16?s->passcred:s->timestamp==a[2];lck_spin_unlock(&rd_sock_lock);uint32_t copied=MIN(length,4U);error=copied?copyout(&enabled,a[3],copied):0;if(!error)error=copyout(&copied,a[4],4);}
   }else if(nr==209&&a[2]==4){uint32_t length=0;int native_error=0;
    if(copyin(a[4],&length,4))error=EFAULT;
-   else{struct sockopt option={.sopt_dir=SOPT_GET,.sopt_level=SOL_SOCKET,.sopt_name=SO_ERROR,.sopt_val=CAST_USER_ADDR_T(&native_error),.sopt_valsize=sizeof(native_error),.sopt_p=NULL};
+   else{struct sockopt option={.sopt_dir=SOPT_GET,.sopt_level=SOL_SOCKET,.sopt_name=SO_ERROR,.sopt_val=CAST_USER_ADDR_T(&native_error),.sopt_valsize=sizeof(native_error),.sopt_p=kernproc};
     error=sogetoptlock(so,&option,1);
     if(!error){int translated=rd_linux_socket_errno(native_error);uint32_t copied=MIN(length,4U);error=copied?copyout(&translated,a[3],copied):0;if(!error)error=copyout(&copied,a[4],4);}}
   }else{int native=a[2]==2?SO_REUSEADDR:a[2]==3?SO_TYPE:a[2]==4?SO_ERROR:a[2]==7?SO_SNDBUF:a[2]==8?SO_RCVBUF:0;

@@ -37,12 +37,12 @@ def overlay(root,edits):
     path,before,text=read('bsd/kern/sys_generic.c')
     text=replace_once(text,'static int poll_callback(struct kevent_qos_s *, kevent_ctx_t);',
         'bool rd_linux_mountinfo_fd(proc_t,int);\nvoid rd_linux_mountinfo_ack(proc_t,int,uint64_t);\nstatic int poll_callback(struct kevent_qos_s *, kevent_ctx_t);')
-    text=replace_once(text,'if(fds[i].events&~0x3d){error=ENOTSUP;goto out;}',
-        'if(fds[i].events&~0x3f){error=ENOTSUP;goto out;}\n            bool mountinfo=rd_linux_mountinfo_fd(p,fds[i].fd);\n            if((fds[i].events&2)&&!mountinfo){error=ENOTSUP;goto out;}')
+    text=replace_once(text,'if(!(fds[i].events&RD_POLL_INTEREST)){',
+        'bool mountinfo=rd_linux_mountinfo_fd(p,fds[i].fd);\n            if(!(fds[i].events&RD_POLL_INTEREST)||((fds[i].events&POLLPRI)&&!mountinfo)){')
     text=replace_once(text,'bool supported=fp->f_type==DTYPE_PIPE;',
-        'bool supported=fp->f_type==DTYPE_PIPE||mountinfo;')
-    text=replace_once(text,'if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&!(events&5)){',
-        'if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&rd_linux_mountinfo_fd(p,fds[i].fd)){\n            kev.filter=EVFILT_READ;kev.fflags=0x40000000U|(uint16_t)events;\n            rc=kevent_register(kq,&kev,NULL);assert((rc&FILTER_REGISTER_WAIT)==0);\n        }else if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&!(events&5)){')
+        'bool supported=mountinfo||((fds[i].events&POLLPRI)?fp->f_type==DTYPE_SOCKET:fp->f_type==DTYPE_PIPE);')
+    text=replace_once(text,'if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&!(events&RD_POLL_INTEREST)){',
+        'if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&rd_linux_mountinfo_fd(p,fds[i].fd)){\n            kev.filter=EVFILT_READ;kev.fflags=0x40000000U|(uint16_t)events;\n            rc=kevent_register(kq,&kev,NULL);assert((rc&FILTER_REGISTER_WAIT)==0);\n        }else if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&!(events&RD_POLL_INTEREST)){')
     text=replace_once(text,'\tcase EVFILT_READ:\n\t\tif (fds->revents & POLLHUP)',
         '\tcase EVFILT_READ:\n        if(kevp->fflags&0x40000000U){\n            fds->revents|=(short)kevp->data&(fds->events|POLLERR);\n            rd_linux_mountinfo_ack(current_proc(),fds->fd,kevp->ext[0]);break;\n        }\n\t\tif (fds->revents & POLLHUP)')
     edits[path]=(before,text.encode())

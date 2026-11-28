@@ -244,8 +244,9 @@ static int64_t rd_linux_sigaction(struct proc *p, uint64_t number, user_addr_t a
 #include <mach/mach_time.h>
 static int64_t rd_linux_clock(uint64_t nr, int32_t clock_id, user_addr_t address)
 {
-    bool cpu=clock_id==2||clock_id==3;
-    if (!cpu && clock_id!=0 && clock_id!=1 && clock_id!=4 && clock_id!=7) return -22;
+    if (clock_id<0 || clock_id>7) return -22;
+    bool coarse=clock_id==5||clock_id==6;
+    const uint64_t coarse_ns=1000000;
     struct { int64_t sec, nsec; } result={0,0};
     if (nr==114) {
         if (!address) return 0; /* clock_getres permits a null output. */
@@ -253,8 +254,9 @@ static int64_t rd_linux_clock(uint64_t nr, int32_t clock_id, user_addr_t address
         clock_timebase_info(&base);
         uint64_t ns=((uint64_t)base.numer+base.denom-1)/base.denom;
         if (!ns) ns=1;
+        if (coarse) ns=coarse_ns;
         result.sec=ns/1000000000ULL;result.nsec=ns%1000000000ULL;
-    } else if (clock_id==0) {
+    } else if (clock_id==0 || clock_id==5) {
         clock_sec_t secs;clock_nsec_t nsecs;
         clock_get_calendar_nanotime(&secs,&nsecs);
         result.sec=secs;result.nsec=nsecs;
@@ -268,6 +270,7 @@ static int64_t rd_linux_clock(uint64_t nr, int32_t clock_id, user_addr_t address
         absolutetime_to_nanoseconds(ticks,&ns);
         result.sec=ns/1000000000ULL;result.nsec=ns%1000000000ULL;
     }
+    if (coarse && nr==113) result.nsec-=result.nsec%coarse_ns;
     return copyout(&result,address,sizeof(result)) ? -14 : 0;
 }
 

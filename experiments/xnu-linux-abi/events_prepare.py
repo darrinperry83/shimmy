@@ -17,12 +17,19 @@ def overlay(root,edits):
         'bsd/sys/event_private.h': [('#define EVFILTID_MAX               (EVFILT_SYSCOUNT + 22)', '#define EVFILTID_RDXNU_EVENTFD     (EVFILT_SYSCOUNT + 22)\n#define EVFILTID_MAX               (EVFILT_SYSCOUNT + 23)')],
         'bsd/kern/kern_event.c': [('static const struct filterops * const sysfilt_ops[EVFILTID_MAX] = {', 'extern const struct filterops rd_eventfd_filtops;\nstatic const struct filterops * const sysfilt_ops[EVFILTID_MAX] = {'), ('\t[EVFILTID_KQREAD]', '\t[EVFILTID_RDXNU_EVENTFD]        = &rd_eventfd_filtops,\n\t[EVFILTID_KQREAD]')],
     }
-    # Do not modify generic poll's descriptor snapshot before copyin. Validate
-    # that snapshot once; native core poll bits match AArch64 Linux exactly.
-    replacements['bsd/kern/sys_generic.c']=[('\t/* JMM - all this P_SELECT stuff is bogus */', '''\tif(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX){
+    # Validate the captured Linux descriptor array. Linux POLLWRNORM uses
+    # Darwin's POLLWRBAND bit, so register and return it as normal writability.
+    replacements['bsd/kern/sys_generic.c']=[
+        ('static int poll_callback(', '''enum {
+    RD_POLLWRNORM = 0x100,
+    RD_POLL_INTEREST = POLLIN | POLLPRI | POLLOUT | POLLRDNORM | POLLRDBAND | RD_POLLWRNORM,
+    RD_POLL_STATUS = POLLERR | POLLHUP | POLLNVAL,
+};
+static int poll_callback('''),
+        ('\t/* JMM - all this P_SELECT stuff is bogus */', '''\tif(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX){
 \t\tfor(u_int i=0;i<nfds;i++)if(fds[i].fd>=0){
-\t\t\tif(fds[i].events&~0x3d){error=ENOTSUP;goto out;}
-            if(!(fds[i].events&5)){
+\t\t\tif(fds[i].events&~(RD_POLL_INTEREST|RD_POLL_STATUS)){error=ENOTSUP;goto out;}
+            if(!(fds[i].events&RD_POLL_INTEREST)){
                 struct fileproc *fp=NULL;int found=fp_lookup(p,fds[i].fd,&fp,0);
                 if(!found){bool supported=fp->f_type==DTYPE_PIPE;fp_drop(p,fds[i].fd,fp,0);
                     if(!supported){error=ENOTSUP;goto out;}}
@@ -31,12 +38,19 @@ def overlay(root,edits):
 \t}
 \t/* JMM - all this P_SELECT stuff is bogus */'''),
         ('\t\tif (events & (POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND | POLLHUP)) {','''
-        if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&!(events&5)){
+        if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&!(events&RD_POLL_INTEREST)){
             /* Private kernel-only marker: attach the native pipe drain-only
              * filter, so buffered data does not consume its one-shot watch. */
             kev.filter=EVFILT_READ;kev.fflags=0x80000000U;
             rc=kevent_register(kq,&kev,NULL);assert((rc&FILTER_REGISTER_WAIT)==0);
-        }else if (events & (POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND | POLLHUP)) {''')]
+        }else if (events & (POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND | POLLHUP)) {'''),
+        ('(events & (POLLOUT | POLLWRNORM | POLLWRBAND))) {', '''
+            (events & ((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX) ?
+                (POLLOUT | RD_POLLWRNORM) : (POLLOUT | POLLWRNORM | POLLWRBAND)))) {'''),
+        ('fds->revents |= (fds->events & (POLLOUT | POLLWRNORM | POLLWRBAND));', '''
+            short writable = (os_atomic_load(&current_proc()->p_ladvflag,relaxed)&P_RDXNU_LINUX) ?
+                (POLLOUT | RD_POLLWRNORM) : (POLLOUT | POLLWRNORM | POLLWRBAND);
+            fds->revents |= (fds->events & writable);''')]
     replacements['bsd/kern/sys_pipe.c']=[('\tswitch (kn->kn_filter) {\n\tcase EVFILT_READ:','''
     if((kn->kn_flags&EV_POLL)&&(kn->kn_sfflags&0x80000000U)&&
        (os_atomic_load(&current_proc()->p_ladvflag,relaxed)&P_RDXNU_LINUX)){

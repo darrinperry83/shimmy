@@ -499,3 +499,17 @@ See `out/checkpoints/c31aad3f-fd7c-36b1-90db-6cde99174bb1` for the live
 service report and the native and Arch connection checks.
 All 49 VM qualification groups passed on this build, and all tracked resource
 counters returned to zero. See `out/qualification/1795863761589362000`.
+
+Candidate `DD3E6440` fixes the native `SO_ERROR` kernel copyout and the
+Linux poll request for normal write readiness and priority events. The boot
+clock ABI now provides coarse realtime and monotonic clocks. The original
+Arch curl returned HTTP 200 from the Arch Linux ARM server with a supplied
+IP and normal certificate verification. The stock installer resolver
+remains unavailable. Direct testing with a temporary resolver file also
+failed in Arch, while the native side received an answer from the same VM
+DNS server. The original user manager is active in its delegated cgroup.
+Its CPU usage property is still unset on this build. See
+`out/checkpoints/dd3e6440-a5a9-3831-9b72-66f23f7707b0/service-health.log`.
+All 49 VM groups passed and all tracked counters returned to zero in
+`out/qualification/1795864690399460000`. The adjacent public XNU source tag
+`xnu-12377.101.15` composes the updated overlays in the source-only audit.

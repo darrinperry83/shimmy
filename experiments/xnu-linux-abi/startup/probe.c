@@ -85,6 +85,13 @@ long probe_main(void)
     struct stamp { long sec,nsec; } wall,mono,raw,boot,res,previous_time,cpu,thread_before,process_before;
     CHECK(SC(113,0,&wall,0,0)==0 && wall.sec>1700000000 && wall.nsec>=0 && wall.nsec<1000000000);
     CHECK(SC(113,1,&mono,0,0)==0 && mono.sec>=0 && mono.nsec>=0 && mono.nsec<1000000000);
+    struct stamp coarse_wall,coarse_mono;
+    CHECK(SC(113,5,&coarse_wall,0,0)==0 && coarse_wall.sec>=wall.sec-1 &&
+          coarse_wall.sec<=wall.sec+2 && coarse_wall.nsec>=0 && coarse_wall.nsec<1000000000);
+    CHECK(SC(113,6,&coarse_mono,0,0)==0 && coarse_mono.sec>=mono.sec-1 &&
+          coarse_mono.sec<=mono.sec+2 && coarse_mono.nsec>=0 && coarse_mono.nsec<1000000000);
+    CHECK(SC(114,5,&res,0,0)==0 && res.sec==0 && res.nsec>0 && res.nsec<1000000000);
+    CHECK(SC(114,6,&res,0,0)==0 && res.sec==0 && res.nsec>0 && res.nsec<1000000000);
     CHECK(SC(113,4,&raw,0,0)==0 && raw.sec>=0 && raw.nsec>=0 && raw.nsec<1000000000);
     CHECK(SC(113,7,&boot,0,0)==0 && (boot.sec>mono.sec || (boot.sec==mono.sec && boot.nsec>=mono.nsec)));
     CHECK(SC(114,1,&res,0,0)==0 && res.sec>=0 && res.nsec>=0 && res.nsec<1000000000 && (res.sec || res.nsec));
