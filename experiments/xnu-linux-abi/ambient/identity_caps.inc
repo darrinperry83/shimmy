@@ -2,14 +2,22 @@
  * authority are published atomically and native fork inherits both. */
 #define RD_ID_CAPS 0xc0U
 
-static bool
+unsigned
+rd_linux_cap_native_set(kauth_cred_t cred)
+{
+    unsigned flags=posix_cred_get(cred)->cr_flags;
+    if(!(flags&CRF_RDXNU_BOUND_APPLIED))return RDXNU_CAP_NATIVE_SET;
+    unsigned packed=(flags&CRF_RDXNU_EXEC_CAPS)>>27;
+    return (packed&1U)|((packed&14U)<<5);
+}
+
+bool
 rd_linux_cap_authorize(kauth_cred_t cred,unsigned bit)
 {
     unsigned flags=posix_cred_get(cred)->cr_flags;
-    if(flags&CRF_RDXNU_CAPLESS)return false;
     if(flags&CRF_RDXNU_ID_RESTRICTED)
         return (flags&(bit<<4))!=0;
-    return kauth_cred_getuid(cred)==0;
+    return kauth_cred_getuid(cred)==0&&(rd_linux_cap_native_set(cred)&bit)!=0;
 }
 
 static void
@@ -36,11 +44,14 @@ rd_linux_cap_on_exec(proc_t p)
             posix_cred_t pc=posix_cred_get(model);
             unsigned old=pc->cr_flags;
             pc->cr_flags&=~(CRF_RDXNU_KEEP_CAPS|CRF_RDXNU_ID_RESTRICTED|
-                CRF_RDXNU_CAP_EFFECTIVE|CRF_RDXNU_CAP_PERMITTED);
-            if((old&CRF_RDXNU_BOUND_DENY)==CRF_RDXNU_BOUND_DENY)
-                pc->cr_flags|=CRF_RDXNU_CAPLESS;
-            if(old&CRF_RDXNU_BOUND_SETPCAP)
-                pc->cr_flags|=CRF_RDXNU_NO_SETPCAP;
+                CRF_RDXNU_CAP_EFFECTIVE|CRF_RDXNU_CAP_PERMITTED|
+                CRF_RDXNU_NO_ROOT_OVERRIDE|CRF_RDXNU_BOUND_APPLIED|CRF_RDXNU_EXEC_CAPS);
+            if(old&CRF_RDXNU_BOUND_DENY){
+                unsigned retained=RDXNU_CAP_NATIVE_SET&~((old&CRF_RDXNU_BOUND_DENY)>>16);
+                unsigned packed=(retained&1U)|((retained>>5)&14U);
+                pc->cr_flags|=CRF_RDXNU_BOUND_APPLIED|(packed<<27);
+                if((retained&0xc1U)!=0xc1U)pc->cr_flags|=CRF_RDXNU_NO_ROOT_OVERRIDE;
+            }
             return old!=(unsigned)pc->cr_flags;
         });
 }
@@ -56,7 +67,7 @@ rd_linux_cap_drop_bound(proc_t p,unsigned capability)
             posix_cred_t pc=posix_cred_get(model);
             unsigned old=pc->cr_flags;
             error=0;
-            if(pc->cr_uid!=0||(old&(CRF_RDXNU_CAPLESS|CRF_RDXNU_ID_RESTRICTED|CRF_RDXNU_NO_SETPCAP))){
+            if(!rd_linux_cap_authorize(parent,0x100U)){
                 error=EPERM;
                 return false;
             }
@@ -98,7 +109,7 @@ rd_linux_cap_restrict(proc_t p,unsigned effective,unsigned permitted)
             bool root=pc->cr_uid==0;
             bool root_identity=root||pc->cr_ruid==0||pc->cr_svuid==0;
             unsigned prior=(old&CRF_RDXNU_ID_RESTRICTED)?
-                (old&CRF_RDXNU_CAP_PERMITTED)>>6:(root?RD_ID_CAPS:0);
+                (old&CRF_RDXNU_CAP_PERMITTED)>>6:(root?(rd_linux_cap_native_set(parent)&RD_ID_CAPS):0);
             error=0;
             if((effective&~permitted)||(permitted&~prior)){error=EPERM;return false;}
             if(!root&&effective){error=ENOTSUP;return false;}

@@ -27,12 +27,16 @@ can clear the retained set. Activating retained set-ID capabilities as a
 non-root process is unsupported. Exec clears the transition flags. Bounding
 sets inherit across fork. While running with the native root authority,
 `PR_CAPBSET_DROP` removes capabilities from the bounding set without
-changing current effective or permitted capabilities. A subsequent ELF
-exec with an empty bounding set disables XNU superuser overrides while
-preserving POSIX UID and GID, and admits only ordinary scoped syscalls.
-Exec with only `CAP_SETPCAP` removed leaves the other supported authorities
-available and denies further bounding-set changes. Other partially reduced
-sets, file capabilities, and retaining audit authority are pending.
+changing current effective or permitted capabilities. The next Linux ELF
+exec snapshots the retained supported bits in the XNU credential. If
+`CAP_CHOWN`, `CAP_SETUID`, or `CAP_SETGID` was removed, XNU disables its
+generic superuser override while preserving POSIX IDs. The retained
+capabilities authorize specific native checks. In the CHOWN-only profile,
+numeric ownership changes work while file access still uses native POSIX and
+ACL checks, and arbitrary UID/GID changes fail. Exec with only
+`CAP_SETPCAP` removed preserves the normal native identity and ownership
+paths used by journald, and further bounding-set changes fail. File
+capabilities and audit authority remain unsupported.
 
 ```
 python3 experiments/xnu-linux-abi/ambient/verify.py --linux-reference

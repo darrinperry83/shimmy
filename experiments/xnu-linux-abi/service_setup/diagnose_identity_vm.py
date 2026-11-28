@@ -30,8 +30,9 @@ def main():
   resources={key:int(rpc('/usr/sbin/sysctl','-n','kern.'+key)) for key in ('rdxnu_linux_domains_live','rdxnu_linux_mm_live','rdxnu_pidfd_live')}
  bounding_pass=r.stdout.count(b'IDENTITY_EMPTY_BOUND_EXEC_PASS\n')==1
  setpcap_pass=r.stdout.count(b'IDENTITY_NO_SETPCAP_EXEC_PASS\n')==1
- passed=r.returncode==0 and bounding_pass and setpcap_pass and r.stdout.count(b'LINUX_IDENTITY_TRANSITIONS_PASS\n')==1 and r.stdout.count(b'LINUX_IDENTITY_VFORK_INDEPENDENCE_PASS\n')==int(enabled) and not any(resources.values())
- report=dict(kernel_uuid=uuid,source_audit=source,fixture=fixture,status=r.returncode,native_identity_transitions_pass=passed,native_empty_bounding_set_exec_pass=bounding_pass,native_dropped_setpcap_exec_pass=setpcap_pass,experimental_vfork_enabled=enabled,resources_after_cleanup=resources,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),full_init_boot_pass=False)
+ chown_pass=r.stdout.count(b'IDENTITY_CHOWN_ONLY_EXEC_PASS\n')==1
+ passed=r.returncode==0 and bounding_pass and setpcap_pass and chown_pass and r.stdout.count(b'LINUX_IDENTITY_TRANSITIONS_PASS\n')==1 and r.stdout.count(b'LINUX_IDENTITY_VFORK_INDEPENDENCE_PASS\n')==int(enabled) and not any(resources.values())
+ report=dict(kernel_uuid=uuid,source_audit=source,fixture=fixture,status=r.returncode,native_identity_transitions_pass=passed,native_empty_bounding_set_exec_pass=bounding_pass,native_dropped_setpcap_exec_pass=setpcap_pass,native_chown_only_exec_pass=chown_pass,experimental_vfork_enabled=enabled,resources_after_cleanup=resources,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),full_init_boot_pass=False)
  (OUT/'runtime-verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(stdout.read_text());print(stderr.read_text())
  if not passed:raise SystemExit(1)
 if __name__=='__main__':main()

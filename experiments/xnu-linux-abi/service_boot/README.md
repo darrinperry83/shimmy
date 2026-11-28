@@ -408,3 +408,16 @@ encounters an unsupported partial capability set at exec, and udevd
 remains failed. All 49 VM qualification groups passed under
 `out/qualification/1795854613317681000`. The automated systemd login
 test now activates locale1 and requires a successful Locale property read.
+
+Candidate `8ECA313F-A282-361C-A68D-8B5D70017D90` gets the original logind
+through exec. Its journal records a fatal `EAFNOSUPPORT` while creating udev
+watchers and an earlier, nonfatal watch failure on `/var/run/utmp`.
+`systemd-udevd-kernel.socket` is still failed. The same console session
+returned `LANG=en_US.UTF-8` from the original locale1 service. See
+`out/checkpoints/8eca313f-a282-361c-a68d-8b5d70017d90/original-logind.log`.
+The shared Linux and XNU identity probe confirms the CHOWN-only profile
+can change numeric ownership and cannot bypass file read permissions,
+change its UID or GID arbitrarily, or further reduce the bounding set.
+All 49 VM qualification groups passed under
+`out/qualification/1795855206507767000`, including the original Arch
+getty/login, system bus, locale1 activation, and terminal job control.

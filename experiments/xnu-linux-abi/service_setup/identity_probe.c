@@ -160,7 +160,34 @@ static int without_setpcap_exec_contract(void)
     return 0;
 }
 
-static int bounding_contract(const char *program,int empty)
+static int chown_only_exec_contract(void)
+{
+    struct __user_cap_header_struct header={.version=_LINUX_CAPABILITY_VERSION_3};
+    const struct __user_cap_data_struct expected[2]={
+        {.effective=1U<<CAP_CHOWN,.permitted=1U<<CAP_CHOWN},
+    };
+    struct __user_cap_data_struct words[2]={0};
+    CHECK(ids(1,0,0,0)&&syscall(SYS_capget,&header,words)==0);
+    CHECK(!memcmp(words,expected,sizeof(words)));
+    CHECK(prctl(PR_CAPBSET_READ,CAP_CHOWN,0,0,0)==1);
+    errno=0;CHECK(prctl(PR_CAPBSET_DROP,CAP_CHOWN,0,0,0)==-1&&errno==EPERM);
+    errno=0;CHECK(setresuid(12345,12345,12345)==-1&&errno==EPERM);
+    errno=0;CHECK(setresgid(12345,12345,12345)==-1&&errno==EPERM);
+    char directory[]="/tmp/identity-chown-XXXXXX";
+    CHECK(mkdtemp(directory)!=NULL);
+    char path[sizeof(directory)+5];
+    snprintf(path,sizeof(path),"%s/file",directory);
+    int fd=open(path,O_CREAT|O_EXCL|O_RDWR,0600);
+    struct stat attributes;
+    CHECK(fd>=0&&fchown(fd,12345,12345)==0&&fstat(fd,&attributes)==0);
+    CHECK(attributes.st_uid==12345&&attributes.st_gid==12345&&close(fd)==0);
+    errno=0;CHECK(open(path,O_RDONLY)==-1&&errno==EACCES);
+    CHECK(unlink(path)==0&&rmdir(directory)==0);
+    puts("IDENTITY_CHOWN_ONLY_EXEC_PASS");
+    return 0;
+}
+
+static int bounding_contract(const char *program,uint64_t retained,const char *mode)
 {
     CHECK(prctl(PR_CAPBSET_READ,CAP_CHOWN,0,0,0)==1);
     pid_t child=fork();
@@ -170,14 +197,14 @@ static int bounding_contract(const char *program,int empty)
         struct __user_cap_data_struct before[2]={0},after[2]={0};
         CHECK(syscall(SYS_capget,&header,before)==0&&(before[0].effective&1));
         for(unsigned bit=0;bit<=40;bit++){
-            if(!empty&&bit!=CAP_SETPCAP)continue;
+            if(retained&(1ULL<<bit))continue;
             CHECK(prctl(PR_CAPBSET_DROP,bit,0,0,0)==0);
             CHECK(prctl(PR_CAPBSET_READ,bit,0,0,0)==0);
         }
         CHECK(syscall(SYS_capget,&header,after)==0&&!memcmp(before,after,sizeof(after)));
         CHECK(syscall(SYS_capset,&header,after)==0);
         CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0);
-        execl(program,program,empty?"--capless-exec":"--no-setpcap-exec",(char *)NULL);
+        execl(program,program,mode,(char *)NULL);
         CHECK(0);
     }
     CHECK(waited(child));
@@ -189,6 +216,7 @@ int main(int argc,char **argv)
 {
     if(argc==2&&!strcmp(argv[1],"--capless-exec"))return capless_exec_contract();
     if(argc==2&&!strcmp(argv[1],"--no-setpcap-exec"))return without_setpcap_exec_contract();
+    if(argc==2&&!strcmp(argv[1],"--chown-only-exec"))return chown_only_exec_contract();
     if(argc==2&&!strcmp(argv[1],"--exec-check")){
         CHECK(ids(1,1201,1202,1202)&&ids(0,1301,1302,1302)&&groups_unchanged());
         CHECK(prctl(PR_GET_SECUREBITS)==0&&prctl(PR_GET_KEEPCAPS)==0);
@@ -206,7 +234,9 @@ int main(int argc,char **argv)
     CHECK(prctl(PR_SET_SECUREBITS,0,0,0,0)==0&&prctl(PR_SET_KEEPCAPS,0,0,0,0)==0);
     CHECK(geteuid()==0);errno=0;CHECK(setuid((uid_t)-1)==-1&&errno==EINVAL&&ids(1,0,0,0));
     CHECK(atexit(cleanup_files)==0);
-    CHECK(bounding_contract(argv[0],1)==0&&bounding_contract(argv[0],0)==0);
+    CHECK(bounding_contract(argv[0],0,"--capless-exec")==0);
+    CHECK(bounding_contract(argv[0],~(1ULL<<CAP_SETPCAP),"--no-setpcap-exec")==0);
+    CHECK(bounding_contract(argv[0],1ULL<<CAP_CHOWN,"--chown-only-exec")==0);
     CHECK(sleep_contract(native)==0);
     CHECK(prctl(PR_GET_SECUREBITS)==0&&prctl(PR_SET_SECUREBITS,0)==0);
     CHECK(prctl(PR_GET_KEEPCAPS)==0&&prctl(PR_SET_KEEPCAPS,0)==0);
