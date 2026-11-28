@@ -4,9 +4,11 @@ An Arch thread can install a classic seccomp BPF program after setting
 `PR_SET_NO_NEW_PRIVS`. XNU validates the program before attaching it and
 evaluates it before dispatching Linux syscalls. Filters are inherited across
 fork, exec and native pthread creation. The supported actions are
-`ALLOW`, `ERRNO`, `KILL_THREAD` and `KILL_PROCESS`. The TSYNC installation
-flag is supported for a single-threaded process. Other flags and actions
-outside this subset fail explicitly.
+`ALLOW`, `LOG`, `ERRNO`, `KILL_THREAD` and `KILL_PROCESS`. The LOG flag
+requests logging of denied calls, and the LOG action records a call before
+allowing it to proceed. XNU writes these events to its rate-limited kernel
+log. The TSYNC flag is supported for a single-threaded process. Unsupported
+flags and actions fail explicitly.
 
 The personality syscall supports the native `PER_LINUX` execution domain and
 the Linux query sentinel. Requests for other execution domains or flags fail.

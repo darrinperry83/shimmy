@@ -1,10 +1,16 @@
 #include <sys/wait.h>
+#include <kern/clock.h>
+#include <os/log.h>
+
+#define RD_SC_FLAG_TSYNC (1ULL << 0)
+#define RD_SC_FLAG_LOG   (1ULL << 1)
 
 struct rd_seccomp_filter {
     os_refcnt_t refs;
     struct rd_seccomp_filter *previous;
     uint32_t count;
     uint32_t cost;
+    bool log;
     struct rd_sc_instruction *instructions;
 };
 
@@ -42,17 +48,7 @@ rd_seccomp_inherit(struct uthread *source, struct uthread *target)
 static int64_t
 rd_seccomp_install(proc_t p, uint64_t flags, user_addr_t address)
 {
-    /* The initial contract synchronizes a single native thread. */
-    if (flags & ~1ULL) return -22;
-    if (!(os_atomic_load(&p->p_ladvflag, acquire) & P_RDXNU_NO_NEW_PRIVS)) return -13;
-    if (flags) {
-        proc_lock(p);
-        struct uthread *first = TAILQ_FIRST(&p->p_uthlist);
-        bool single = first == current_uthread() && !TAILQ_NEXT(first, uu_list);
-        proc_unlock(p);
-        if (!single) return -95;
-    }
-
+    if (flags & ~(RD_SC_FLAG_TSYNC | RD_SC_FLAG_LOG)) return -22;
     struct {
         uint16_t length;
         uint8_t padding[6];
@@ -61,6 +57,16 @@ rd_seccomp_install(proc_t p, uint64_t flags, user_addr_t address)
     if (copyin(address, &program, sizeof(program))) return -14;
     uint32_t count = program.length;
     if (!count || count > RD_SC_MAX_INSNS) return -22;
+    /* The Linux ABI checks the user descriptor before install privilege.
+     * Libseccomp relies on EFAULT from a NULL pointer when probing flags. */
+    if (!(os_atomic_load(&p->p_ladvflag, acquire) & P_RDXNU_NO_NEW_PRIVS)) return -13;
+    if (flags & RD_SC_FLAG_TSYNC) {
+        proc_lock(p);
+        struct uthread *first = TAILQ_FIRST(&p->p_uthlist);
+        bool single = first == current_uthread() && !TAILQ_NEXT(first, uu_list);
+        proc_unlock(p);
+        if (!single) return -95;
+    }
     struct uthread *ut = current_uthread();
     struct rd_seccomp_filter *previous = ut->rd_linux_seccomp;
     uint32_t cost = count + (previous ? 4 + previous->cost : 0);
@@ -93,6 +99,7 @@ rd_seccomp_install(proc_t p, uint64_t flags, user_addr_t address)
     filter->instructions = instructions;
     filter->cost = cost;
     filter->previous = previous;
+    filter->log = (flags & RD_SC_FLAG_LOG) != 0;
     os_atomic_inc(&rd_linux_seccomp_live, relaxed);
     ut->rd_linux_seccomp = filter;
     return 0;
@@ -111,7 +118,23 @@ rd_seccomp_syscall(proc_t p, arm_saved_state_t *state)
         if (copyin(address, &action, sizeof(action))) return -14;
         return rd_sc_action_supported(action) ? 0 : -95;
     }
-    return command == 0 ? -95 : -22;
+    if (command == 0 && !flags && !address) return -95;
+    return -22;
+}
+
+static void
+rd_seccomp_log(proc_t p, int32_t nr, uint32_t action)
+{
+    /* Bound guest-triggered host logging across CPUs and processes. */
+    static uint64_t deadline;
+    uint64_t old = os_atomic_load(&deadline, relaxed);
+    if (mach_absolute_time() < old) return;
+    uint64_t next;
+    clock_interval_to_deadline(100, NSEC_PER_MSEC, &next);
+    if (os_atomic_cmpxchg(&deadline, old, next, relaxed)) {
+        os_log(OS_LOG_DEFAULT, "rdxnu seccomp: pid=%d syscall=%d action=0x%08x",
+            proc_pid(p), nr, action);
+    }
 }
 
 static bool
@@ -126,11 +149,21 @@ rd_seccomp_check(proc_t p, arm_saved_state_t *state, uint64_t nr)
     };
     for (unsigned i = 0; i < 6; i++) data.args[i] = get_saved_state_reg(state, i);
     uint32_t result = RD_SC_ALLOW;
+    bool requested_log = false;
     for (; filter; filter = filter->previous) {
         uint32_t vote = rd_sc_evaluate(filter->instructions, &data);
-        if ((int32_t)(vote & RD_SC_ACTION) < (int32_t)(result & RD_SC_ACTION)) result = vote;
+        if ((int32_t)(vote & RD_SC_ACTION) < (int32_t)(result & RD_SC_ACTION)) {
+            result = vote;
+            requested_log = filter->log;
+        }
     }
-    switch (result & RD_SC_ACTION) {
+    uint32_t action = result & RD_SC_ACTION;
+    if (action == RD_SC_LOG || action == RD_SC_KILL_THREAD || action == RD_SC_KILL_PROCESS ||
+        (action == RD_SC_ERRNO && requested_log)) {
+        rd_seccomp_log(p, data.nr, action);
+    }
+    switch (action) {
+    case RD_SC_LOG:
     case RD_SC_ALLOW:
         return false;
     case RD_SC_ERRNO:

@@ -3,6 +3,7 @@ enum {
     RD_SC_KILL_THREAD = 0x00000000,
     RD_SC_KILL_PROCESS = 0x80000000,
     RD_SC_ERRNO = 0x00050000,
+    RD_SC_LOG = 0x7ffc0000,
     RD_SC_ALLOW = 0x7fff0000,
     RD_SC_ACTION = 0xffff0000,
     RD_SC_MAX_INSNS = 4096,
@@ -34,6 +35,7 @@ rd_sc_action_supported(uint32_t action)
     case RD_SC_KILL_THREAD:
     case RD_SC_KILL_PROCESS:
     case RD_SC_ERRNO:
+    case RD_SC_LOG:
     case RD_SC_ALLOW:
         return true;
     default:

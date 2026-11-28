@@ -45,6 +45,31 @@ static int kill_contract(void)
     return 0;
 }
 
+static int log_contract(void)
+{
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if (!child) {
+        struct sock_filter instructions[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getpid, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_LOG),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getppid, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        };
+        struct sock_fprog program = {.len = 6, .filter = instructions};
+        if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_LOG, &program)) _exit(6);
+        if (syscall(SYS_getpid) <= 0) _exit(7);
+        /* Separate the audited events within the VM kernel's rate limit. */
+        if (usleep(150000)) _exit(8);
+        _exit(syscall(SYS_getppid) == -1 && errno == EACCES ? 0 : 9);
+    }
+    int status = 0;
+    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2) {
@@ -55,10 +80,15 @@ int main(int argc, char **argv)
     CHECK(syscall(SYS_personality, UINT32_MAX) == PER_LINUX);
     CHECK(syscall(SYS_personality, PER_LINUX) == PER_LINUX);
     CHECK(syscall(SYS_personality, UINT32_MAX) == PER_LINUX);
-    unsigned action = SECCOMP_RET_ERRNO;
+    CHECK(syscall(SYS_seccomp, SECCOMP_SET_MODE_STRICT, 1, NULL) == -1 && errno == EINVAL);
+    CHECK(syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, NULL) == -1 && errno == EFAULT);
+    CHECK(syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_LOG, NULL) == -1 && errno == EFAULT);
+    unsigned action = SECCOMP_RET_LOG;
     CHECK(syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &action) == 0);
     CHECK(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0);
     CHECK(kill_contract() == 0);
+    CHECK(usleep(150000) == 0);
+    CHECK(log_contract() == 0);
     struct sock_filter bad_jump[] = {
         BPF_STMT(BPF_JMP | BPF_JA, UINT32_MAX),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
