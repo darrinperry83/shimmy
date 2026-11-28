@@ -9,7 +9,7 @@ def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def main():
  OUT.mkdir(exist_ok=True)
  results={}
- markers={'ipc':['LINUX_SERVICE_BOOT_IPC_REFERENCE_PASS'],'mount':['LINUX_CHILD_MOUNT_VISIBILITY_NOTIFY_PASS'],'policy':['LINUX_CAPABILITY_DROP_NATIVE_AUTHORITY_CONTRACT_PASS','LINUX_OOM_POLICY_VALUES_PERMISSIONS_REFERENCE_PASS'],'filesystem':['LINUX_DIRECTORY_CREATE_RENAME_REMOVE_WATCH_PASS'],'bus_event':['LINUX_ORIGINAL_LIBSYSTEMD_PEER_BUS_EVENT_REPLY_PASS']}
+ markers={'ipc':['LINUX_SERVICE_BOOT_IPC_REFERENCE_PASS'],'mount':['LINUX_CHILD_MOUNT_VISIBILITY_NOTIFY_PASS'],'policy':['LINUX_CAPABILITY_DROP_NATIVE_AUTHORITY_CONTRACT_PASS','LINUX_BROKER_CREDENTIAL_TRANSITION_CONTRACT_PASS','LINUX_OOM_POLICY_VALUES_PERMISSIONS_REFERENCE_PASS'],'filesystem':['LINUX_DIRECTORY_CREATE_RENAME_REMOVE_WATCH_PASS'],'bus_event':['LINUX_ORIGINAL_LIBSYSTEMD_PEER_BUS_EVENT_REPLY_PASS']}
  for name in ['ipc','mount','policy','filesystem','bus_event']:
   binary=f'/work/out/service-boot/{name}-probe'
   launch=f'unshare --mount --propagation private {binary} --domain-root' if name=='mount' else binary

@@ -348,3 +348,26 @@ the launcher's libcap-ng credential transition, and the full boot gate
 remains pending. All 49 VM qualification groups passed under
 `out/qualification/1795851639568363000`. The broker and Linux reference logs
 are in `out/checkpoints/9e47f0da-2b13-3f63-9227-7c2e336c8de4`.
+
+## Original launcher credential contract
+
+`python3 service_boot/trace_launcher.py` traces Arch's packaged launcher in
+the Linux reference container. It gives the launcher a system-bus listener
+and a journal socket, then requires a real `busctl --system list` reply.
+The reference launcher and libcap-ng hashes match the files on the VM's
+Arch root. The command records the package versions, hashes, and traces
+in `out/service-boot`.
+
+Without `CAP_AUDIT_WRITE`, the broker child enables keepcaps, narrows the
+effective and permitted sets to `CAP_SETGID` and `CAP_SETUID`, changes all
+three GIDs, clears the supplemental groups, and changes all three UIDs.
+It disables keepcaps, clears all capability sets, and execs the broker.
+With audit authority, it retains only `CAP_AUDIT_WRITE`, raises it into the
+ambient set, and the broker sees it after exec. Both Linux paths passed.
+
+The policy fixture also checks the authority behind that transition.
+While the child still has UID 0 and holds only the two identity capabilities,
+changing a file owner is denied. Its parent can change the same file owner.
+After the irreversible ID change and final capability drop, the child cannot
+restore either the previous capabilities or UID 0. The fixture passed on
+Linux. XNU candidate 9E47F0DA still returns `ENOSYS` from `capget`.
