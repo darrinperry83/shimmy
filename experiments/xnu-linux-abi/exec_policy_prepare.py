@@ -81,7 +81,8 @@ def overlay(root, edits):
             error = vnode_getattr(vp, &owner, ctx);
             if (error) goto bad;
             uid_t uid = kauth_cred_getuid(vfs_context_ucred(ctx));
-            if (uid && (!VATTR_IS_SUPPORTED(&owner, va_uid) || uid != owner.va_uid)) {
+            if (!kauth_cred_issuser(vfs_context_ucred(ctx)) &&
+                (!VATTR_IS_SUPPORTED(&owner, va_uid) || uid != owner.va_uid)) {
                 error = EPERM;
                 goto bad;
             }

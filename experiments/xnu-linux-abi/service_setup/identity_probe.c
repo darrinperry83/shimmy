@@ -12,6 +12,7 @@
 #include <time.h>
 #include <signal.h>
 #include <sys/auxv.h>
+#include <linux/capability.h>
 #include <grp.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -125,8 +126,69 @@ static int identity_spawn_child(void *opaque)
     struct identity_spawn *s=opaque;s->error=child_case(s->which,s->native,s->program);
     syscall(SYS_exit,s->error);return 205;
 }
+static int capless_exec_contract(void)
+{
+    struct __user_cap_header_struct header={.version=_LINUX_CAPABILITY_VERSION_3};
+    struct __user_cap_data_struct empty[2]={0},words[2]={0};
+    CHECK(ids(1,0,0,0)&&prctl(PR_GET_NO_NEW_PRIVS,0,0,0,0)==1);
+    CHECK(syscall(SYS_capget,&header,words)==0&&!memcmp(words,empty,sizeof(words)));
+    CHECK(prctl(PR_CAPBSET_READ,CAP_CHOWN,0,0,0)==0);
+    errno=0;CHECK(prctl(PR_CAPBSET_DROP,CAP_CHOWN,0,0,0)==-1&&errno==EPERM);
+    errno=0;CHECK(setresuid(12345,12345,12345)==-1&&errno==EPERM);
+    char path[]="/tmp/identity-capless-XXXXXX";
+    int fd=mkstemp(path);
+    CHECK(fd>=0&&write(fd,"X",1)==1);
+    errno=0;CHECK(fchown(fd,12345,(gid_t)-1)==-1&&errno==EPERM);
+    CHECK(close(fd)==0&&unlink(path)==0);
+    puts("IDENTITY_EMPTY_BOUND_EXEC_PASS");
+    return 0;
+}
+
+static int without_setpcap_exec_contract(void)
+{
+    struct __user_cap_header_struct header={.version=_LINUX_CAPABILITY_VERSION_3};
+    struct __user_cap_data_struct words[2]={0};
+    CHECK(ids(1,0,0,0)&&syscall(SYS_capget,&header,words)==0);
+    CHECK((words[0].effective&(1U<<CAP_CHOWN))&&!(words[0].effective&(1U<<CAP_SETPCAP)));
+    CHECK(!(words[0].permitted&(1U<<CAP_SETPCAP)));
+    CHECK(prctl(PR_CAPBSET_READ,CAP_CHOWN,0,0,0)==1&&prctl(PR_CAPBSET_READ,CAP_SETPCAP,0,0,0)==0);
+    errno=0;CHECK(prctl(PR_CAPBSET_DROP,CAP_CHOWN,0,0,0)==-1&&errno==EPERM);
+    char path[]="/tmp/identity-no-setpcap-XXXXXX";
+    int fd=mkstemp(path);
+    CHECK(fd>=0&&fchown(fd,12345,(gid_t)-1)==0&&close(fd)==0&&unlink(path)==0);
+    puts("IDENTITY_NO_SETPCAP_EXEC_PASS");
+    return 0;
+}
+
+static int bounding_contract(const char *program,int empty)
+{
+    CHECK(prctl(PR_CAPBSET_READ,CAP_CHOWN,0,0,0)==1);
+    pid_t child=fork();
+    CHECK(child>=0);
+    if(!child){
+        struct __user_cap_header_struct header={.version=_LINUX_CAPABILITY_VERSION_3};
+        struct __user_cap_data_struct before[2]={0},after[2]={0};
+        CHECK(syscall(SYS_capget,&header,before)==0&&(before[0].effective&1));
+        for(unsigned bit=0;bit<=40;bit++){
+            if(!empty&&bit!=CAP_SETPCAP)continue;
+            CHECK(prctl(PR_CAPBSET_DROP,bit,0,0,0)==0);
+            CHECK(prctl(PR_CAPBSET_READ,bit,0,0,0)==0);
+        }
+        CHECK(syscall(SYS_capget,&header,after)==0&&!memcmp(before,after,sizeof(after)));
+        CHECK(syscall(SYS_capset,&header,after)==0);
+        CHECK(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)==0);
+        execl(program,program,empty?"--capless-exec":"--no-setpcap-exec",(char *)NULL);
+        CHECK(0);
+    }
+    CHECK(waited(child));
+    CHECK(prctl(PR_CAPBSET_READ,CAP_CHOWN,0,0,0)==1&&ids(1,0,0,0));
+    return 0;
+}
+
 int main(int argc,char **argv)
 {
+    if(argc==2&&!strcmp(argv[1],"--capless-exec"))return capless_exec_contract();
+    if(argc==2&&!strcmp(argv[1],"--no-setpcap-exec"))return without_setpcap_exec_contract();
     if(argc==2&&!strcmp(argv[1],"--exec-check")){
         CHECK(ids(1,1201,1202,1202)&&ids(0,1301,1302,1302)&&groups_unchanged());
         CHECK(prctl(PR_GET_SECUREBITS)==0&&prctl(PR_GET_KEEPCAPS)==0);
@@ -144,6 +206,7 @@ int main(int argc,char **argv)
     CHECK(prctl(PR_SET_SECUREBITS,0,0,0,0)==0&&prctl(PR_SET_KEEPCAPS,0,0,0,0)==0);
     CHECK(geteuid()==0);errno=0;CHECK(setuid((uid_t)-1)==-1&&errno==EINVAL&&ids(1,0,0,0));
     CHECK(atexit(cleanup_files)==0);
+    CHECK(bounding_contract(argv[0],1)==0&&bounding_contract(argv[0],0)==0);
     CHECK(sleep_contract(native)==0);
     CHECK(prctl(PR_GET_SECUREBITS)==0&&prctl(PR_SET_SECUREBITS,0)==0);
     CHECK(prctl(PR_GET_KEEPCAPS)==0&&prctl(PR_SET_KEEPCAPS,0)==0);

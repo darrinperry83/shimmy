@@ -8,8 +8,8 @@ operations, capability numbers above the pinned 0–40 namespace, and nonzero
 reserved arguments fail EINVAL.
 
 The versioned `capget` and `capset` headers support Linux v1, v2, and v3.
-The supported native root view exposes `CAP_CHOWN`, `CAP_SETUID`, and
-`CAP_SETGID`. The mutable transition accepts effective and permitted
+The supported native root view exposes `CAP_CHOWN`, `CAP_SETUID`,
+`CAP_SETGID`, and `CAP_SETPCAP`. The mutable transition accepts effective and permitted
 subsets of the two set-ID capabilities. Linux PID lookups reuse the owned
 domain's PID view.
 
@@ -25,8 +25,14 @@ callers. The parent's credential stays independent.
 change. The effective set drops to zero, and the now-unprivileged task
 can clear the retained set. Activating retained set-ID capabilities as a
 non-root process is unsupported. Exec clears the transition flags. Bounding
-set mutation, file capabilities, retaining audit authority, and arbitrary
-root capability profiles remain pending.
+sets inherit across fork. While running with the native root authority,
+`PR_CAPBSET_DROP` removes capabilities from the bounding set without
+changing current effective or permitted capabilities. A subsequent ELF
+exec with an empty bounding set disables XNU superuser overrides while
+preserving POSIX UID and GID, and admits only ordinary scoped syscalls.
+Exec with only `CAP_SETPCAP` removed leaves the other supported authorities
+available and denies further bounding-set changes. Other partially reduced
+sets, file capabilities, and retaining audit authority are pending.
 
 ```
 python3 experiments/xnu-linux-abi/ambient/verify.py --linux-reference

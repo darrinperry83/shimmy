@@ -1,11 +1,11 @@
 /* Native acceptance fixture for original systemd -> agetty -> login -> bash.
- * Require two distinct root shells and an original system bus connection. */
+ * Require two distinct root shells, the system bus and locale1 activation. */
 #include <sys/proc.h>
 #include <libproc.h>
 static char rd_login_tail[32768];static size_t rd_login_used;
-static unsigned rd_login_sent;static bool rd_login_seen[2],rd_login_bus_seen;static pid_t rd_login_pid[2];
+static unsigned rd_login_sent;static bool rd_login_seen[2],rd_login_bus_seen,rd_login_locale_seen;static pid_t rd_login_pid[2];
 static bool rd_login_stop_requested;
-static bool rd_login_pass(void){return rd_login_seen[0]&&rd_login_seen[1]&&rd_login_bus_seen;}
+static bool rd_login_pass(void){return rd_login_seen[0]&&rd_login_seen[1]&&rd_login_bus_seen&&rd_login_locale_seen;}
 static void rd_login_observe(const char *bytes,size_t count)
 {
  if(count>=sizeof(rd_login_tail))return;
@@ -21,6 +21,7 @@ static void rd_login_observe(const char *bytes,size_t count)
   if(strstr(rd_login_tail,marker))rd_login_seen[i]=true;
  }
  if(strstr(rd_login_tail,"RDXNU_SYSTEMD_BUS_REPLY"))rd_login_bus_seen=true;
+ if(strstr(rd_login_tail,"RDXNU_SYSTEMD_LOCALE_REPLY"))rd_login_locale_seen=true;
 }
 static int rd_login_progress(int master)
 {
@@ -53,8 +54,12 @@ static int rd_login_progress(int master)
   "/usr/bin/busctl --system --timeout=3s --no-pager list >/dev/null && "
   "/usr/bin/busctl --system --timeout=3s call org.freedesktop.DBus /org/freedesktop/DBus "
   "org.freedesktop.DBus GetId >/dev/null && /usr/bin/systemctl --quiet is-active dbus.service && "
-  "printf '%s%s\\n' RDXNU_SYSTEMD_ BUS_REPLY; ":"";
- char command[512];int count=snprintf(command,sizeof(command),
+  "printf '%s%s\\n' RDXNU_SYSTEMD_ BUS_REPLY; "
+  "locale=$(/usr/bin/busctl --system --timeout=8s get-property org.freedesktop.locale1 "
+  "/org/freedesktop/locale1 org.freedesktop.locale1 Locale) && "
+  "case \"$locale\" in 'as '*) /usr/bin/systemctl --quiet is-active systemd-localed.service && "
+  "printf '%s%s\\n' RDXNU_SYSTEMD_ LOCALE_REPLY;; esac; ":"";
+ char command[1024];int count=snprintf(command,sizeof(command),
   "%stest -o monitor && test \"$(/usr/bin/id -u)\" = 0 && "
   "printf '%%s%%s\\n' RDXNU_SYSTEMD_ LOGIN_%u; exit\n",check_bus,rd_login_sent+1);
  if(count<0||count>=(int)sizeof(command)||write(master,command,(size_t)count)!=count)return -1;

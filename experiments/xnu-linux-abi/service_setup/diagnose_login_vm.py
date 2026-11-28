@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require original systemd getty, login and the system D-Bus service."""
+"""Require original systemd getty, login, system bus and locale1 activation."""
 import hashlib,json,os,subprocess,sys,time
 from pathlib import Path
 ABI=Path(__file__).resolve().parent.parent
@@ -38,8 +38,9 @@ def main():
    if not any(resources.values()) or time.monotonic()-started>6:break
    time.sleep(.1)
  bus_reply=captured.count(b'RDXNU_SYSTEMD_BUS_REPLY')==1
+ locale_reply=captured.count(b'RDXNU_SYSTEMD_LOCALE_REPLY')==1
  passed=r.returncode==0 and captured.count(b'XNU_SYSTEMD_GETTY_LOGIN_RESTART_PASS\n')==1 and captured.count(b'Executing: /usr/bin/agetty ')>=2 and not any(resources.values())
- report=dict(kernel_uuid=uuid,volume_uuid=volume['volume_uuid'],source_audit=source,fixture=fixture,status=r.returncode,native_systemd_getty_login_restart_pass=passed,native_original_system_bus_pass=passed and bus_reply,experimental_vfork_enabled=True,cleanup_samples=samples,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),full_init_boot_pass=False,installer_pass=False)
+ report=dict(kernel_uuid=uuid,volume_uuid=volume['volume_uuid'],source_audit=source,fixture=fixture,status=r.returncode,native_systemd_getty_login_restart_pass=passed,native_original_system_bus_pass=passed and bus_reply,native_original_locale1_activation_pass=passed and locale_reply,experimental_vfork_enabled=True,cleanup_samples=samples,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),full_init_boot_pass=False,installer_pass=False)
  (OUT/'login-runtime-verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(stdout.read_text(errors='replace'));print(stderr.read_text(errors='replace'))
- if not (passed and bus_reply):raise SystemExit(1)
+ if not (passed and bus_reply and locale_reply):raise SystemExit(1)
 if __name__=='__main__':main()

@@ -395,3 +395,16 @@ All 49 VM qualification groups passed under
 `out/qualification/1795853737948320000`. The original systemd login
 fixture now also requires a successful system-bus name listing and ID
 reply after getty starts its second shell.
+
+On 837B5476, systemd applied localed's empty capability bounding set and
+execed the original Arch service. Both D-Bus introspection and a read of
+`org.freedesktop.locale1.Locale` succeeded. The read returned
+`LANG=en_US.UTF-8` from the test root. The original broker and journald
+remained active. The identity fixture also confirmed that removing only
+`CAP_SETPCAP` preserves the file-ownership authority journald retains,
+while preventing further bounding-set drops. See
+`out/checkpoints/837b5476-cf63-3f5e-987e-30480054a9a5`. Logind still
+encounters an unsupported partial capability set at exec, and udevd
+remains failed. All 49 VM qualification groups passed under
+`out/qualification/1795854613317681000`. The automated systemd login
+test now activates locale1 and requires a successful Locale property read.

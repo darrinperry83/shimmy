@@ -57,7 +57,7 @@ rd_rt_write(struct vnop_write_args *ap)
     /* Use the current credential, even when the fd was opened before setuid. */
     proc_t p = current_proc();
     kauth_cred_t cred = kauth_cred_proc_ref(p);
-    bool privileged = kauth_cred_getuid(cred) == 0;
+    bool privileged = kauth_cred_issuser(cred);
     kauth_cred_unref(&cred);
     error = rd_linux_oom_set_current(p, score, privileged);
     if (!error) uio_update(ap->a_uio, (user_size_t)size);

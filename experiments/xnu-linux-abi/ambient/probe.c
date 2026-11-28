@@ -90,7 +90,7 @@ static int probe(void)
  CHECK(S(167,47,4,0,0,0,0)==0);
  CHECK(S(174,0,0,0,0,0,0)==uid&&S(175,0,0,0,0,0,0)==euid&&S(176,0,0,0,0,0,0)==gid&&S(177,0,0,0,0,0,0)==egid);
 #ifdef RD_AMBIENT_CONSTRAINTS
- CHECK(S(167,24,0,0,0,0,0)==-38);
+ CHECK(S(167,24,41,0,0,0,0)==-22);
  static const char boundary[]="XNU_AMBIENT_BOUNDARIES_PASS\n";S(64,1,boundary,sizeof(boundary)-1,0,0,0);
 #endif
  if(capability_abi(uid,euid))return 201;

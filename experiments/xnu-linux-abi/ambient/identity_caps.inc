@@ -6,6 +6,7 @@ static bool
 rd_linux_cap_authorize(kauth_cred_t cred,unsigned bit)
 {
     unsigned flags=posix_cred_get(cred)->cr_flags;
+    if(flags&CRF_RDXNU_CAPLESS)return false;
     if(flags&CRF_RDXNU_ID_RESTRICTED)
         return (flags&(bit<<4))!=0;
     return kauth_cred_getuid(cred)==0;
@@ -36,8 +37,33 @@ rd_linux_cap_on_exec(proc_t p)
             unsigned old=pc->cr_flags;
             pc->cr_flags&=~(CRF_RDXNU_KEEP_CAPS|CRF_RDXNU_ID_RESTRICTED|
                 CRF_RDXNU_CAP_EFFECTIVE|CRF_RDXNU_CAP_PERMITTED);
+            if((old&CRF_RDXNU_BOUND_DENY)==CRF_RDXNU_BOUND_DENY)
+                pc->cr_flags|=CRF_RDXNU_CAPLESS;
+            if(old&CRF_RDXNU_BOUND_SETPCAP)
+                pc->cr_flags|=CRF_RDXNU_NO_SETPCAP;
             return old!=(unsigned)pc->cr_flags;
         });
+}
+
+int
+rd_linux_cap_drop_bound(proc_t p,unsigned capability)
+{
+    if(capability>40)return EINVAL;
+    unsigned bit=(unsigned)((1ULL<<capability)&RDXNU_CAP_NATIVE_SET);
+    __block int error=0;
+    kauth_cred_proc_update(p,PROC_SETTOKEN_NONE,
+        ^bool(kauth_cred_t parent,kauth_cred_t model){
+            posix_cred_t pc=posix_cred_get(model);
+            unsigned old=pc->cr_flags;
+            error=0;
+            if(pc->cr_uid!=0||(old&(CRF_RDXNU_CAPLESS|CRF_RDXNU_ID_RESTRICTED|CRF_RDXNU_NO_SETPCAP))){
+                error=EPERM;
+                return false;
+            }
+            pc->cr_flags|=bit<<16;
+            return (unsigned)pc->cr_flags!=old;
+        });
+    return error;
 }
 
 int
