@@ -31,7 +31,40 @@ def overlay(root,edits):
     s=replace_once(s,'bool is_mountinfo=rd_linux_mountinfo_fileglob(target->fp_glob);','bool is_mountinfo=rd_linux_mountinfo_fileglob(target->fp_glob);\n    struct rd_epoll *child=FILEGLOB_DTYPE(target->fp_glob)==DTYPE_RDXNU_EPOLL?fp_get_data(target):NULL;\n    if(child&&(child->owner!=p||!child->queue)){error=ENOTSUP;goto out;}')
     s=replace_once(s,'else if(!is_mountinfo&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE', 'else if(!child&&!is_mountinfo&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE')
     s=replace_once(s,'fp_drop(p,fd,target,0);if(error)goto out;', 'if(error)goto out;')
-    s=replace_once(s,'is_mountinfo?0x4000000fU:0x4000201dU', 'is_mountinfo?0xc000000fU:0x4000201dU')
+    s=replace_once(s,'is_mountinfo?0x4000000fU:0x4000201dU', 'is_mountinfo?0xc000000fU:0xc000201dU')
+    # EV_CLEAR is copied at native attach time. For epoll MOD, update it
+    # under the same kqueue/knote locks used to publish the new token.
+    s=replace_once(s,'''int
+kevent_register(struct kqueue *kq, struct kevent_qos_s *kev,
+    struct knote **kn_out)
+{''','''static int rd_kevent_register(struct kqueue *,struct kevent_qos_s *,
+    struct knote **,bool);
+
+int
+kevent_register(struct kqueue *kq, struct kevent_qos_s *kev,
+    struct knote **kn_out)
+{
+    return rd_kevent_register(kq,kev,kn_out,false);
+}
+
+static int
+rd_kevent_register(struct kqueue *kq, struct kevent_qos_s *kev,
+    struct knote **kn_out,bool update_edge)
+{''')
+    s=replace_once(s,'\t/* accept new kevent state */',
+        '''    if(update_edge)kn->kn_flags=(kn->kn_flags&~EV_CLEAR)|(kev->flags&EV_CLEAR);
+\t/* accept new kevent state */''')
+    s=replace_once(s,'int rc=kevent_register(e->queue,&kev,NULL);',
+        'int rc=rd_kevent_register(e->queue,&kev,NULL,(flags&EV_ADD)!=0);')
+    s=replace_once(s,'uint32_t wanted=op==2?0:event.events;',
+        '''uint32_t wanted=op==2?0:event.events;
+    int add=EV_ADD|EV_ENABLE|((wanted&0x80000000U)?EV_CLEAR:0);''')
+    for filter_name in ('EVFILT_READ','EVFILT_WRITE','EVFILT_SOCK'):
+        s=s.replace(f'{filter_name},EV_ADD|EV_ENABLE,token',f'{filter_name},add,token')
+    s=replace_once(s,'else{uint64_t prior=((uint64_t)old.generation<<32)|(unsigned)(slot+1);',
+        '''else{uint64_t prior=((uint64_t)old.generation<<32)|(unsigned)(slot+1);
+            int restore=EV_ADD|(old.armed?EV_ENABLE:EV_DISABLE)|((old.events&0x80000000U)?EV_CLEAR:0);''')
+    s=s.replace('EV_ADD|(old.armed?EV_ENABLE:EV_DISABLE),prior','restore,prior')
     s=replace_once(s,'uint32_t generation=++e->serial;', 'if(child&&op!=2){error=rd_ep_validate_edge(e,child);if(error)goto out;}\n    uint32_t generation=++e->serial;')
     s=replace_once(s,'.mountinfo=is_mountinfo,.events=wanted', '.mountinfo=is_mountinfo,.child=child,.events=wanted')
     s=replace_once(s,'out:lck_mtx_unlock(&e->operation);fp_drop(p,epfd,fp,0);return error;', 'out:lck_mtx_unlock(&e->operation);lck_mtx_unlock(&rd_ep_graph_lock);if(target)fp_drop(p,fd,target,0);fp_drop(p,epfd,fp,0);return error;')

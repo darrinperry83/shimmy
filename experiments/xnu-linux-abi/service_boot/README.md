@@ -330,3 +330,12 @@ that descriptor returned `EOPNOTSUPP`, before the `AddName` reply.
 The original system bus is still unavailable. See
 `out/qualification/1795850332563351000` and
 `out/checkpoints/1a5e4f25-be28-35f1-a57b-4f626da2711c`.
+
+On 5A793073, all 49 VM qualification groups passed, including original
+systemd getty/login and TTY job control. The isolated Arch broker running
+as the dbus account passed signal registration and entered its controller
+event loop. It reached the controller write, where syscall 269
+(`sendmmsg`) returned `ENOSYS`. The `AddName` call did not complete.
+The original launcher still fails its libcap-ng credential drop. See
+`out/qualification/1795851032653418000` and
+`out/checkpoints/5a793073-f484-35c0-be20-4628c7c5dc38`.

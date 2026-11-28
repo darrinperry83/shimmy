@@ -34,7 +34,6 @@ static long pollable(void){
 }
 static long constraints(void){
  struct event e={1,0,1};long ep=SC(20,0,0,0,0),fd=SC(19,0,0x800,0,0);CHECK(ep>=0&&fd>=0);
- CHECK(ctl(ep,1,fd,0x80000001U,1)==-95);
  CHECK(ctl(ep,1,fd,1,1)==0);long alias=SC(25,fd,0,20,0);CHECK(alias>=20&&closefd(fd)==-95);
  CHECK(closefd(alias)==0 && closefd(fd)==0);
  struct time t={0,0};u64 mask=0;CHECK(call(22,ep,(u64)&e,1,0,(u64)&mask,8)==-95);
@@ -42,6 +41,27 @@ static long constraints(void){
  struct {int fd;short events,revents;} poll={ep,1,0};CHECK(SC(73,&poll,1,&t,0)==0&&poll.revents==0);
  long timer=SC(85,8,0,0,0);CHECK(timer==-95);CHECK(closefd(ep)==0);
  SAY("XNU_REACTOR_CONSTRAINTS_PASS\n");return 0;
+}
+static long edge_signals(void)
+{
+ long ep=SC(20,0x80000,0,0,0);CHECK(ep>=0);
+ u64 mask=(1UL<<1)|(1UL<<14),old=0;
+ CHECK(SC(135,0,&mask,&old,8)==0);
+ long fd=SC(74,-1,&mask,8,0x80800),self=SC(172,0,0,0,0);
+ CHECK(fd>=0&&self>0&&ctl(ep,1,fd,0x80000001U,171)==0);
+ struct event event={0};struct signal_record record;
+ CHECK(SC(129,self,15,0,0)==0&&wait(ep,(void *)1,1,0)==-14);
+ CHECK(wait(ep,&event,1,0)==1&&event.events==1&&event.data==171);
+ CHECK(wait(ep,&event,1,0)==0);
+ CHECK(SC(63,fd,&record,sizeof(record),0)==sizeof(record)&&record.signo==15);
+ CHECK(SC(129,self,2,0,0)==0&&wait(ep,&event,1,0)==1&&event.data==171);
+ CHECK(wait(ep,&event,1,0)==0);
+ CHECK(ctl(ep,3,fd,1,172)==0&&wait(ep,&event,1,0)==1&&event.data==172);
+ CHECK(wait(ep,&event,1,0)==1&&event.data==172);
+ CHECK(ctl(ep,3,fd,0x80000001U,173)==0&&wait(ep,&event,1,0)==1&&event.data==173);
+ CHECK(wait(ep,&event,1,0)==0&&SC(63,fd,&record,sizeof(record),0)==sizeof(record)&&record.signo==2);
+ CHECK(closefd(fd)==0&&closefd(ep)==0&&SC(135,2,&old,0,8)==0);
+ return 0;
 }
 static long scale(void){
  for(unsigned round=0;round<3;round++){
@@ -161,6 +181,6 @@ long probe_main(u64 *stack){
  CHECK(reap(child,0)==0&&SC(63,sigfd,&record,128,0)==128&&record.signo==17);
  CHECK(ctl(ep,2,sigfd,0,0)==0&&closefd(sigfd)==0&&closefd(blocking)==0);
  CHECK(SC(135,2,&oldmask,0,8)==0);SAY("LINUX_SIGNALFD_PASS\n");
- CHECK(closefd(ep)==0);SAY("LINUX_REACTOR_PASS\n");return 0;
+ CHECK(closefd(ep)==0&&edge_signals()==0);SAY("LINUX_REACTOR_PASS\n");return 0;
 }
 __asm__(".text\n.global _start\n_start:\nmov x0,sp\nbl probe_main\nmov x8,#94\nsvc #0\nb .\n");

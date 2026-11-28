@@ -33,10 +33,15 @@ IN/OUT filters are coalesced by registration identity,
 not by caller userdata; equal userdata on different descriptors remains two
 events. Level readiness, ADD/MOD/DEL, 64-bit userdata, copyout-fault retention,
 one-shot rearming and fair bounded returns are covered by the reference fixture.
-One-shot disables both filters only after that registration is delivered;
-unreturned registrations stay armed. EPOLLET remains limited to owned mount-report descriptions; other source
-classes and temporary pwait signal masks return EOPNOTSUPP. Pipe/eventfd/timerfd/signalfd sources are supported; regular
-vnode sources return EPERM and unqualified descriptor classes return EOPNOTSUPP.
+One-shot disables both filters only after that registration is delivered.
+Unreturned registrations stay armed. EPOLLET uses native kqueue edge delivery
+for supported descriptors. The reference fixtures cover signalfd drain and
+rearm, edge retention after a failed copyout, switching between edge and level
+mode, and stream readiness and shutdown edges. These cases passed on Linux and
+on XNU candidate 5A793073. Supported sources include pipes, eventfd, timerfd,
+signalfd, Unix stream sockets and owned mount reports. Regular vnodes return
+EPERM. Unqualified descriptor classes and temporary pwait signal masks return
+EOPNOTSUPP.
 
 The Linux-facing epoll fileglob can be duplicated and inherited across fork.
 The kqueue subscriptions remain with the creating process. Service children
