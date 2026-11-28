@@ -176,7 +176,7 @@ int rd_linux_inotify_watch(proc_t p,int fd,user_addr_t path,uint32_t mask,int32_
     struct fileproc *fp=NULL;int error=fp_lookup(p,fd,&fp,0);if(error)return error;
     if(fp->fp_glob->fg_ops!=&rd_ino_ops){fp_drop(p,fd,fp,0);return EINVAL;}
     if(!(mask&0xfff)){error=EINVAL;goto out;}
-    if(mask&~0xf3000fdaU){error=ENOTSUP;goto out;}
+    if(mask&~0xf3000fdeU){error=ENOTSUP;goto out;}
     struct nameidata nd;vfs_context_t ctx=vfs_context_current();
     NDINIT(&nd,LOOKUP,OP_LOOKUP,(mask&0x2000000U)?NOFOLLOW:FOLLOW,UIO_USERSPACE,path,ctx);
     error=namei(&nd);if(error)goto out;
@@ -187,9 +187,7 @@ int rd_linux_inotify_watch(proc_t p,int fd,user_addr_t path,uint32_t mask,int32_
     uint64_t group=0,epoch=0,generation=0;
     bool native=strcmp(vnode_mount(vp)->mnt_vfsstat.f_fstypename,"rdcgroup")!=0;
     if(native){
-        if(!vnode_isreg(vp)&&!vnode_ischr(vp)&&!vnode_isdir(vp))error=ENOTSUP;
-        else if(vnode_isdir(vp)&&((mask&0xfff)&~0xfd8U))error=ENOTSUP;
-        else if(!vnode_isdir(vp)&&((mask&0xfff)&~0xc1aU))error=ENOTSUP;
+        if(!vnode_isreg(vp)&&!vnode_ischr(vp)&&!vnode_isdir(vp)&&!vnode_islnk(vp))error=ENOTSUP;
         else{
             domain=rd_linux_domain_hold(p);error=domain?vnode_ref_ext(vp,O_EVTONLY,0):EPERM;
             node_ref=!error;

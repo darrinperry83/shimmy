@@ -70,7 +70,7 @@ struct rd_cg_tree *rd_cg_tree_get(struct rd_linux_domain *domain)
     fresh->groups=kalloc_data(RD_CG_CAPACITY*sizeof(*fresh->groups),Z_WAITOK|Z_ZERO);
     if(!fresh->groups){kfree_type(struct rd_cg_tree,fresh);return NULL;}
     lck_mtx_init(&fresh->lock,&rd_cg_group_lock,LCK_ATTR_NULL);
-    fresh->next_id=1;fresh->groups[0]=(struct rd_cg_group){.used=true,.mode=0755,.references=1};
+    fresh->next_id=1;fresh->groups[0]=(struct rd_cg_group){.used=true,.references=1};
     lck_spin_lock(&rd_linux_domain_lock);tree=domain->cgroup;
     if(!tree){
         /* Before the first tree exists, every native binding is in root. */

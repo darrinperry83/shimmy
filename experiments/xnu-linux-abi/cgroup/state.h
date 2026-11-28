@@ -2,13 +2,19 @@
 #ifndef RDXNU_CGROUP_STATE_H
 #define RDXNU_CGROUP_STATE_H
 #define RD_CG_CAPACITY 1024
+enum rd_cg_kind {RD_CG_DIR,RD_CG_PROCS,RD_CG_THREADS,RD_CG_CONTROLLERS,RD_CG_SUBTREE,
+    RD_CG_EVENTS,RD_CG_TYPE,RD_CG_STAT,RD_CG_KIND_COUNT};
+struct rd_cg_attrs {
+    uid_t uid;
+    gid_t gid;
+    mode_t mode;
+    bool mode_set;
+};
 struct rd_cg_group {
     uint64_t id,parent,population,event_generation;
     bool used,removed;
     unsigned references;
-    uid_t uid;
-    gid_t gid;
-    mode_t mode;
+    struct rd_cg_attrs attrs[RD_CG_KIND_COUNT];
     char name[256];
 };
 struct rd_cg_tree {

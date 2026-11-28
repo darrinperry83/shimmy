@@ -9,6 +9,7 @@ def overlay(root,edits):
 void rd_linux_inotify_vfs_remove(vnode_t,vnode_t,struct componentname *,vfs_context_t);
 void rd_linux_inotify_vfs_rename(vnode_t,vnode_t,struct componentname *,vnode_t,vnode_t,struct componentname *,vfs_context_t);
 void rd_linux_inotify_vfs_write(vnode_t);
+void rd_linux_inotify_vfs_attrib(vnode_t);
 static errno_t post_rename(''')
     def section(name,old,new):
         nonlocal s
@@ -29,6 +30,12 @@ static errno_t post_rename(''')
     anchor='\t_err = (*fdvp->v_op[vnop_compound_rename_desc.vdesc_offset])(&a);'
     section('VNOP_COMPOUND_RENAME',anchor,anchor+'\n    if(!_err)rd_linux_inotify_vfs_rename(fdvp,*fvpp,fcnp,tdvp,*tvpp,tcnp,ctx);')
     section('VNOP_WRITE','\t_err = (*vp->v_op[vnop_write_desc.vdesc_offset])(&a);','\tuser_ssize_t rd_before=uio_resid(uio);\n\t_err = (*vp->v_op[vnop_write_desc.vdesc_offset])(&a);\n    if(uio_resid(uio)<rd_before)rd_linux_inotify_vfs_write(vp);')
+    anchor='\t_err = (*vp->v_op[vnop_setattr_desc.vdesc_offset])(&a);'
+    section('VNOP_SETATTR',anchor,anchor+'''
+    if(!_err&&(VATTR_IS_ACTIVE(vap,va_mode)||VATTR_IS_ACTIVE(vap,va_uid)||
+        VATTR_IS_ACTIVE(vap,va_gid)||VATTR_IS_ACTIVE(vap,va_flags)||
+        VATTR_IS_ACTIVE(vap,va_access_time)||VATTR_IS_ACTIVE(vap,va_modify_time)))
+        rd_linux_inotify_vfs_attrib(vp);''')
     edits[path]=(before,s.encode())
     path=root/'bsd/kern/kern_sig.c';before,data=edits[path];edits[path]=(before,data+b'\n'+(HERE/'inotify/vfs.inc').read_bytes())
     return edits

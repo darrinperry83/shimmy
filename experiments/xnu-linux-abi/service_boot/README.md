@@ -436,3 +436,15 @@ manager at its cgroup delegation step. The focused filter probe on that
 build caught an incorrect return on detach, corrected in `5E146BF5`.
 The scoped producer covers CPU change events. I/O Kit hotplug and the udev
 userspace multicast publisher remain separate work.
+
+Candidate `4F685A35` applies numeric ownership and mode changes to individual
+cgroup control files through native XNU VFS. A delegated nonroot task can
+create a child and migrate inside its subtree. Migration across a common
+ancestor without write access is denied. The inotify batch delivers inode
+and named parent metadata events and supports watching a symlink itself.
+The original `user@0.service` and its user default target are active, and
+both ask-password path units are waiting. `loginctl` lists the original TTY
+and user-manager sessions. A PAM helper still aborts at `sigwait`.
+`out/checkpoints/4f685a35-f239-3227-9b93-d3b191af7ddd/service-health.log`
+records 13 failed units. All 49 baseline regression groups passed under
+`out/qualification/1795857844662437000`.

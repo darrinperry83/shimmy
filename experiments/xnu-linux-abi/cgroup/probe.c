@@ -34,6 +34,45 @@ static int directory_entries(void)
 }
 static int child_check(void)
 {char text[4096];CHECK(readfile("/proc/self/cgroup",text,sizeof(text))>0&&same(text,"0::/rdxnu-test\n"));return 0;}
+
+static int delegate_node(const char *path)
+{
+ long fd=S(56,-100,path,0x280000,0,0);
+ CHECK(fd>=0);
+ CHECK(S(54,fd,"",65534,65534,0x1000)==0&&S(57,fd,0,0,0,0)==0);
+ return 0;
+}
+
+static int delegated_groups(void)
+{
+ CHECK(S(53,-100,"/",0755,0,0)==0);
+ CHECK(S(34,-100,"/cg/delegate",0755,0,0)==0);
+ CHECK(S(34,-100,"/cg/other",0755,0,0)==0);
+ CHECK(delegate_node("/cg/delegate")==0&&delegate_node("/cg/delegate/cgroup.procs")==0);
+ CHECK(delegate_node("/cg/other/cgroup.procs")==0);
+ union {U align;unsigned bytes[64];} stat={};
+ CHECK(S(291,-100,"/cg/delegate/cgroup.events",0,0x18,&stat)==0);
+ CHECK(stat.bytes[5]==0&&stat.bytes[6]==0);
+ CHECK(S(291,-100,"/cg/delegate/cgroup.procs",0,0x18,&stat)==0);
+ CHECK(stat.bytes[5]==65534&&stat.bytes[6]==65534);
+ long child=S(220,17,0,0,0,0);
+ CHECK(child>=0);
+ if(!child){
+  CHECK(writefile("/cg/delegate/cgroup.procs","0\n")==2);
+  CHECK(S(159,0,0,0,0,0)==0&&S(144,65534,0,0,0,0)==0&&S(146,65534,0,0,0,0)==0);
+  CHECK(S(34,-100,"/cg/delegate/inner",0755,0,0)==0);
+  CHECK(writefile("/cg/delegate/inner/cgroup.procs","0\n")==2);
+  CHECK(writefile("/cg/other/cgroup.procs","0\n")==-13);
+  CHECK(writefile("/cg/delegate/cgroup.procs","0\n")==2);
+  CHECK(S(35,-100,"/cg/delegate/inner",0x200,0,0)==0);
+  S(94,0,0,0,0,0);for(;;){}
+ }
+ int status=-1;
+ CHECK(S(260,child,&status,0,0,0)==child&&status==0);
+ CHECK(S(35,-100,"/cg/delegate",0x200,0,0)==0);
+ CHECK(S(35,-100,"/cg/other",0x200,0,0)==0);
+ return 0;
+}
 #ifdef RD_CGROUP_NOTIFY
 #include "notify_probe.h"
 #endif
@@ -80,6 +119,7 @@ int cgroup_main(long argc,char **argv)
  CHECK(notify_event(2)==0&&notify_finish()==0);
 #endif
  CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==0);
+ CHECK(delegated_groups()==0);
  CHECK(readfile("/cg/cgroup.stat",text,sizeof(text))>0&&contains(text,"nr_descendants 0\n"));
  CHECK(S(39,"/cg",0,0,0,0)==0&&S(39,"/proc",0,0,0,0)==0);
 #ifdef RD_CGROUP_NOTIFY
