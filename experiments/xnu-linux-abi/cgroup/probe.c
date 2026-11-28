@@ -73,6 +73,59 @@ static int delegated_groups(void)
  CHECK(S(35,-100,"/cg/other",0x200,0,0)==0);
  return 0;
 }
+static long cpu_stat_usage(const char *path)
+{
+    char text[1024];
+    if (readfile(path, text, sizeof(text)) <= 0) return -1;
+    const char key[] = "usage_usec ";
+    for (unsigned i = 0; i < sizeof(key) - 1; i++) {
+        if (text[i] != key[i]) return -1;
+    }
+    if (!contains(text, "\nuser_usec ") || !contains(text, "\nsystem_usec ")) return -1;
+    U value = 0;
+    for (const char *p = text + sizeof(key) - 1; *p >= '0' && *p <= '9'; p++) {
+        value = value * 10 + (unsigned)(*p - '0');
+    }
+    return (long)value;
+}
+
+static int cpu_accounting(void)
+{
+    const char parent[]="/cg/cpu-account";
+    const char child[]="/cg/cpu-account/child";
+    const char parent_stat[]="/cg/cpu-account/cpu.stat";
+    const char child_stat[]="/cg/cpu-account/child/cpu.stat";
+    CHECK(S(34,-100,parent,0755,0,0)==0);
+    CHECK(S(34,-100,child,0755,0,0)==0);
+    CHECK(cpu_stat_usage(parent_stat)==0&&cpu_stat_usage(child_stat)==0);
+    for (unsigned migrate=0; migrate<2; migrate++) {
+        long worker=S(220,17,0,0,0,0);
+        CHECK(worker>=0);
+        if (!worker) {
+            CHECK(writefile("/cg/cpu-account/child/cgroup.procs","0\n")==2);
+            struct {long sec,nsec;} start,now;
+            CHECK(S(113,2,&start,0,0,0)==0);
+            for (unsigned sample=0;sample<2000000;sample++) {
+                CHECK(S(113,2,&now,0,0,0)==0);
+                if ((now.sec-start.sec)*1000000000L+now.nsec-start.nsec>20000000) break;
+            }
+            CHECK(cpu_stat_usage(child_stat)>=5000);
+            if (migrate) CHECK(writefile("/cg/cgroup.procs","0\n")==2);
+            S(94,0,0,0,0,0);
+            return 202;
+        }
+        int status=-1;
+        CHECK(S(260,worker,&status,0,0,0)==worker&&status==0);
+    }
+    long child_total=cpu_stat_usage(child_stat);
+    long parent_total=cpu_stat_usage(parent_stat);
+    CHECK(child_total>=10000&&parent_total>=child_total);
+    CHECK(S(35,-100,child,0x200,0,0)==0);
+    CHECK(cpu_stat_usage(parent_stat)>=parent_total);
+    CHECK(S(35,-100,parent,0x200,0,0)==0);
+    return 0;
+}
+
 #ifdef RD_CGROUP_NOTIFY
 #include "notify_probe.h"
 #endif
@@ -120,6 +173,7 @@ int cgroup_main(long argc,char **argv)
 #endif
  CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==0);
  CHECK(delegated_groups()==0);
+ CHECK(cpu_accounting()==0);
  CHECK(readfile("/cg/cgroup.stat",text,sizeof(text))>0&&contains(text,"nr_descendants 0\n"));
  CHECK(S(39,"/cg",0,0,0,0)==0&&S(39,"/proc",0,0,0,0)==0);
 #ifdef RD_CGROUP_NOTIFY

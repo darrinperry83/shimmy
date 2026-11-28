@@ -3,7 +3,8 @@
 static const struct {const char *name;enum rd_cg_kind kind;mode_t mode;} rd_cg_files[]={
     {"cgroup.procs",RD_CG_PROCS,0644},{"cgroup.threads",RD_CG_THREADS,0644},
     {"cgroup.controllers",RD_CG_CONTROLLERS,0444},{"cgroup.subtree_control",RD_CG_SUBTREE,0644},
-    {"cgroup.events",RD_CG_EVENTS,0444},{"cgroup.type",RD_CG_TYPE,0444},{"cgroup.stat",RD_CG_STAT,0444}};
+    {"cgroup.events",RD_CG_EVENTS,0444},{"cgroup.type",RD_CG_TYPE,0444},{"cgroup.stat",RD_CG_STAT,0444},
+    {"cpu.stat",RD_CG_CPU_STAT,0444}};
 struct rd_cg_mount {
     os_refcnt_t references;
     mount_t mp;
@@ -217,7 +218,7 @@ static int rd_cg_read(struct vnop_read_args *ap)
     int error=rd_cg_access(fs,ap->a_context,false);if(error)return error;if(node->kind==RD_CG_DIR)return EISDIR;
     if(uio_offset(ap->a_uio)<0)return EINVAL;
     if(node->kind==RD_CG_THREADS)return ENOTSUP;
-    size_t capacity=131072;char *text=kalloc_data(capacity,Z_WAITOK|Z_ZERO);if(!text)return ENOMEM;
+    size_t capacity=node->kind==RD_CG_CPU_STAT?256:131072;char *text=kalloc_data(capacity,Z_WAITOK|Z_ZERO);if(!text)return ENOMEM;
     lck_mtx_lock(&fs->tree->lock);struct rd_cg_group *group=rd_cg_vfs_group(fs->tree,node->group);
     if(!group||group->removed)error=ENODEV;
     else if(node->kind==RD_CG_THREADS)error=ENOTSUP;
@@ -225,6 +226,7 @@ static int rd_cg_read(struct vnop_read_args *ap)
     else if(node->kind==RD_CG_TYPE)strlcpy(text,"domain\n",capacity);
     else if(node->kind==RD_CG_EVENTS){bool populated;error=rd_cg_members(fs->domain,node->group,true,NULL,0,&populated);
         if(!error)snprintf(text,capacity,"populated %u\nfrozen 0\n",populated?1:0);}
+    else if(node->kind==RD_CG_CPU_STAT)error=rd_cg_cpu_stat(fs->domain,group,text,capacity);
     else if(node->kind==RD_CG_STAT){unsigned descendants=0,dying=0,ancestor=(unsigned)(group-fs->tree->groups);
         for(unsigned i=1;i<RD_CG_CAPACITY;i++)if(fs->tree->groups[i].used&&i!=ancestor){unsigned parent=(unsigned)fs->tree->groups[i].parent;
             for(unsigned depth=0;depth<RD_CG_CAPACITY;depth++){if(parent==ancestor){if(fs->tree->groups[i].removed)dying++;else descendants++;break;}

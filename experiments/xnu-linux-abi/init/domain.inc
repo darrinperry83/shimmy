@@ -17,6 +17,7 @@ struct rd_linux_domain_binding {
     pid_t pid;
     uint64_t cgroup;
     bool alive;
+    struct rd_cg_cpu_time cpu_baseline,cpu_observed;
 };
 static LIST_HEAD(rd_linux_domain_bucket,rd_linux_domain_binding) rd_linux_domain_bindings[128];
 static LCK_GRP_DECLARE(rd_linux_domain_group,"rd_linux_domain");

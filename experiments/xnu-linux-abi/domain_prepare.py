@@ -12,7 +12,7 @@ def overlay(root,edits):
     edits[path]=(before,text.encode())
 
     path=root/'bsd/kern/kern_sig.c';before,data=edits[path]
-    edits[path]=(before,data+b'\n'+(HERE/'init/domain.inc').read_bytes()+b'\n'+(HERE/'cgroup/membership.inc').read_bytes())
+    edits[path]=(before,data+b'\n'+(HERE/'init/domain.inc').read_bytes()+b'\n'+(HERE/'cgroup/membership.inc').read_bytes()+b'\n'+(HERE/'cgroup/cpu_accounting.inc').read_bytes())
 
     path=root/'bsd/kern/rdxnu_linux_exec.h';before,data=edits[path];text=data.decode()
     text=replace_once(text,'rd_linux_uname(user_addr_t address)',

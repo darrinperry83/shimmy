@@ -72,3 +72,20 @@ No extra vnode use references pin these entries against normal unmount.
 The tested checkpoint is recorded in `topology-evidence.json`. Original systemd
 passes cgroup setup there, then stops at its unsupported realtime time-change
 timerfd. This does not qualify full unit boot.
+
+## CPU usage
+
+`cpu.stat` reports user, system, and total CPU time from XNU Recount.
+Parent totals include descendants. At migration or exit, the process's
+elapsed time is charged to its former group and the group's ancestors.
+That history survives removal of a child cgroup. Live samples use native
+process identity and XNU's current task accounting. The file is available
+independently of controller enablement. [Linux cgroup v2 CPU interface](https://docs.kernel.org/admin-guide/cgroup-v2.html#cpu-interface-files)
+
+The Linux and XNU fixture covers a live worker, migration, exit, and removal
+of a child cgroup with recorded usage. On XNU candidate `6AD42896`, the
+original Arch `user@0.service` reported `CPUUsageNSec=33970000`, matching
+`usage_usec 33970` in its cgroup. See
+`out/checkpoints/6ad42896-9f4c-3b75-b579-8012521e9d62/service-health.log`.
+All 49 VM qualification groups passed and the tracked resource counts
+returned to zero. See `out/qualification/1795865094726547000`.

@@ -1,6 +1,8 @@
 /* Included by kern_sig.c after the owned native-domain index. Native fork,
  * exit and exec identities remain authoritative; no PID is created here. */
 static LCK_GRP_DECLARE(rd_cg_group_lock,"rd_linux_cgroup");
+static struct rd_cg_cpu_time rd_cg_cpu_sample(proc_t);
+static void rd_cg_cpu_charge(struct rd_cg_tree *,struct rd_linux_domain_binding *,struct rd_cg_cpu_time);
 static struct rd_cg_group *rd_cg_find(struct rd_cg_tree *tree,uint64_t id)
 {
     for(unsigned i=0;i<RD_CG_CAPACITY;i++)if(tree->groups[i].used&&tree->groups[i].id==id)return &tree->groups[i];
@@ -108,11 +110,18 @@ int rd_cg_attach(struct rd_linux_domain *domain,struct proc *target,uint64_t gro
 {
     struct rd_cg_group *selected=rd_cg_find(domain->cgroup,group);if(!selected)return ENOENT;
     uint64_t slot=(uint64_t)(selected-domain->cgroup->groups);
+    struct rd_cg_cpu_time cpu=rd_cg_cpu_sample(target);
     *changed=false;int error=ESRCH;lck_spin_lock(&rd_linux_domain_lock);
     struct rd_linux_domain_binding *entry;uint64_t identity=proc_uniqueid(target);
     LIST_FOREACH(entry,&rd_linux_domain_bindings[identity&127],link)
         if(entry->identity==identity&&entry->domain==domain&&entry->alive){
-            *changed=rd_cg_membership_change_locked(domain->cgroup,entry->cgroup,slot);entry->cgroup=slot;error=0;break;}
+            if(entry->cgroup!=slot){
+                rd_cg_cpu_charge(domain->cgroup,entry,cpu);
+                *changed=rd_cg_membership_change_locked(domain->cgroup,entry->cgroup,slot);
+                entry->cgroup=slot;
+            }
+            error=0;break;
+        }
     lck_spin_unlock(&rd_linux_domain_lock);return error;
 }
 uint64_t rd_cg_process_group(struct proc *p)
@@ -126,9 +135,16 @@ void rd_cg_mark_exit(struct proc *p)
 {
     struct rd_linux_domain *domain=rd_linux_domain_hold(p);if(!domain)return;
     struct rd_cg_tree *tree=rd_cg_membership_lock(domain);bool changed=false;
+    struct rd_cg_cpu_time cpu={};
+    if(tree){
+        lck_spin_unlock(&rd_linux_domain_lock);
+        cpu=rd_cg_cpu_sample(p);
+        lck_spin_lock(&rd_linux_domain_lock);
+    }
     uint64_t identity=proc_uniqueid(p);struct rd_linux_domain_binding *entry;
     LIST_FOREACH(entry,&rd_linux_domain_bindings[identity&127],link)
         if(entry->identity==identity&&entry->alive){
+            if(tree)rd_cg_cpu_charge(tree,entry,cpu);
             changed=rd_cg_membership_change_locked(tree,entry->cgroup,UINT64_MAX);entry->alive=false;break;
         }
     rd_cg_membership_unlock(tree);rd_cg_membership_notify(domain,changed);rd_linux_domain_release(domain);

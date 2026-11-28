@@ -3,17 +3,22 @@
 #define RDXNU_CGROUP_STATE_H
 #define RD_CG_CAPACITY 1024
 enum rd_cg_kind {RD_CG_DIR,RD_CG_PROCS,RD_CG_THREADS,RD_CG_CONTROLLERS,RD_CG_SUBTREE,
-    RD_CG_EVENTS,RD_CG_TYPE,RD_CG_STAT,RD_CG_KIND_COUNT};
+    RD_CG_EVENTS,RD_CG_TYPE,RD_CG_STAT,RD_CG_CPU_STAT,RD_CG_KIND_COUNT};
 struct rd_cg_attrs {
     uid_t uid;
     gid_t gid;
     mode_t mode;
     bool mode_set;
 };
+struct rd_cg_cpu_time {
+    uint64_t user;
+    uint64_t system;
+};
 struct rd_cg_group {
     uint64_t id,parent,population,event_generation;
     bool used,removed;
     unsigned references;
+    struct rd_cg_cpu_time cpu_history;
     struct rd_cg_attrs attrs[RD_CG_KIND_COUNT];
     char name[256];
 };
@@ -31,6 +36,7 @@ int rd_cg_attach(struct rd_linux_domain *,struct proc *,uint64_t,bool *);
 uint64_t rd_cg_process_group(struct proc *);
 int rd_cg_process_path(struct proc *,char *,size_t);
 void rd_cg_mark_exit(struct proc *);
+int rd_cg_cpu_stat(struct rd_linux_domain *,struct rd_cg_group *,char *,size_t);
 /* Membership edits hold tree->lock before the native-domain spin lock. */
 struct rd_cg_tree *rd_cg_membership_lock(struct rd_linux_domain *);
 void rd_cg_membership_unlock(struct rd_cg_tree *);
