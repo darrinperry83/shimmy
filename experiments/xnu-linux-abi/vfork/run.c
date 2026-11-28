@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
+#ifndef RD_GUEST_PROBE
+#define RD_GUEST_PROBE "/usr/bin/vfork-probe"
+#endif
 static pid_t child;
 static void timeout(int s){(void)s;kill(-child,SIGKILL);kill(child,SIGKILL);}
 int main(int argc,char **argv){
@@ -29,7 +32,7 @@ int main(int argc,char **argv){
    * NPROC infinity during the unprivileged rollback test. */
   if(nonroot){struct rlimit processes={128,128};
    if(setrlimit(RLIMIT_NPROC,&processes)||setgid(65534)||setuid(65534))return 14;}
-  char *args[]={"/usr/bin/vfork-probe",mm_only?"mm-only":NULL,NULL},*env[]={NULL};execve(args[0],args,env);perror("exec");return 6;
+  char *args[]={RD_GUEST_PROBE,mm_only?"mm-only":NULL,NULL},*env[]={NULL};execve(args[0],args,env);perror("exec");return 6;
  }
  alarm(20);int status;while(waitpid(child,&status,0)<0)if(errno!=EINTR)return 7;alarm(0);
  printf("VFORK_CHILD_STATUS=%d\n",status);return WIFEXITED(status)?WEXITSTATUS(status):8;

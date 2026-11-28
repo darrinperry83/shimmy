@@ -20,6 +20,7 @@ CASES=[
  ('ambient',['ambient/diagnose_vm.py']),
  ('selfsignal',['selfsignal/diagnose_vm.py']),
  ('sockets',['sockets/diagnose_vm.py']),
+ ('threads',['threads/verify.py','--vm']),
  ('service-ipc',['sockets/diagnose_streams_vm.py']),
  ('service-ipc-teardown',['sockets/diagnose_streams_vm.py','--teardown']),
  ('service-ipc-boundary',['sockets/diagnose_streams_vm.py','--foreign']),
