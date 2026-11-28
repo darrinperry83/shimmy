@@ -1,0 +1,195 @@
+/* Netlink monitor addresses and membership are domain scoped. Native socket
+ * queues own datagrams, blocking I/O and readiness notifications. */
+enum {
+ RD_AF_NETLINK=16, RD_NETLINK_KOBJECT_UEVENT=15, RD_SOL_NETLINK=270,
+ RD_NETLINK_ADD_MEMBERSHIP=1, RD_NETLINK_DROP_MEMBERSHIP=2,
+ RD_NETLINK_LIST_MEMBERSHIPS=9, RD_UEVENT_KERNEL_GROUP=1, RD_UEVENT_GROUPS=3,
+};
+struct rd_netlink_address {uint16_t family,pad;uint32_t port,groups;};
+_Static_assert(sizeof(struct rd_netlink_address)==12,"Linux sockaddr_nl");
+struct rd_uevent {
+ struct rd_uevent *next;
+ struct rd_sock *owner;
+ uint32_t port,groups;
+ int type;
+};
+static LCK_MTX_DECLARE(rd_uevent_lock,&rd_sock_group);
+static struct rd_uevent *rd_uevents;
+static uint32_t rd_uevent_port=UINT32_MAX;
+static uint64_t rd_uevent_sequence;
+
+static void rd_uevent_close(struct rd_uevent *endpoint)
+{
+ lck_mtx_lock(&rd_uevent_lock);
+ struct rd_uevent **link=&rd_uevents;
+ while(*link!=endpoint)link=&(*link)->next;
+ *link=endpoint->next;
+ lck_mtx_unlock(&rd_uevent_lock);
+ kfree_type(struct rd_uevent,endpoint);
+}
+
+static int rd_uevent_create(proc_t p,uint32_t type,int protocol,int *result)
+{
+ if(protocol!=RD_NETLINK_KOBJECT_UEVENT)return EAFNOSUPPORT;
+ if(type&~0x8080fU)return EINVAL;
+ if((type&15)!=2&&(type&15)!=3)return ESOCKTNOSUPPORT;
+ uint64_t domain=rd_linux_domain_id(p);
+ if(!domain)return EACCES;
+ struct rd_uevent *endpoint=kalloc_type(struct rd_uevent,Z_WAITOK|Z_ZERO);
+ struct fileproc *fp=NULL;struct rd_sock *owner=NULL;int fd=-1;
+ int error=rd_sock_prepare(p,1,(type&~15U)|2,0,&fp,&fd,&owner);
+ if(error){kfree_type(struct rd_uevent,endpoint);return error;}
+ owner->uevent=endpoint;endpoint->owner=owner;endpoint->type=type&15;
+ lck_mtx_lock(&rd_uevent_lock);
+ endpoint->next=rd_uevents;rd_uevents=endpoint;
+ lck_mtx_unlock(&rd_uevent_lock);
+ rd_sock_register(owner);
+ proc_fdlock(p);procfdtbl_releasefd(p,fd,NULL);fp_drop(p,fd,fp,1);proc_fdunlock(p);
+ *result=fd;return 0;
+}
+
+static bool rd_uevent_port_taken(uint64_t domain,uint32_t port)
+{
+ for(struct rd_uevent *it=rd_uevents;it;it=it->next)
+  if(it->owner->domain==domain&&it->port==port)return true;
+ return false;
+}
+
+static int rd_uevent_copy_option(uint32_t value,const uint64_t a[6])
+{
+ uint32_t length;
+ if(copyin(a[4],&length,sizeof(length)))return EFAULT;
+ length=MIN(length,(uint32_t)sizeof(value));
+ if(length&&copyout(&value,a[3],length))return EFAULT;
+ return copyout(&length,a[4],sizeof(length));
+}
+
+static int rd_uevent_copy_address(const struct rd_netlink_address *address,user_addr_t output,user_addr_t size)
+{
+ int32_t length;
+ if(copyin(size,&length,sizeof(length)))return EFAULT;
+ if(length<0)return EINVAL;
+ length=MIN(length,(int32_t)sizeof(*address));
+ if(length&&copyout(address,output,(size_t)length))return EFAULT;
+ length=sizeof(*address);
+ return copyout(&length,size,sizeof(length));
+}
+
+static int rd_uevent_bind(proc_t p,struct rd_uevent *endpoint,const uint64_t a[6])
+{
+ if(a[2]<sizeof(struct rd_netlink_address))return EINVAL;
+ struct rd_netlink_address address;
+ if(copyin(a[1],&address,sizeof(address)))return EFAULT;
+ if(address.family!=RD_AF_NETLINK||(address.groups&~RD_UEVENT_GROUPS))return EINVAL;
+ int error=0;
+ lck_mtx_lock(&rd_uevent_lock);
+ if(endpoint->port&&address.port&&address.port!=endpoint->port)error=EINVAL;
+ else if(!endpoint->port){
+  uint64_t domain=endpoint->owner->domain;
+  uint32_t port=address.port;
+  if(port&&rd_uevent_port_taken(domain,port))error=EADDRINUSE;
+  if(!port){
+   port=(uint32_t)rd_linux_pid_public(p,proc_getpid(p));
+   if(!port||rd_uevent_port_taken(domain,port)){
+    do {
+     if(rd_uevent_port<=INT32_MAX)rd_uevent_port=UINT32_MAX;
+     port=rd_uevent_port--;
+    }while(rd_uevent_port_taken(domain,port));
+   }
+  }
+  if(!error)endpoint->port=port;
+ }
+ if(!error)endpoint->groups=address.groups;
+ lck_mtx_unlock(&rd_uevent_lock);
+ return error;
+}
+
+static int rd_uevent_call(proc_t p,struct rd_uevent *endpoint,uint64_t nr,const uint64_t a[6])
+{
+ if(nr==200)return rd_uevent_bind(p,endpoint,a);
+ if(nr==204){
+  struct rd_netlink_address address={.family=RD_AF_NETLINK};
+  lck_mtx_lock(&rd_uevent_lock);
+  address.port=endpoint->port;address.groups=endpoint->groups;
+  lck_mtx_unlock(&rd_uevent_lock);
+  return rd_uevent_copy_address(&address,a[1],a[2]);
+ }
+ if(nr==205)return ENOTCONN;
+ if(nr==208&&a[1]==RD_SOL_NETLINK&&(a[2]==RD_NETLINK_ADD_MEMBERSHIP||a[2]==RD_NETLINK_DROP_MEMBERSHIP)){
+  uint32_t group;
+  if(a[4]<sizeof(group))return EINVAL;
+  if(copyin(a[3],&group,sizeof(group)))return EFAULT;
+  if(group<1||group>2)return EINVAL;
+  lck_mtx_lock(&rd_uevent_lock);
+  if(a[2]==RD_NETLINK_ADD_MEMBERSHIP)endpoint->groups|=1U<<(group-1);
+  else endpoint->groups&=~(1U<<(group-1));
+  lck_mtx_unlock(&rd_uevent_lock);
+  return 0;
+ }
+ if(nr==209&&a[1]==RD_SOL_NETLINK&&a[2]==RD_NETLINK_LIST_MEMBERSHIPS){
+  uint32_t groups,length;
+  if(copyin(a[4],&length,sizeof(length)))return EFAULT;
+  lck_mtx_lock(&rd_uevent_lock);groups=endpoint->groups;lck_mtx_unlock(&rd_uevent_lock);
+  if(length>=sizeof(groups)&&copyout(&groups,a[3],sizeof(groups)))return EFAULT;
+  length=sizeof(groups);
+  return copyout(&length,a[4],sizeof(length));
+ }
+ if(nr==209&&a[1]==1){
+  if(a[2]==3)return rd_uevent_copy_option((uint32_t)endpoint->type,a);
+  if(a[2]==38)return rd_uevent_copy_option(RD_NETLINK_KOBJECT_UEVENT,a);
+  if(a[2]==39)return rd_uevent_copy_option(RD_AF_NETLINK,a);
+ }
+ if(nr==208||nr==209)return ENOPROTOOPT;
+ return ENOTSUP;
+}
+
+static int rd_sock_receive_name(struct socket *so,struct sockaddr *from,user_addr_t output,user_addr_t size)
+{
+ lck_spin_lock(&rd_sock_lock);
+ struct rd_sock *owner=rd_sock_find_locked(so);
+ bool netlink=owner&&owner->uevent;
+ lck_spin_unlock(&rd_sock_lock);
+ if(!netlink)return rd_sock_name(from,output,size);
+ const struct rd_netlink_address source={.family=RD_AF_NETLINK,.groups=RD_UEVENT_KERNEL_GROUP};
+ return rd_uevent_copy_address(&source,output,size);
+}
+
+/* Called from kernel object backends with kernel-owned action/path data. */
+int
+rd_linux_uevent_publish(uint64_t domain,const char *action,const char *path,const char *subsystem)
+{
+ char event[MHLEN];
+ lck_mtx_lock(&rd_uevent_lock);
+ int length=snprintf(event,sizeof(event),"%s@%s%cACTION=%s%cDEVPATH=%s%cSUBSYSTEM=%s%cSEQNUM=%llu",
+     action,path,0,action,0,path,0,subsystem,0,++rd_uevent_sequence);
+ if(length<0||(size_t)length>=sizeof(event)){
+  lck_mtx_unlock(&rd_uevent_lock);return EOVERFLOW;
+ }
+ struct sockaddr source={.sa_len=2,.sa_family=AF_UNIX};
+ struct rd_sock_cred kernel_cred={0};
+ for(struct rd_uevent *endpoint=rd_uevents;endpoint;endpoint=endpoint->next){
+  struct rd_sock *owner=endpoint->owner;
+  if(owner->domain!=domain||!(endpoint->groups&RD_UEVENT_KERNEL_GROUP))continue;
+  struct socket *so=owner->socket;
+  socket_lock(so,1);
+  lck_spin_lock(&rd_sock_lock);bool credentials=owner->passcred;lck_spin_unlock(&rd_sock_lock);
+  struct mbuf *data=m_gethdr(M_DONTWAIT,MT_DATA);
+  struct mbuf *control=credentials?sbcreatecontrol((caddr_t)&kernel_cred,sizeof(kernel_cred),SCM_CREDS,SOL_SOCKET):NULL;
+  int error=ENOBUFS;
+  if(data&&(!credentials||control)){
+   data->m_len=data->m_pkthdr.len=length+1;
+   memcpy(mtod(data,void *),event,(size_t)data->m_len);
+   if(sbappendaddr(&so->so_rcv,&source,data,control,&error)){sorwakeup(so);control=NULL;}
+   data=NULL; /* sbappendaddr consumes the payload even if it rejects it. */
+  }
+  if(data)m_freem(data);
+  if(control)m_freem(control);
+  if(error==ENOBUFS){
+   so->so_error=ENOBUFS;
+   sorwakeup(so);
+  }
+  socket_unlock(so,1);
+ }
+ lck_mtx_unlock(&rd_uevent_lock);
+ return 0;
+}

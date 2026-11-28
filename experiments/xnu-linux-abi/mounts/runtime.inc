@@ -7,6 +7,7 @@
 #include <uuid/uuid.h>
 extern uuid_string_t bootsessionuuid_string;
 int rd_linux_cpu_list(char *,size_t,bool);
+int rd_linux_uevent_publish(uint64_t,const char *,const char *,const char *);
 typedef int (*rd_rt_vop_fn)(void *);
 pid_t rd_linux_pid_public(proc_t,pid_t);
 pid_t rd_linux_pid_visible(proc_t,proc_t);
@@ -19,8 +20,9 @@ enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_RT_SYS,RD_RT_KERNEL,RD_RT_RANDOM,RD_RT_BOOT_ID,RD_RT_UUID,RD_RT_HOSTNAME,
     RD_SYS_FS=100,RD_SYS_CGROUP,RD_SYS_DEVICES,RD_SYS_SYSTEM,RD_SYS_CPU,
     RD_SYS_ONLINE,RD_SYS_POSSIBLE,RD_SYS_PRESENT,RD_SYS_KERNEL,RD_SYS_DEV,
-    RD_SYS_CHAR,RD_SYS_BLOCK,RD_SYS_CLASS,RD_SYS_BUS};
-#define RD_SYS_NODE_COUNT (RD_SYS_BUS-RD_SYS_FS+1)
+    RD_SYS_CHAR,RD_SYS_BLOCK,RD_SYS_CLASS,RD_SYS_BUS,RD_SYS_CPU0,RD_SYS_CPU0_UEVENT};
+#define RD_SYS_LAST RD_SYS_CPU0_UEVENT
+#define RD_SYS_NODE_COUNT (RD_SYS_LAST-RD_SYS_FS+1)
 #define RD_RT_STATIC_COUNT (RD_SYS_NODE_COUNT+RD_RT_HOSTNAME-RD_RT_SYS+1)
 static LCK_GRP_DECLARE(rd_rt_nodes_group,"rd_linux_runtime_nodes");
 struct rd_rt_mount {lck_mtx_t nodes_lock;vnode_t sysnodes[RD_RT_STATIC_COUNT];uint32_t sysvid[RD_RT_STATIC_COUNT];mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;bool sysfs;struct timespec created;};
@@ -30,6 +32,7 @@ static const struct rd_sys_entry {enum rd_rt_key parent,key;const char *name;boo
     {RD_RT_ROOT,RD_SYS_DEVICES,"devices",false},{RD_SYS_DEVICES,RD_SYS_SYSTEM,"system",false},
     {RD_SYS_SYSTEM,RD_SYS_CPU,"cpu",false},{RD_SYS_CPU,RD_SYS_ONLINE,"online",true},
     {RD_SYS_CPU,RD_SYS_POSSIBLE,"possible",true},{RD_SYS_CPU,RD_SYS_PRESENT,"present",true},
+    {RD_SYS_CPU,RD_SYS_CPU0,"cpu0",false},{RD_SYS_CPU0,RD_SYS_CPU0_UEVENT,"uevent",true},
     {RD_RT_ROOT,RD_SYS_KERNEL,"kernel",false},{RD_RT_ROOT,RD_SYS_DEV,"dev",false},
     {RD_SYS_DEV,RD_SYS_CHAR,"char",false},{RD_SYS_DEV,RD_SYS_BLOCK,"block",false},
     {RD_RT_ROOT,RD_SYS_CLASS,"class",false},{RD_RT_ROOT,RD_SYS_BUS,"bus",false}};
@@ -39,7 +42,7 @@ static const struct rd_sys_entry rd_proc_sys_entries[]={
     {RD_RT_RANDOM,RD_RT_BOOT_ID,"boot_id",true},
     {RD_RT_RANDOM,RD_RT_UUID,"uuid",true}};
 static bool rd_rt_static_node(struct rd_rt_mount *fs,enum rd_rt_key key)
-{return fs->sysfs?(key>=RD_SYS_FS&&key<=RD_SYS_BUS):((key>=RD_RT_SYS&&key<=RD_RT_RANDOM)||key==RD_RT_HOSTNAME);}
+{return fs->sysfs?(key>=RD_SYS_FS&&key<=RD_SYS_LAST):((key>=RD_RT_SYS&&key<=RD_RT_RANDOM)||key==RD_RT_HOSTNAME);}
 static unsigned rd_rt_static_slot(struct rd_rt_mount *fs,enum rd_rt_key key)
 {return fs->sysfs?(unsigned)(key-RD_SYS_FS):RD_SYS_NODE_COUNT+(unsigned)(key-RD_RT_SYS);}
 static int (**rd_rt_vnode_ops)(void *);
@@ -62,12 +65,20 @@ static proc_t rd_rt_target(struct rd_rt_node *node,vfs_context_t ctx)
 }
 static int rd_rt_default(void *args){(void)args;return ENOTSUP;}
 static int rd_rt_nop(void *args){(void)args;return 0;}
+static int rd_rt_cpu_uevent_writer(struct rd_rt_node *node,vfs_context_t ctx)
+{
+    if(vfs_isrdonly(node->fs->mp))return EROFS;
+    if(rd_linux_domain_id(vfs_context_proc(ctx))!=node->fs->domain)return EACCES;
+    return suser(vfs_context_ucred(ctx),NULL);
+}
 static int rd_rt_threads(proc_t p)
 {int count=0;struct uthread *thread;proc_lock(p);TAILQ_FOREACH(thread,&p->p_uthlist,uu_list)count++;proc_unlock(p);return count;}
 static int rd_rt_open(struct vnop_open_args *ap)
 {
     struct rd_rt_node *node=vnode_fsnode(ap->a_vp);
     int error=rd_rt_access(node->fs,ap->a_context);if(error)return error;
+    if(node->key==RD_SYS_CPU0_UEVENT&&(ap->a_mode&FWRITE))
+        return rd_rt_cpu_uevent_writer(node,ap->a_context);
     return (ap->a_mode&FWRITE)?((node->key==RD_RT_BOOT_ID||node->key==RD_RT_UUID)?EACCES:EPERM):0;
 }
 static int rd_rt_reclaim(struct vnop_reclaim_args *ap)
@@ -360,6 +371,9 @@ static int rd_rt_read(struct vnop_read_args *ap)
         rd_linux_domain_hostname(node->fs->owner,text);
         length=(int)strlen(text);
         text[length++]='\n';
+    }else if(node->key==RD_SYS_CPU0_UEVENT){
+        /* The CPU exposes no device-specific environment variables. */
+        length=0;
     }else if(node->key==RD_SYS_ONLINE||node->key==RD_SYS_POSSIBLE||node->key==RD_SYS_PRESENT){
         length=rd_linux_cpu_list(text,4096,node->key==RD_SYS_ONLINE);
         if(length<0){error=EOVERFLOW;goto done;}
@@ -389,6 +403,26 @@ static int rd_rt_read(struct vnop_read_args *ap)
 done:
     if(target)proc_rele(target);kfree_data(text,4096);return error;
 }
+static int rd_rt_cpu_uevent_write(struct vnop_write_args *ap)
+{
+    struct rd_rt_node *node=vnode_fsnode(ap->a_vp);
+    vfs_context_t ctx=ap->a_context;
+    int error=rd_rt_cpu_uevent_writer(node,ctx);
+    if(error)return error;
+    char action[sizeof("change\n")];
+    size_t size=(size_t)uio_resid(ap->a_uio);
+    if(size!=sizeof("change")-1&&size!=sizeof("change\n")-1)return EINVAL;
+    uio_t copy=uio_duplicate(ap->a_uio);
+    if(!copy)return ENOMEM;
+    error=uiomove(action,(int)size,copy);
+    uio_free(copy);
+    if(error)return error;
+    if(memcmp(action,"change",sizeof("change")-1)||(size==sizeof("change\n")-1&&action[size-1]!='\n'))
+        return EINVAL;
+    error=rd_linux_uevent_publish(node->fs->domain,"change","/devices/system/cpu/cpu0","cpu");
+    if(!error)uio_update(ap->a_uio,size);
+    return error;
+}
 static int rd_rt_node_get(struct rd_rt_mount *fs,enum rd_rt_key key,pid_t pid,uint64_t unique,vnode_t parent,struct componentname *cn,vnode_t *out)
 {
     if(key==RD_RT_ROOT&&fs->root){int error=vnode_getwithref(fs->root);if(!error)*out=fs->root;return error;}
@@ -412,8 +446,8 @@ retry:
     if(!fs->sysfs)for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++)
         if(rd_proc_sys_entries[i].key==key){node->type=rd_proc_sys_entries[i].file?VREG:VDIR;break;}
     if(fs->sysfs)for(unsigned i=0;i<sizeof(rd_sys_entries)/sizeof(rd_sys_entries[0]);i++)
-        if(rd_sys_entries[i].key==key){node->type=(key==RD_SYS_ONLINE||key==RD_SYS_POSSIBLE||key==RD_SYS_PRESENT)?VREG:VDIR;break;}
-    node->mode=node->type==VDIR?0555:node->type==VLNK?0777:0444;
+        if(rd_sys_entries[i].key==key){node->type=rd_sys_entries[i].file?VREG:VDIR;break;}
+    node->mode=node->type==VDIR?0555:node->type==VLNK?0777:key==RD_SYS_CPU0_UEVENT?0644:0444;
     struct vnode_fsparam args={.vnfs_mp=fs->mp,.vnfs_vtype=node->type,.vnfs_str="rdlinux-runtime",
         .vnfs_dvp=parent,.vnfs_fsnode=node,.vnfs_vops=rd_rt_vnode_ops,.vnfs_markroot=key==RD_RT_ROOT,
         .vnfs_cnp=cn,.vnfs_flags=VNFS_NOCACHE|VNFS_CANTCACHE};

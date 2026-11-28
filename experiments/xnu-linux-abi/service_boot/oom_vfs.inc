@@ -1,3 +1,6 @@
+static int rd_rt_cpu_uevent_writer(struct rd_rt_node *,vfs_context_t);
+static int rd_rt_cpu_uevent_write(struct vnop_write_args *);
+
 /* procfs control writes update policy atomically. Copy through a private uio
  * so a fault or rejected value cannot report completed bytes. */
 static int
@@ -41,6 +44,7 @@ static int
 rd_rt_write(struct vnop_write_args *ap)
 {
     struct rd_rt_node *node = vnode_fsnode(ap->a_vp);
+    if (node->key == RD_SYS_CPU0_UEVENT) return rd_rt_cpu_uevent_write(ap);
     if (node->key != RD_RT_OOM_SCORE_ADJ) return EROFS;
     int error = rd_rt_oom_writer(node, ap->a_context);
     if (error) return error;
@@ -72,9 +76,11 @@ rd_rt_setattr(struct vnop_setattr_args *ap)
     /* O_TRUNC on an existing proc control has no content or policy to erase. */
     struct vnode_attr truncate = {};
     VATTR_SET_ACTIVE(&truncate, va_data_size);
-    if (node->key != RD_RT_OOM_SCORE_ADJ ||
-        va->va_active != truncate.va_active || va->va_data_size != 0) return ENOTSUP;
-    int error = rd_rt_oom_writer(node, ap->a_context);
+    if (va->va_active != truncate.va_active || va->va_data_size != 0) return ENOTSUP;
+    int error;
+    if (node->key == RD_RT_OOM_SCORE_ADJ) error = rd_rt_oom_writer(node, ap->a_context);
+    else if (node->key == RD_SYS_CPU0_UEVENT) error = rd_rt_cpu_uevent_writer(node, ap->a_context);
+    else return ENOTSUP;
     if (!error) VATTR_SET_SUPPORTED(va, va_data_size);
     return error;
 }

@@ -52,8 +52,8 @@ def overlay(root, edits):
                         '    }else if(node->key==RD_RT_OOM_SCORE_ADJ){\n'
                         '        length=snprintf(text,4096,"%d\\n",rd_linux_oom_score(target));\n'
                         '    }else if(node->key==RD_RT_STAT){')
-    text = replace_once(text, 'node->mode=node->type==VDIR?0555:node->type==VLNK?0777:0444;',
-                        'node->mode=node->type==VDIR?0555:node->type==VLNK?0777:key==RD_RT_OOM_SCORE_ADJ?0644:0444;')
+    text = replace_once(text, 'key==RD_SYS_CPU0_UEVENT?0644:0444;',
+                        '(key==RD_SYS_CPU0_UEVENT||key==RD_RT_OOM_SCORE_ADJ)?0644:0444;')
     text = replace_once(text, '{&vnop_read_desc,(rd_rt_vop_fn)rd_rt_read},',
                         '{&vnop_read_desc,(rd_rt_vop_fn)rd_rt_read},\n'
                         '    {&vnop_write_desc,(rd_rt_vop_fn)rd_rt_write},{&vnop_setattr_desc,(rd_rt_vop_fn)rd_rt_setattr},')
