@@ -5,6 +5,7 @@
 static int rd_sock_native_family(int);
 static int rd_sock_linux_family(int);
 int rd_linux_socket_errno(int);
+bool rd_linux_cap_authorize(kauth_cred_t,unsigned);
 unsigned rd_linux_groups_snapshot(proc_t,gid_t [NGROUPS]);
 static LCK_GRP_DECLARE(rd_sock_group,"rd_linux_socket");
 static LCK_SPIN_DECLARE(rd_sock_lock,&rd_sock_group);
@@ -126,10 +127,15 @@ static int rd_sock_prepare(proc_t p,int family,uint32_t type,int protocol,struct
  if(type&~0x8080fU)return EINVAL;
  int native_type=(type&15)==1?SOCK_STREAM:(type&15)==2?SOCK_DGRAM:0;
  if(native_family==AF_UNIX&&(type&15)==5)native_type=SOCK_SEQPACKET;
+ if((type&15)==3&&(native_family==AF_INET||native_family==AF_INET6)){
+  if(protocol!=(native_family==AF_INET?IPPROTO_ICMP:IPPROTO_ICMPV6))return EPROTONOSUPPORT;
+  if(!rd_linux_cap_authorize(kauth_cred_get(),RDXNU_CAP_NET_RAW))return EPERM;
+  native_type=SOCK_RAW;
+ }
  if(!native_type)return EPROTONOSUPPORT;
  if(native_family==AF_UNIX){
   if(protocol)return EPROTONOSUPPORT;
- }else if(protocol && protocol!=(native_type==SOCK_STREAM?IPPROTO_TCP:IPPROTO_UDP)){
+ }else if(native_type!=SOCK_RAW && protocol && protocol!=(native_type==SOCK_STREAM?IPPROTO_TCP:IPPROTO_UDP)){
   return EPROTONOSUPPORT;
  }
 #if CONFIG_MACF_SOCKET_SUBSET
@@ -388,6 +394,12 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
  }else if(nr==202||nr==242){struct accept_nocancel_args args={.s=(int)a[0],.name=a[1],.anamelen=a[2]};int accepted=-1;
   error=rd_accept_native(p,&args,&accepted,true,nr==242?(uint32_t)a[3]:0);if(!error)value=accepted;
  }else if(nr==200||nr==203){struct sockaddr_storage address;error=rd_sock_decode_address(so,a[1],a[2],&address);
+  if(!error&&nr==200&&SOCK_DOM(so)!=AF_UNIX&&so->so_type!=SOCK_RAW){
+   in_port_t port=SOCK_DOM(so)==AF_INET?((struct sockaddr_in *)&address)->sin_port:
+      ((struct sockaddr_in6 *)&address)->sin6_port;
+   if(port&&ntohs(port)<IPPORT_RESERVED&&!rd_linux_cap_authorize(kauth_cred_get(),RDXNU_CAP_NET_BIND_SERVICE))
+    error=EACCES;
+  }
   if(!error){
 #if CONFIG_MACF_SOCKET_SUBSET
    error=nr==200?mac_socket_check_bind(kauth_cred_get(),so,(struct sockaddr *)&address):mac_socket_check_connect(kauth_cred_get(),so,(struct sockaddr *)&address);

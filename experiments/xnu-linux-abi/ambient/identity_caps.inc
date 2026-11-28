@@ -1,145 +1,200 @@
-/* Build the restriction in XNU's immutable POSIX credential so IDs and
- * authority are published atomically and native fork inherits both. */
-#define RD_ID_CAPS 0xc0U
+/* Capability state is part of the deduplicated immutable credential. */
+#define RD_UNIX_ROOT_CAPS 0xc1U
+#define RD_SETPCAP 0x100U
 
-static unsigned
-rd_linux_cap_native_set(kauth_cred_t cred)
+static struct rd_linux_cred_caps
+rd_linux_caps_read(kauth_cred_t cred)
 {
-    unsigned flags=posix_cred_get(cred)->cr_flags;
-    if(!(flags&CRF_RDXNU_BOUND_APPLIED))return RDXNU_CAP_NATIVE_SET;
-    unsigned packed=(flags&CRF_RDXNU_EXEC_CAPS)>>27;
-    return (packed&1U)|((packed&14U)<<5);
-}
-
-static unsigned
-rd_linux_cap_bound(unsigned flags)
-{
-    return RDXNU_CAP_NATIVE_SET&~((flags&CRF_RDXNU_BOUND_DENY)>>16);
+    struct rd_linux_cred_caps caps = cred->cr_rd_linux_caps;
+    if (!caps.explicit_sets) {
+        if (kauth_cred_getuid(cred) == 0) {
+            caps.effective = caps.permitted = RDXNU_CAP_NATIVE_SET;
+        } else if (kauth_cred_getruid(cred) == 0 || kauth_cred_getsvuid(cred) == 0) {
+            caps.permitted = RDXNU_CAP_NATIVE_SET;
+        }
+    }
+    return caps;
 }
 
 void
-rd_linux_cap_status(kauth_cred_t cred,unsigned *effective,unsigned *permitted,unsigned *bounding)
+rd_linux_cap_status(kauth_cred_t cred, unsigned *effective, unsigned *permitted,
+    unsigned *bounding, unsigned *inheritable, unsigned *ambient)
 {
-    unsigned flags=posix_cred_get(cred)->cr_flags;
-    bool root=kauth_cred_getuid(cred)==0;
-    *bounding=rd_linux_cap_bound(flags);
-    if(flags&CRF_RDXNU_ID_RESTRICTED){
-        *effective=(flags&CRF_RDXNU_CAP_EFFECTIVE)>>4;
-        *permitted=(flags&CRF_RDXNU_CAP_PERMITTED)>>6;
-    }else{
-        bool root_identity=root||kauth_cred_getruid(cred)==0||kauth_cred_getsvuid(cred)==0;
-        *permitted=root_identity?rd_linux_cap_native_set(cred):0;
-        *effective=root?*permitted:0;
-    }
+    struct rd_linux_cred_caps caps = rd_linux_caps_read(cred);
+    *effective = caps.effective;
+    *permitted = caps.permitted;
+    *bounding = RDXNU_CAP_NATIVE_SET & ~caps.denied;
+    if (inheritable) *inheritable = caps.inheritable;
+    if (ambient) *ambient = caps.ambient;
 }
 
 bool
-rd_linux_cap_authorize(kauth_cred_t cred,unsigned bit)
+rd_linux_cap_authorize(kauth_cred_t cred, unsigned bit)
 {
-    unsigned flags=posix_cred_get(cred)->cr_flags;
-    if(flags&CRF_RDXNU_ID_RESTRICTED)
-        return (flags&(bit<<4))!=0;
-    return kauth_cred_getuid(cred)==0&&(rd_linux_cap_native_set(cred)&bit)!=0;
+    return (rd_linux_caps_read(cred).effective & bit) == bit;
+}
+
+bool
+rd_linux_cap_customized(kauth_cred_t cred)
+{
+    const struct rd_linux_cred_caps *caps = &cred->cr_rd_linux_caps;
+    return caps->denied || caps->permitted || caps->inheritable ||
+        (caps->explicit_sets && (kauth_cred_getuid(cred) == 0 ||
+        kauth_cred_getruid(cred) == 0 || kauth_cred_getsvuid(cred) == 0));
 }
 
 static void
-rd_linux_cap_change_uid(kauth_cred_t model,const uint32_t old[3],const uint32_t next[3])
+rd_linux_cap_change_uid(kauth_cred_t parent, kauth_cred_t model,
+    const uint32_t old[3], const uint32_t next[3])
 {
-    posix_cred_t pc=posix_cred_get(model);
-    unsigned flags=pc->cr_flags;
-    if(!(flags&CRF_RDXNU_ID_RESTRICTED))return;
-    if(old[1]&&!next[1]){
-        flags=(flags&~CRF_RDXNU_CAP_EFFECTIVE)|((flags&CRF_RDXNU_CAP_PERMITTED)>>2);
-    }else if(!old[1]&&next[1]){
-        flags&=~CRF_RDXNU_CAP_EFFECTIVE;
+    struct rd_linux_cred_caps caps = rd_linux_caps_read(parent);
+    if (old[1] == 0 && next[1] != 0) {
+        caps.effective = 0;
+    } else if (old[1] != 0 && next[1] == 0) {
+        caps.effective = caps.permitted;
     }
-    if(next[0]&&next[1]&&next[2]&&!(flags&CRF_RDXNU_KEEP_CAPS))
-        flags&=~(CRF_RDXNU_CAP_EFFECTIVE|CRF_RDXNU_CAP_PERMITTED|CRF_RDXNU_ID_RESTRICTED);
-    pc->cr_flags=flags;
+    if ((!old[0] || !old[1] || !old[2]) && next[0] && next[1] && next[2]) {
+        caps.ambient = 0;
+        if (!(posix_cred_get(model)->cr_flags & CRF_RDXNU_KEEP_CAPS)) {
+            caps.permitted = 0;
+        }
+    }
+    caps.explicit_sets = true;
+    model->cr_rd_linux_caps = caps;
+    if (next[0] && next[1] && next[2]) {
+        posix_cred_get(model)->cr_flags &= ~(CRF_RDXNU_ID_RESTRICTED | CRF_RDXNU_NO_ROOT_OVERRIDE);
+    }
 }
 
 void
-rd_linux_cap_on_exec(proc_t p)
+rd_linux_cap_on_exec(proc_t p, bool linux, bool setid)
 {
-    kauth_cred_proc_update(p,PROC_SETTOKEN_NONE,
-        ^bool(kauth_cred_t parent,kauth_cred_t model){
-            posix_cred_t pc=posix_cred_get(model);
-            unsigned old=pc->cr_flags;
-            pc->cr_flags&=~(CRF_RDXNU_KEEP_CAPS|CRF_RDXNU_ID_RESTRICTED|
-                CRF_RDXNU_CAP_EFFECTIVE|CRF_RDXNU_CAP_PERMITTED|
-                CRF_RDXNU_NO_ROOT_OVERRIDE|CRF_RDXNU_BOUND_APPLIED|CRF_RDXNU_EXEC_CAPS);
-            if(old&CRF_RDXNU_BOUND_DENY){
-                unsigned retained=rd_linux_cap_bound(old);
-                unsigned packed=(retained&1U)|((retained>>5)&14U);
-                pc->cr_flags|=CRF_RDXNU_BOUND_APPLIED|(packed<<27);
-                if((retained&0xc1U)!=0xc1U)pc->cr_flags|=CRF_RDXNU_NO_ROOT_OVERRIDE;
+    kauth_cred_proc_update(p, PROC_SETTOKEN_NONE,
+        ^bool(kauth_cred_t parent, kauth_cred_t model) {
+            posix_cred_t pc = posix_cred_get(model);
+            unsigned old = pc->cr_flags;
+            struct rd_linux_cred_caps caps = parent->cr_rd_linux_caps;
+            pc->cr_flags &= ~(CRF_RDXNU_KEEP_CAPS | CRF_RDXNU_ID_RESTRICTED | CRF_RDXNU_NO_ROOT_OVERRIDE);
+            if (!linux) {
+                memset(&caps, 0, sizeof(caps));
+            } else {
+                if (setid) caps.ambient = 0;
+                caps.permitted = pc->cr_uid == 0 ?
+                    ((RDXNU_CAP_NATIVE_SET & ~caps.denied) | caps.inheritable) : caps.ambient;
+                caps.effective = caps.permitted;
+                /* Preserve the unmodified native-root credential template. */
+                caps.explicit_sets = caps.denied || caps.inheritable || caps.ambient;
+                if (!caps.explicit_sets) caps.permitted = caps.effective = 0;
+                if (pc->cr_uid == 0 && caps.explicit_sets &&
+                    (caps.effective & RD_UNIX_ROOT_CAPS) != RD_UNIX_ROOT_CAPS) {
+                    pc->cr_flags |= CRF_RDXNU_NO_ROOT_OVERRIDE;
+                }
             }
-            return old!=(unsigned)pc->cr_flags;
+            model->cr_rd_linux_caps = caps;
+            return old != (unsigned)pc->cr_flags ||
+                memcmp(&caps, &parent->cr_rd_linux_caps, sizeof(caps)) != 0;
         });
 }
 
 int
-rd_linux_cap_drop_bound(proc_t p,unsigned capability)
+rd_linux_cap_drop_bound(proc_t p, unsigned capability)
 {
-    if(capability>40)return EINVAL;
-    unsigned bit=(unsigned)((1ULL<<capability)&RDXNU_CAP_NATIVE_SET);
-    __block int error=0;
-    kauth_cred_proc_update(p,PROC_SETTOKEN_NONE,
-        ^bool(kauth_cred_t parent,kauth_cred_t model){
-            posix_cred_t pc=posix_cred_get(model);
-            unsigned old=pc->cr_flags;
-            error=0;
-            if(!rd_linux_cap_authorize(parent,0x100U)){
-                error=EPERM;
-                return false;
-            }
-            pc->cr_flags|=bit<<16;
-            return (unsigned)pc->cr_flags!=old;
+    if (capability > 40) return EINVAL;
+    unsigned bit = (unsigned)((1ULL << capability) & RDXNU_CAP_NATIVE_SET);
+    __block int error = 0;
+    kauth_cred_proc_update(p, PROC_SETTOKEN_NONE,
+        ^bool(kauth_cred_t parent, kauth_cred_t model) {
+            error = rd_linux_cap_authorize(parent, RD_SETPCAP) ? 0 : EPERM;
+            if (error || !bit || (parent->cr_rd_linux_caps.denied & bit)) return false;
+            model->cr_rd_linux_caps.denied |= bit;
+            return true;
         });
     return error;
 }
 
 int
-rd_linux_cap_keep(proc_t p,bool keep)
+rd_linux_cap_keep(proc_t p, bool keep)
 {
-    kauth_cred_proc_update(p,PROC_SETTOKEN_NONE,
-        ^bool(kauth_cred_t parent,kauth_cred_t model){
-            posix_cred_t pc=posix_cred_get(model);
-            unsigned old=pc->cr_flags;
-            if(keep)pc->cr_flags|=CRF_RDXNU_KEEP_CAPS;
-            else pc->cr_flags&=~CRF_RDXNU_KEEP_CAPS;
-            return old!=(unsigned)pc->cr_flags;
+    kauth_cred_proc_update(p, PROC_SETTOKEN_NONE,
+        ^bool(kauth_cred_t parent, kauth_cred_t model) {
+            posix_cred_t pc = posix_cred_get(model);
+            unsigned old = pc->cr_flags;
+            pc->cr_flags = keep ? old | CRF_RDXNU_KEEP_CAPS : old & ~CRF_RDXNU_KEEP_CAPS;
+            return old != (unsigned)pc->cr_flags;
         });
     return 0;
 }
 
-int
-rd_linux_cap_restrict(proc_t p,unsigned effective,unsigned permitted)
+static bool
+rd_linux_cap_single_thread(proc_t p)
 {
-    /* UID 0 is confined to the syscall gate during this transition. Avoid
-     * publishing a process-wide change while another thread is in a syscall. */
     proc_lock(p);
-    struct uthread *first=TAILQ_FIRST(&p->p_uthlist);
-    bool single=first&&!TAILQ_NEXT(first,uu_list);
+    struct uthread *first = TAILQ_FIRST(&p->p_uthlist);
+    bool single = first && !TAILQ_NEXT(first, uu_list);
     proc_unlock(p);
-    if(!single)return ENOTSUP;
-    __block int error=0;
-    kauth_cred_proc_update(p,PROC_SETTOKEN_NONE,
-        ^bool(kauth_cred_t parent,kauth_cred_t model){
-            posix_cred_t pc=posix_cred_get(model);
-            unsigned old=pc->cr_flags;
-            bool root=pc->cr_uid==0;
-            bool root_identity=root||pc->cr_ruid==0||pc->cr_svuid==0;
-            unsigned prior=(old&CRF_RDXNU_ID_RESTRICTED)?
-                (old&CRF_RDXNU_CAP_PERMITTED)>>6:(root?(rd_linux_cap_native_set(parent)&RD_ID_CAPS):0);
-            error=0;
-            if((effective&~permitted)||(permitted&~prior)){error=EPERM;return false;}
-            if(!root&&effective){error=ENOTSUP;return false;}
-            unsigned next=old&~(CRF_RDXNU_ID_RESTRICTED|CRF_RDXNU_CAP_EFFECTIVE|CRF_RDXNU_CAP_PERMITTED);
-            if(root_identity||permitted)
-                next|=CRF_RDXNU_ID_RESTRICTED|(effective<<4)|(permitted<<6);
-            pc->cr_flags=next;
-            return next!=old;
+    return single;
+}
+
+int
+rd_linux_cap_restrict(proc_t p, unsigned effective, unsigned permitted, unsigned inheritable)
+{
+    if (!rd_linux_cap_single_thread(p)) return ENOTSUP;
+    __block int error = 0;
+    kauth_cred_proc_update(p, PROC_SETTOKEN_NONE,
+        ^bool(kauth_cred_t parent, kauth_cred_t model) {
+            struct rd_linux_cred_caps prior = rd_linux_caps_read(parent);
+            unsigned inheritable_allowed = prior.inheritable | prior.permitted;
+            if (prior.effective & RD_SETPCAP) inheritable_allowed |= RDXNU_CAP_NATIVE_SET;
+            inheritable_allowed &= prior.inheritable | ~prior.denied;
+            error = 0;
+            if ((effective & ~permitted) || (permitted & ~prior.permitted) ||
+                (inheritable & ~inheritable_allowed)) {
+                error = EPERM;
+                return false;
+            }
+            struct rd_linux_cred_caps *caps = &model->cr_rd_linux_caps;
+            caps->effective = effective;
+            caps->permitted = permitted;
+            caps->inheritable = inheritable;
+            caps->ambient &= permitted & inheritable;
+            caps->explicit_sets = true;
+            posix_cred_t pc = posix_cred_get(model);
+            unsigned old = pc->cr_flags;
+            if ((pc->cr_uid == 0 || pc->cr_ruid == 0 || pc->cr_svuid == 0) &&
+                (effective & RD_UNIX_ROOT_CAPS) != RD_UNIX_ROOT_CAPS) {
+                pc->cr_flags |= CRF_RDXNU_ID_RESTRICTED | CRF_RDXNU_NO_ROOT_OVERRIDE;
+            }
+            return old != (unsigned)pc->cr_flags ||
+                memcmp(caps, &parent->cr_rd_linux_caps, sizeof(*caps)) != 0;
         });
     return error;
+}
+
+int
+rd_linux_cap_ambient(proc_t p, unsigned operation, unsigned capability)
+{
+    unsigned bit = operation == 4 ? 0 : (unsigned)((1ULL << capability) & RDXNU_CAP_NATIVE_SET);
+    if (operation == 1) {
+        kauth_cred_t cred = kauth_cred_proc_ref(p);
+        bool set = (cred->cr_rd_linux_caps.ambient & bit) != 0;
+        kauth_cred_unref(&cred);
+        return set ? 1 : 0;
+    }
+    if (operation == 2 && !bit) return -EPERM;
+    if (!rd_linux_cap_single_thread(p)) return -ENOTSUP;
+    __block int error = 0;
+    kauth_cred_proc_update(p, PROC_SETTOKEN_NONE,
+        ^bool(kauth_cred_t parent, kauth_cred_t model) {
+            struct rd_linux_cred_caps caps = rd_linux_caps_read(parent);
+            error = 0;
+            if (operation == 2 && !(caps.permitted & caps.inheritable & bit)) {
+                error = EPERM;
+                return false;
+            }
+            unsigned old = model->cr_rd_linux_caps.ambient;
+            model->cr_rd_linux_caps.ambient = operation == 2 ? old | bit :
+                operation == 3 ? old & ~bit : 0;
+            return old != model->cr_rd_linux_caps.ambient;
+        });
+    return -error;
 }

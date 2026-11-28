@@ -8,7 +8,7 @@
 extern uuid_string_t bootsessionuuid_string;
 int rd_linux_cpu_list(char *,size_t,bool);
 int rd_linux_uevent_publish(uint64_t,const char *,const char *,const char *);
-void rd_linux_cap_status(kauth_cred_t,unsigned *,unsigned *,unsigned *);
+void rd_linux_cap_status(kauth_cred_t,unsigned *,unsigned *,unsigned *,unsigned *,unsigned *);
 typedef int (*rd_rt_vop_fn)(void *);
 pid_t rd_linux_pid_public(proc_t,pid_t);
 pid_t rd_linux_pid_visible(proc_t,proc_t);
@@ -394,14 +394,14 @@ static int rd_rt_read(struct vnop_read_args *ap)
     }else if(node->key==RD_RT_COMM)length=snprintf(text,4096,"%s\n",target->p_comm);
     else if(node->key==RD_RT_STATUS){
         kauth_cred_t cred=kauth_cred_proc_ref(target);
-        unsigned effective,permitted,bounding;
-        rd_linux_cap_status(cred,&effective,&permitted,&bounding);
+        unsigned effective,permitted,bounding,inheritable,ambient;
+        rd_linux_cap_status(cred,&effective,&permitted,&bounding,&inheritable,&ambient);
         char state=target->p_stat==SZOMB?'Z':target->p_stat==SSTOP?'T':target->p_stat==SSLEEP?'S':'R';
         length=snprintf(text,4096,"Name:\t%s\nState:\t%c\nTgid:\t%d\nPid:\t%d\nPPid:\t%d\nUid:\t%u\t%u\t%u\t%u\nGid:\t%u\t%u\t%u\t%u\nThreads:\t%d\nNoNewPrivs:\t%d\n"
             "CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\n",
             target->p_comm,state,node->pid,node->pid,rd_linux_pid_parent(target),kauth_cred_getruid(cred),kauth_cred_getuid(cred),kauth_cred_getsvuid(cred),kauth_cred_getuid(cred),kauth_cred_getrgid(cred),kauth_cred_getgid(cred),kauth_cred_getsvgid(cred),kauth_cred_getgid(cred),rd_rt_threads(target),
             (os_atomic_load(&target->p_ladvflag,acquire)&P_RDXNU_NO_NEW_PRIVS)!=0,
-            0U,permitted,effective,bounding,0U);
+            inheritable,permitted,effective,bounding,ambient);
         kauth_cred_unref(&cred);
     }else{error=EINVAL;goto done;}
     if(length<0||length>=4096){error=EOVERFLOW;goto done;}

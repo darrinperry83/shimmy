@@ -74,7 +74,7 @@ int rd_linux_setidentity(proc_t p,uint64_t nr,uint32_t a,uint32_t b,uint32_t c)
 #endif
             bool updated;
             if(user){new_real=next[0];updated=kauth_cred_model_setresuid(model,next[0],next[1],next[2],KAUTH_UID_NONE);
-                if(updated)rd_linux_cap_change_uid(model,old,next);}
+                if(updated)rd_linux_cap_change_uid(parent,model,old,next);}
             else updated=kauth_cred_model_setresgid(model,next[0],next[1],next[2]);
             gid_t native[NGROUPS]={};native[0]=user?pc->cr_gid:next[1];memcpy(native+1,supplementary,count*sizeof(gid_t));
             updated|=kauth_cred_model_setgroups(model,native,count+1,KAUTH_UID_NONE);

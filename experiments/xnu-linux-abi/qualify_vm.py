@@ -18,6 +18,7 @@ from audit_personality import audit
 CASES=[
  ('stackmap',['stackmap/diagnose_vm.py']),
  ('ambient',['ambient/diagnose_vm.py']),
+ ('resolver-capabilities',['ambient/verify_resolver.py','--vm']),
  ('selfsignal',['selfsignal/diagnose_vm.py']),
  ('sockets',['sockets/diagnose_vm.py']),
  ('threads',['threads/verify.py','--vm']),

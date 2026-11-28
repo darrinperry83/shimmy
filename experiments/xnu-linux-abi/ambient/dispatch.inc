@@ -6,11 +6,13 @@ _Static_assert(sizeof(struct rd_linux_cap_word)==12,"Linux capability ABI");
 pid_t rd_linux_pid_public(struct proc *,pid_t);
 proc_t rd_linux_pid_resolve(struct proc *,pid_t);
 int rd_linux_cap_keep(proc_t,bool);
-int rd_linux_cap_restrict(proc_t,unsigned,unsigned);
+int rd_linux_cap_restrict(proc_t,unsigned,unsigned,unsigned);
+int rd_linux_cap_ambient(proc_t,unsigned,unsigned);
 int rd_linux_cap_drop_bound(proc_t,unsigned);
-void rd_linux_cap_on_exec(proc_t);
-void rd_linux_cap_status(kauth_cred_t,unsigned *,unsigned *,unsigned *);
+void rd_linux_cap_on_exec(proc_t,bool,bool);
+void rd_linux_cap_status(kauth_cred_t,unsigned *,unsigned *,unsigned *,unsigned *,unsigned *);
 bool rd_linux_cap_authorize(kauth_cred_t,unsigned);
+bool rd_linux_cap_customized(kauth_cred_t);
 
 static bool rd_linux_cap_root_identity(kauth_cred_t cred)
 {
@@ -111,33 +113,26 @@ static int64_t rd_linux_caps(proc_t p,arm_saved_state_t *state,bool setting)
  unsigned flags=posix_cred_get(cred)->cr_flags;
  unsigned bounding;
  struct rd_linux_cap_word current[2]={};
- rd_linux_cap_status(cred,&current[0].effective,&current[0].permitted,&bounding);
+ rd_linux_cap_status(cred,&current[0].effective,&current[0].permitted,&bounding,&current[0].inheritable,NULL);
  kauth_cred_unref(&cred);
  if(!self)proc_rele(target);
  if(!setting)return copyout(current,data,size)?-14:0;
  if(!memcmp(words,current,size))return 0;
  uint32_t requested=words[0].effective|words[0].permitted|words[0].inheritable;
  uint32_t high=(words[1].effective|words[1].permitted|words[1].inheritable)&0x1ffU;
- if((flags&CRF_RDXNU_NO_ROOT_OVERRIDE)&&
-    ((requested&~current[0].permitted)||high))return -1;
- if(words[0].inheritable||high||(requested&~0xc0U))return root_identity?-95:-1;
- if(!requested&&!root_identity&&!(flags&CRF_RDXNU_ID_RESTRICTED))return 0;
- int error=rd_linux_cap_restrict(p,words[0].effective,words[0].permitted);
+ if(high||(requested&~RDXNU_CAP_NATIVE_SET))return root_identity?-95:-1;
+ if(!requested&&!root_identity&&!(flags&CRF_RDXNU_ID_RESTRICTED)&&!current[0].permitted&&!current[0].inheritable)return 0;
+ int error=rd_linux_cap_restrict(p,words[0].effective,words[0].permitted,words[0].inheritable);
  return error?-rd_linux_errno(error):0;
 }
 
-/* This personality has no grantable ambient/inheritable capability state.
- * Report absence accurately; never acknowledge privilege grants or drops in
- * the separate effective/permitted/bounding capability APIs. */
-static int64_t rd_linux_empty_ambient(arm_saved_state_t *state)
+static int64_t rd_linux_ambient(proc_t p,arm_saved_state_t *state)
 {
  uint64_t operation=get_saved_state_reg(state,1),capability=get_saved_state_reg(state,2);
  uint64_t extra=get_saved_state_reg(state,3)|get_saved_state_reg(state,4);
- if(operation==4)return (capability|extra)?-22:0;
- if(capability>40||extra)return -22;
- if(operation==1||operation==3)return 0;
- if(operation==2)return -1; /* No inheritable capability can authorize a raise. */
- return -22;
+ if(operation<1||operation>4||extra||capability>40||(operation==4&&capability))return -22;
+ int result=rd_linux_cap_ambient(p,(unsigned)operation,(unsigned)capability);
+ return result<0?-rd_linux_errno(-result):result;
 }
 static int64_t rd_linux_cap_prctl(proc_t p,arm_saved_state_t *state)
 {
@@ -149,7 +144,7 @@ static int64_t rd_linux_cap_prctl(proc_t p,arm_saved_state_t *state)
  if(option==23){
   if(value>40)return -22;
   unsigned effective,permitted,bound;
-  rd_linux_cap_status(cred,&effective,&permitted,&bound);
+  rd_linux_cap_status(cred,&effective,&permitted,&bound,NULL,NULL);
   return (bound&(1ULL<<value))!=0;
  }
  if(option==24){
@@ -163,5 +158,7 @@ static int64_t rd_linux_cap_prctl(proc_t p,arm_saved_state_t *state)
   return error?-rd_linux_errno(error):0;
  }
  if(!rd_linux_cap_authorize(cred,0x100U))return -1;
- return value?-95:rd_linux_cap_keep(p,false);
+ if(value&~16ULL)return -95;
+ int error=rd_linux_cap_keep(p,(value&16)!=0);
+ return error?-rd_linux_errno(error):0;
 }

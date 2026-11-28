@@ -3,6 +3,7 @@ from pathlib import Path
 from elf_prepare import replace_once
 import seqpacket_prepare
 import udp_error_prepare
+import socket_caps_prepare
 HERE=Path(__file__).resolve().parent
 
 def overlay(root,edits):
@@ -124,4 +125,4 @@ rd_soreceive_record(struct socket *so, struct sockaddr **psa, struct uio *uio,
  p,before,s=read('bsd/kern/kern_event.c')
  s=replace_once(s,'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY)error=ENOTSUP;', 'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_SOCKET)error=ENOTSUP;')
  edits[p]=(before,s.encode())
- return udp_error_prepare.overlay(root,edits)
+ return socket_caps_prepare.overlay(root,udp_error_prepare.overlay(root,edits))

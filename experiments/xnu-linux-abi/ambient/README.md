@@ -1,4 +1,33 @@
-# Linux capability queries and empty ambient set
+# Linux capabilities over XNU credentials
+
+The supported capability mask covers CHOWN, SETUID, SETGID, SETPCAP,
+NET_BIND_SERVICE and NET_RAW. Linux effective, permitted, inheritable,
+ambient and bounding state participates in XNU credential identity.
+Native fork retains the immutable credential. Linux UID transitions and
+exec derive a new one. Dropping permitted or inheritable bits lowers the
+corresponding ambient bits. A regular nonroot Linux exec receives the
+ambient set as permitted and effective.
+
+Native Internet socket checks apply NET_BIND_SERVICE to privileged port
+binds and NET_RAW to the supported ICMP and ICMPv6 raw sockets. The ordinary
+native socket checks and MAC policies still run. The capset and ambient
+mutation paths require a single native thread because the credential is
+process-wide. File capabilities and the remaining securebits flags are
+pending.
+
+The existing verifier exercises the empty ambient set, ABI versions, identity
+transitions, and ownership checks. The resolver fixture checks the
+KEEP_CAPS securebit, the UID drop, ambient propagation through exec, and
+socket authority before and after a capability drop.
+
+```sh
+python3 experiments/xnu-linux-abi/ambient/verify.py --linux-reference
+python3 experiments/xnu-linux-abi/ambient/diagnose_vm.py
+python3 experiments/xnu-linux-abi/ambient/verify_resolver.py
+python3 experiments/xnu-linux-abi/ambient/verify_resolver.py --vm
+```
+
+## Earlier empty-set checkpoint
 
 This is the narrow contract required when original systemd restores the empty
 ambient set before spawning an executor. The personality has no grantable Linux

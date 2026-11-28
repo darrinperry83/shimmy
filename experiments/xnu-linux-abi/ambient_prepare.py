@@ -7,21 +7,24 @@ def overlay(root,edits):
  path=Path(root)/'bsd/sys/ucred.h';before,data=edits.get(path,(path.read_bytes(),path.read_bytes()))
  s=replace_once(data.decode(),'#define CRF_MAC_ENFORCE 0x00000002      /* force entry through MAC Framework */',
   '''#define CRF_MAC_ENFORCE 0x00000002      /* force entry through MAC Framework */
-#define CRF_RDXNU_ID_RESTRICTED 0x00000100
-#define CRF_RDXNU_KEEP_CAPS     0x00000200
-/* Set-ID capability bits 6 and 7 are shifted by four (effective) or six (permitted). */
-#define CRF_RDXNU_CAP_EFFECTIVE 0x00000c00
-#define CRF_RDXNU_CAP_PERMITTED 0x00003000
-#define RDXNU_CAP_NATIVE_SET   0x1c1U /* CHOWN, SETGID, SETUID, SETPCAP */
-#define CRF_RDXNU_BOUND_DENY   (RDXNU_CAP_NATIVE_SET << 16)
+#define CRF_RDXNU_ID_RESTRICTED    0x00000100
+#define CRF_RDXNU_KEEP_CAPS        0x00000200
 #define CRF_RDXNU_NO_ROOT_OVERRIDE 0x02000000
-#define CRF_RDXNU_BOUND_APPLIED    0x04000000
-/* Retained CHOWN and the compact SETGID/SETUID/SETPCAP bits after exec. */
-#define CRF_RDXNU_EXEC_CAPS        0x78000000''')
+#define RDXNU_CAP_NET_BIND_SERVICE (1U << 10)
+#define RDXNU_CAP_NET_RAW          (1U << 13)
+#define RDXNU_CAP_NATIVE_SET (0x1c1U | RDXNU_CAP_NET_BIND_SERVICE | RDXNU_CAP_NET_RAW)''')
+ s=replace_once(s,'\tstruct au_session cr_audit;             /* user auditing data */',
+  '''\tstruct au_session cr_audit;             /* user auditing data */
+#if BSD_KERNEL_PRIVATE
+	struct rd_linux_cred_caps {
+		uint32_t effective, permitted, inheritable, ambient, denied;
+		uint32_t explicit_sets;
+	} cr_rd_linux_caps;
+#endif''')
  edits[path]=(before,s.encode())
  path=Path(root)/'bsd/kern/rdxnu_linux_exec.h';before,data=edits[path];s=data.decode()
  s=replace_once(s,'static int64_t rd_linux_memory(', (HERE/'ambient/dispatch.inc').read_text()+'\nstatic int64_t rd_linux_memory(')
- s=replace_once(s,'    else if(nr==136)', '    else if(nr==90||nr==91)value=rd_linux_caps(p,state,nr==91);\n    else if(nr==167&&get_saved_state_reg(state,0)==47)value=rd_linux_empty_ambient(state);\n    else if(nr==167&&(get_saved_state_reg(state,0)==7||get_saved_state_reg(state,0)==8||get_saved_state_reg(state,0)==23||get_saved_state_reg(state,0)==24||get_saved_state_reg(state,0)==27||get_saved_state_reg(state,0)==28))value=rd_linux_cap_prctl(p,state);\n    else if(nr==136)')
+ s=replace_once(s,'    else if(nr==136)', '    else if(nr==90||nr==91)value=rd_linux_caps(p,state,nr==91);\n    else if(nr==167&&get_saved_state_reg(state,0)==47)value=rd_linux_ambient(p,state);\n    else if(nr==167&&(get_saved_state_reg(state,0)==7||get_saved_state_reg(state,0)==8||get_saved_state_reg(state,0)==23||get_saved_state_reg(state,0)==24||get_saved_state_reg(state,0)==27||get_saved_state_reg(state,0)==28))value=rd_linux_cap_prctl(p,state);\n    else if(nr==136)')
  s=replace_once(s,'    uint64_t nr = get_saved_state_reg(state, 8);',
   '''    uint64_t nr = get_saved_state_reg(state, 8);
     if (!rd_linux_cap_dispatch_allowed(nr,get_saved_state_reg(state,0),get_saved_state_reg(state,1))) {
@@ -54,16 +57,25 @@ def overlay(root,edits):
   '''kauth_cred_issuser(kauth_cred_t cred)
 {
     return kauth_cred_getuid(cred)==0&&!(posix_cred_get(cred)->cr_flags&CRF_RDXNU_NO_ROOT_OVERRIDE);''')
+ s=replace_once(s,'\t\t.cr_posix = cred->cr_posix,',
+  '\t\t.cr_posix = cred->cr_posix,\n\t\t.cr_rd_linux_caps = cred->cr_rd_linux_caps,')
+ s=replace_once(s,'\thash = os_hash_jenkins_update(&cred->cr_audit,',
+  '\thash = os_hash_jenkins_update(&cred->cr_rd_linux_caps, sizeof(cred->cr_rd_linux_caps), hash);\n'
+  '\thash = os_hash_jenkins_update(&cred->cr_audit,')
+ s=replace_once(s,'\tif (memcmp(&cred1->cr_audit, &cred2->cr_audit, sizeof(cred1->cr_audit))) {',
+  '\tif (memcmp(&cred1->cr_rd_linux_caps, &cred2->cr_rd_linux_caps, sizeof(cred1->cr_rd_linux_caps))) {\n'
+  '\t\treturn false;\n\t}\n\tif (memcmp(&cred1->cr_audit, &cred2->cr_audit, sizeof(cred1->cr_audit))) {')
  edits[path]=(before,s.encode())
  path=Path(root)/'bsd/kern/kern_exec.c';before,data=edits[path]
+ s=data.decode()
  anchor='\tif (rd_linux) os_atomic_or(&p->p_ladvflag, P_RDXNU_LINUX, relaxed);'
- s=replace_once(data.decode(),anchor,
+ s=replace_once(s,anchor,
   '\tif (rd_linux || (os_atomic_load(&p->p_ladvflag, acquire) & P_RDXNU_LINUX))\n'
-  '\t\trd_linux_cap_on_exec(p);\n'+anchor)
+  '\t\trd_linux_cap_on_exec(p, rd_linux, (imgp->ip_origvattr->va_mode & (VSUID | VSGID)) != 0);\n'+anchor)
  anchor='\t/* A restricted Linux task cannot acquire Mach-O entitlements. */'
  s=replace_once(s,anchor,'''    if(os_atomic_load(&p->p_ladvflag,acquire)&P_RDXNU_LINUX){
         kauth_cred_t rd_cred=kauth_cred_proc_ref(p);
-        unsigned rd_denied=posix_cred_get(rd_cred)->cr_flags&CRF_RDXNU_BOUND_DENY;
+        bool rd_denied=rd_linux_cap_customized(rd_cred);
         kauth_cred_unref(&rd_cred);
         if(rd_denied&&!rd_linux){error=EPERM;goto bad;}
     }
