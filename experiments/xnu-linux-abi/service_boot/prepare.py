@@ -9,11 +9,12 @@ def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def main():
  OUT.mkdir(exist_ok=True)
  results={}
- markers={'ipc':['LINUX_SERVICE_BOOT_IPC_REFERENCE_PASS'],'mount':['LINUX_CHILD_MOUNT_VISIBILITY_NOTIFY_PASS'],'policy':['LINUX_CAPABILITY_DROP_NATIVE_AUTHORITY_CONTRACT_PASS','LINUX_OOM_POLICY_VALUES_PERMISSIONS_REFERENCE_PASS'],'filesystem':['LINUX_DIRECTORY_CREATE_RENAME_REMOVE_WATCH_PASS']}
- for name in ['ipc','mount','policy','filesystem']:
+ markers={'ipc':['LINUX_SERVICE_BOOT_IPC_REFERENCE_PASS'],'mount':['LINUX_CHILD_MOUNT_VISIBILITY_NOTIFY_PASS'],'policy':['LINUX_CAPABILITY_DROP_NATIVE_AUTHORITY_CONTRACT_PASS','LINUX_OOM_POLICY_VALUES_PERMISSIONS_REFERENCE_PASS'],'filesystem':['LINUX_DIRECTORY_CREATE_RENAME_REMOVE_WATCH_PASS'],'bus_event':['LINUX_ORIGINAL_LIBSYSTEMD_PEER_BUS_EVENT_REPLY_PASS']}
+ for name in ['ipc','mount','policy','filesystem','bus_event']:
   binary=f'/work/out/service-boot/{name}-probe'
   launch=f'unshare --mount --propagation private {binary} --domain-root' if name=='mount' else binary
-  command=f'cc -O2 -Wall -Wextra -Werror /work/service_boot/{name}_probe.c -o {binary} && {launch}'
+  flags=' -lsystemd' if name=='bus_event' else ''
+  command=f'cc -O2 -Wall -Wextra -Werror /work/service_boot/{name}_probe.c -o {binary}{flags} && {launch}'
   r=subprocess.run(['docker','run','--rm','--privileged','--network','none','-v',f'{ABI}:/work',IMAGE,'sh','-c',command],capture_output=True,text=True,timeout=30)
   log=OUT/(name+'-linux.log');log.write_text(r.stdout+r.stderr)
   passed=r.returncode==0 and all(r.stdout.count(marker+'\n')==1 for marker in markers[name])

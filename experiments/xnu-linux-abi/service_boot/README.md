@@ -66,3 +66,30 @@ References: the working shim's `BOOT_TO_INIT.md`,
 `tests/guest-umount2.c` and transferable-pidfd regressions; systemd v262.2
 `src/core/namespace.c`, `src/core/execute.c` and
 `src/libsystemd/sd-bus/bus-socket.c`; Linux v6.8 `drivers/char/random.c`.
+
+## Prepared bus-event continuation
+
+`prepare.py` also builds `bus_event_probe.c`: original libsystemd authenticates
+both sides of a Unix socketpair, attaches both buses to sd-event, dispatches a
+method call and returns a checked reply. The dependency library digest matches
+the installed Arch root (9dc37013ca5954ae024708333299b500112d4b0beb6b31ee6e7cd0199e5dfeab).
+`prepare_events.py` freezes those dependencies and reruns the same ELF inside
+that copied root. `diagnose_events_vm.py` verifies every copied dependency,
+uses an isolated VM directory and records failure as well as success.
+
+The shared raw `sockets/zero_events_probe.c` covers zero-interest ADD, unread
+payload without a reported event, full-close HUP with repeated level delivery,
+MOD to data readiness, and RDHUP-only ONESHOT with explicit rearming. Run the
+reference and native tools with `--event-state`. Both prepared fixtures pass
+Linux. On A72E176D the raw fixture rejects zero-interest ADD; the unchanged
+libsystemd fixture reports SERVER_ATTACH=-95. `event-preparation.json` retains
+both failures with all ten resource counts zero. No native reply gate is
+promoted. This reproduces the visible systemctl event-loop attachment failure
+without another boot or a replacement bus implementation.
+
+The next backend needs a native socket-lifecycle predicate, retaining HUP/ERR
+even with no requested data events. Native state subscriptions must not report
+ordinary unread data, spin on writable sockets, or inherit EVFILT_SOCK's
+single-delivery lifecycle behavior where Linux requires repeated level events.
+RDHUP-only one-shot subscriptions must disable every registered native filter
+and MOD must rearm them. Preserve native socket/fileglob/knote ownership.

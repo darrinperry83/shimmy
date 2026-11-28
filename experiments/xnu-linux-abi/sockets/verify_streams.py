@@ -13,11 +13,12 @@ def run(argv):
     return r.stdout
 def main():
     global OUT
-    parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--teardown',action='store_true');group.add_argument('--foreign',action='store_true');group.add_argument('--service',action='store_true');args=parser.parse_args()
-    source=HERE/('service_probe.c' if args.service else 'foreign_probe.c' if args.foreign else 'stream_teardown_probe.c' if args.teardown else 'stream_probe.c')
+    parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--teardown',action='store_true');group.add_argument('--foreign',action='store_true');group.add_argument('--service',action='store_true');group.add_argument('--event-state',action='store_true');args=parser.parse_args()
+    source=HERE/('zero_events_probe.c' if args.event_state else 'service_probe.c' if args.service else 'foreign_probe.c' if args.foreign else 'stream_teardown_probe.c' if args.teardown else 'stream_probe.c')
     if args.teardown:OUT=ABI/'out/sockets-streams-teardown'
     if args.foreign:OUT=ABI/'out/sockets-streams-foreign'
     if args.service:OUT=ABI/'out/sockets-service'
+    if args.event_state:OUT=ABI/'out/sockets-event-state'
     OUT.mkdir(exist_ok=True)
     run(['xcrun','clang','--target=aarch64-linux-gnu','-ffreestanding','-fno-builtin','-fno-stack-protector','-ffixed-x18','-O2','-Wall','-Wextra','-Werror','-c',source,'-o',OUT/'probe.o'])
     run(['ld.lld','-m','aarch64elf','-z','max-page-size=16384','--build-id=none','-static','-e','_start',OUT/'probe.o','-o',OUT/'streams-probe'])
@@ -27,6 +28,7 @@ def main():
         (OUT/'verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));return
     probe='/work/'+str((OUT/'streams-probe').relative_to(ABI))
     log=run(['docker','run','--rm','--privileged','--network','none','-v',f'{ABI}:/work:ro',IMAGE,'sh','-c','cc -O2 -Wall -Wextra -Werror /work/sockets/run.c -o /tmp/streams-run && /tmp/streams-run '+probe+' && /tmp/streams-run '+probe+' nonroot'])
+    if args.event_state and log.count('LINUX_SOCKET_ZERO_INTEREST_HUP_ONESHOT_PASS\n')!=2:raise ValueError(log)
     if (args.service and log.count('LINUX_NATIVE_SERVICE_PRIMITIVES_PASS\n')!=2) or log.count('LINUX_SERVICE_STREAM_IPC_PASS\n')!=2 or log.count('NATIVE_SOCKET_CONTROL_PASS\n')!=2:raise ValueError(log)
     (OUT/'linux-reference.log').write_text(log)
     kernel=run(['docker','run','--rm','--network','none',IMAGE,'uname','-r']).strip()

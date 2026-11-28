@@ -12,11 +12,12 @@ OUT=ABI/'out/sockets-streams'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def main():
     global OUT
-    parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--teardown',action='store_true');group.add_argument('--foreign',action='store_true');group.add_argument('--service',action='store_true');args=parser.parse_args()
-    probe_source=ABI/'sockets'/('service_probe.c' if args.service else 'foreign_probe.c' if args.foreign else 'stream_teardown_probe.c' if args.teardown else 'stream_probe.c')
+    parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--teardown',action='store_true');group.add_argument('--foreign',action='store_true');group.add_argument('--service',action='store_true');group.add_argument('--event-state',action='store_true');args=parser.parse_args()
+    probe_source=ABI/'sockets'/('zero_events_probe.c' if args.event_state else 'service_probe.c' if args.service else 'foreign_probe.c' if args.foreign else 'stream_teardown_probe.c' if args.teardown else 'stream_probe.c')
     if args.teardown:OUT=ABI/'out/sockets-streams-teardown'
     if args.foreign:OUT=ABI/'out/sockets-streams-foreign'
     if args.service:OUT=ABI/'out/sockets-service'
+    if args.event_state:OUT=ABI/'out/sockets-event-state'
     uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
     candidates=[p.parent for p in (ABI/'out/vmapple').glob('*mounts/collection-result.json') if json.loads(p.read_text())['kernel_uuid']==uuid]
     if len(candidates)!=1:raise ValueError('live UUID must match exactly one current build')
@@ -30,7 +31,7 @@ def main():
     elif not fixture['linux_reference_pass']:raise ValueError('Linux IPC reference required')
     for path,key in [(OUT/'streams-probe','linux_elf_sha256'),(OUT/'streams-run','native_supervisor_sha256'),(probe_source,'probe_source_sha256'),(ABI/'sockets/run.c','supervisor_source_sha256')]:
         if digest(path)!=fixture[key]:raise ValueError('fixture changed: '+str(path))
-    if (args.teardown or args.foreign or args.service) and digest(ABI/'sockets/stream_probe.c')!=fixture['included_probe_source_sha256']:raise ValueError('included IPC source changed')
+    if (args.teardown or args.foreign or args.service or args.event_state) and digest(ABI/'sockets/stream_probe.c')!=fixture['included_probe_source_sha256']:raise ValueError('included IPC source changed')
     with volume_lock():
         ensure_root_idle()
         for name in ['streams-probe','streams-run']:
@@ -57,7 +58,7 @@ def main():
             if not any(counts.values()) or time.monotonic()-started>6:break
             time.sleep(.1)
     marker=b'XNU_FOREIGN_STREAM_REFUSAL_PASS\n' if args.foreign else b'LINUX_SERVICE_STREAM_IPC_PASS\n'
-    passed=len(results)==2 and all(r.returncode==0 and r.stdout.count(marker)==1 and r.stdout.count(b'NATIVE_SOCKET_CONTROL_PASS\n')==1 and r.stdout.count(b'NATIVE_STREAM_RIGHTS_CONTROL_PASS\n')==1 and (not args.service or r.stdout.count(b'LINUX_NATIVE_SERVICE_PRIMITIVES_PASS\n')==1) and (not args.foreign or r.stdout.count(b'NATIVE_FOREIGN_LISTENER_EMPTY_PASS\n')==1) for r in results) and not any(counts.values())
+    passed=len(results)==2 and all(r.returncode==0 and r.stdout.count(marker)==1 and r.stdout.count(b'NATIVE_SOCKET_CONTROL_PASS\n')==1 and r.stdout.count(b'NATIVE_STREAM_RIGHTS_CONTROL_PASS\n')==1 and (not args.event_state or r.stdout.count(b'LINUX_SOCKET_ZERO_INTEREST_HUP_ONESHOT_PASS\n')==1) and (not args.service or r.stdout.count(b'LINUX_NATIVE_SERVICE_PRIMITIVES_PASS\n')==1) and (not args.foreign or r.stdout.count(b'NATIVE_FOREIGN_LISTENER_EMPTY_PASS\n')==1) for r in results) and not any(counts.values())
     report=dict(kernel_uuid=uuid,source_audit=source,process_exit_teardown=args.teardown,fixture=fixture,statuses=[r.returncode for r in results],native_service_stream_ipc_pass=passed,cleanup_samples=samples,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),dbus_pass=False,full_init_boot_pass=False)
     if args.foreign:report['native_service_stream_ipc_pass']=False;report['native_foreign_stream_refusal_pass']=passed
     (OUT/'runtime-verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(stdout.read_text());print(stderr.read_text())
