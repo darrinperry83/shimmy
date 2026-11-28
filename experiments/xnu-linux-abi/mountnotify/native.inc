@@ -1,4 +1,4 @@
-/* Mount-report fileglob sidecars. Native vnode I/O, offsets and close retain
+/* Fileglob sidecars for pollable proc nodes. Native vnode I/O, offsets and close retain
  * their ownership. Registry -> observer lock; neither callback acquires VFS
  * locks. Only delivery acknowledges generation, never speculative f_event. */
 #include <sys/select.h>
@@ -10,6 +10,7 @@ struct rd_mountinfo {
     struct fileops ops;struct rd_mountinfo *next;lck_mtx_t lock;
     struct selinfo select;struct rd_linux_domain *owner;
     uint64_t domain,generation,observed;
+    bool hostname;
 };
 static struct rd_mountinfo *rd_mountinfo_observers;
 static uint64_t rd_mountinfo_live;
@@ -24,14 +25,37 @@ bool rd_linux_mountinfo_fd(proc_t p,int fd)
     if(owned){struct rd_mountinfo *h=__DECONST(struct rd_mountinfo *,fp->fp_glob->fg_ops);owned=h->domain==rd_linux_domain_id(p);}
     fp_drop(p,fd,fp,0);return owned;
 }
-static void rd_mountinfo_notify(uint64_t domain)
+static void rd_proc_notify_locked(uint64_t domain, bool hostname_changed)
 {
-    if(!domain)return;lck_mtx_lock(&rd_mountinfo_registry_lock);
-    for(struct rd_mountinfo *h=rd_mountinfo_observers;h;h=h->next)if(h->domain==domain){
+    for(struct rd_mountinfo *h=rd_mountinfo_observers;h;h=h->next)
+    if(h->domain==domain&&h->hostname==hostname_changed){
         lck_mtx_lock(&h->lock);h->generation++;selwakeup(&h->select);
         KNOTE(&h->select.si_note,1);lck_mtx_unlock(&h->lock);
     }
+}
+static void rd_mountinfo_notify(uint64_t domain)
+{
+    if(!domain)return;lck_mtx_lock(&rd_mountinfo_registry_lock);
+    rd_proc_notify_locked(domain,false);
     lck_mtx_unlock(&rd_mountinfo_registry_lock);
+}
+
+int rd_linux_sethostname(proc_t p, user_addr_t address, int length)
+{
+    if (kauth_cred_getuid(kauth_cred_get()) != 0) return EPERM;
+    if (length < 0 || length >= RD_LINUX_HOSTNAME_SIZE) return EINVAL;
+    char name[RD_LINUX_HOSTNAME_SIZE] = {};
+    int error = length ? copyin(address, name, (size_t)length) : 0;
+    if (error) return error;
+
+    struct rd_linux_domain *domain = rd_linux_domain_hold(p);
+    if (!domain) return EPERM;
+    lck_mtx_lock(&rd_mountinfo_registry_lock);
+    rd_linux_domain_set_hostname(domain, name);
+    rd_proc_notify_locked(domain->identity, true);
+    lck_mtx_unlock(&rd_mountinfo_registry_lock);
+    rd_linux_domain_release(domain);
+    return 0;
 }
 void rd_linux_mountinfo_ack(proc_t p,int fd,uint64_t generation)
 {
@@ -49,12 +73,14 @@ static uint32_t rd_mountinfo_bits(struct rd_mountinfo *h,uint32_t interests)
 {
     /* Linux mounts_poll is always readable. A changed generation reports ERR
      * even when PRI was not requested, and polling acknowledges the change. */
-    return (interests&1U)|(h->generation!=h->observed?(8U|(interests&2U)):0);
+    if (h->generation != h->observed) return 8U | (interests & 3U);
+    return interests & (h->hostname ? 5U : 1U);
 }
 static int rd_mountinfo_select(struct fileproc *fp,int which,void *wql,vfs_context_t ctx)
 {
     struct rd_mountinfo *h=__DECONST(struct rd_mountinfo *,fp->fp_glob->fg_ops);
-    lck_mtx_lock(&h->lock);int ready=which==FREAD;
+    lck_mtx_lock(&h->lock);
+    int ready=which==FREAD||(h->hostname&&which==FWRITE&&h->generation==h->observed);
     if(which==0&&h->generation!=h->observed){ready=1;h->observed=h->generation;}
     if(!ready)selrecord(vfs_context_proc(ctx),&h->select,wql);
     lck_mtx_unlock(&h->lock);return ready;
@@ -123,12 +149,13 @@ static int rd_mountinfo_adopt(struct fileproc *fp,vfs_context_t ctx)
     if(!(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX))return 0;
     vnode_t vp=fp_get_data(fp);if(vp->v_op!=rd_rt_vnode_ops)return 0;
     struct rd_rt_node *node=vnode_fsnode(vp);
-    if(!node||(node->key!=RD_RT_MOUNTINFO&&node->key!=RD_RT_MOUNTS))return 0;
+    if(!node||(node->key!=RD_RT_MOUNTINFO&&node->key!=RD_RT_MOUNTS&&node->key!=RD_RT_HOSTNAME))return 0;
     if(node->fs->domain!=rd_linux_domain_id(p))return EACCES;
     struct rd_mountinfo *h=kalloc_type(struct rd_mountinfo,Z_WAITOK|Z_ZERO);
     if(!h)return ENOMEM;h->owner=rd_linux_domain_hold(p);
     if(!h->owner){kfree_type(struct rd_mountinfo,h);return EPERM;}
-    h->domain=node->fs->domain;lck_mtx_init(&h->lock,&rd_mountinfo_group,LCK_ATTR_NULL);
+    h->domain=node->fs->domain;h->hostname=node->key==RD_RT_HOSTNAME;
+    lck_mtx_init(&h->lock,&rd_mountinfo_group,LCK_ATTR_NULL);
     h->ops=vnops;h->ops.fo_close=rd_mountinfo_close;h->ops.fo_select=rd_mountinfo_select;
     h->ops.fo_kqfilter=rd_mountinfo_kqfilter;fp->fp_glob->fg_ops=&h->ops;
     lck_mtx_lock(&rd_mountinfo_registry_lock);h->next=rd_mountinfo_observers;rd_mountinfo_observers=h;

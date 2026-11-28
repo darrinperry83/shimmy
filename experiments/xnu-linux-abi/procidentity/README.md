@@ -1,16 +1,20 @@
-# Boot and random UUID contract
+# Proc boot, random and hostname identity
 
 `verify.py` builds one freestanding AArch64 ELF and runs it on the pinned Linux
 reference. The fixture checks boot-ID stability across reads, fork and procfs
 remounts, fresh v4 UUIDs, EOF/seek/partial-read behavior, failed-copyout offsets,
-directory traversal/enumeration and read-only root/nonroot access. Its native
+directory traversal/enumeration and read-only root/nonroot access. It also
+compares `uname` with `/proc/sys/kernel/hostname` and checks the `EPOLLERR`
+notification that journald receives after `sethostname` with an empty interest
+mask. The Linux reference runs in a private UTS namespace. Its native
 supervisor reuses the isolated cgroup fixture runner and never mounts over the
 host or installed Arch root.
 
 `diagnose_vm.py` requires an audited matching live candidate, verifies source
 and artifact hashes, runs two independent domains and compares both reported
-boot IDs with native `kern.bootsessionuuid`. It also requires all ten native
-resource counts to settle at zero. Linux-only preparation does not promote the
+boot IDs with native `kern.bootsessionuuid`. It verifies that the Darwin
+hostname stays unchanged and that native resource counts, including proc
+observers, settle at zero. Linux-only preparation does not promote the
 native runtime gate.
 
 The runtime backend in `mounts/runtime.inc` uses native boot-session identity

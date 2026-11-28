@@ -31,7 +31,7 @@ def overlay(root,edits):
     s=replace_once(s,'bool is_mountinfo=rd_linux_mountinfo_fileglob(target->fp_glob);','bool is_mountinfo=rd_linux_mountinfo_fileglob(target->fp_glob);\n    struct rd_epoll *child=FILEGLOB_DTYPE(target->fp_glob)==DTYPE_RDXNU_EPOLL?fp_get_data(target):NULL;\n    if(child&&(child->owner!=p||!child->queue)){error=ENOTSUP;goto out;}')
     s=replace_once(s,'else if(!is_mountinfo&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE', 'else if(!child&&!is_mountinfo&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE')
     s=replace_once(s,'fp_drop(p,fd,target,0);if(error)goto out;', 'if(error)goto out;')
-    s=replace_once(s,'is_mountinfo?0x4000000bU:0x4000201dU', 'is_mountinfo?0xc000000bU:0x4000201dU')
+    s=replace_once(s,'is_mountinfo?0x4000000fU:0x4000201dU', 'is_mountinfo?0xc000000fU:0x4000201dU')
     s=replace_once(s,'uint32_t generation=++e->serial;', 'if(child&&op!=2){error=rd_ep_validate_edge(e,child);if(error)goto out;}\n    uint32_t generation=++e->serial;')
     s=replace_once(s,'.mountinfo=is_mountinfo,.events=wanted', '.mountinfo=is_mountinfo,.child=child,.events=wanted')
     s=replace_once(s,'out:lck_mtx_unlock(&e->operation);fp_drop(p,epfd,fp,0);return error;', 'out:lck_mtx_unlock(&e->operation);lck_mtx_unlock(&rd_ep_graph_lock);if(target)fp_drop(p,fd,target,0);fp_drop(p,epfd,fp,0);return error;')

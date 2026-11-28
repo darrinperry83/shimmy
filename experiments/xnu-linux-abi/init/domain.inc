@@ -91,6 +91,28 @@ uint64_t rd_linux_domain_id(struct proc *p)
     struct rd_linux_domain *d=rd_linux_domain_hold(p);
     uint64_t identity=d?d->identity:0;rd_linux_domain_release(d);return identity;
 }
+
+void rd_linux_domain_hostname(struct rd_linux_domain *domain, char name[RD_LINUX_HOSTNAME_SIZE])
+{
+    if (domain) {
+        lck_spin_lock(&rd_linux_domain_lock);
+        memcpy(name, domain->nodename, RD_LINUX_HOSTNAME_SIZE);
+        lck_spin_unlock(&rd_linux_domain_lock);
+    } else {
+        extern char hostname[];
+        extern lck_mtx_t hostname_lock;
+        lck_mtx_lock(&hostname_lock);
+        strlcpy(name, hostname, RD_LINUX_HOSTNAME_SIZE);
+        lck_mtx_unlock(&hostname_lock);
+    }
+}
+
+void rd_linux_domain_set_hostname(struct rd_linux_domain *domain, const char name[RD_LINUX_HOSTNAME_SIZE])
+{
+    lck_spin_lock(&rd_linux_domain_lock);
+    memcpy(domain->nodename, name, RD_LINUX_HOSTNAME_SIZE);
+    lck_spin_unlock(&rd_linux_domain_lock);
+}
 /* Command 1 preserves the original controlling-terminal capture policy.
  * Command 2 explicitly selects an already-open read/write terminal on fd 0;
  * init need not acquire it as its controlling terminal before handing it to
@@ -192,6 +214,7 @@ static int rd_linux_domain_sysctl SYSCTL_HANDLER_ARGS
         if(rd_linux_domain_id(p))return EBUSY;
         struct rd_linux_domain *d=kalloc_type(struct rd_linux_domain,Z_WAITOK|Z_ZERO|Z_NOFAIL);
         os_ref_init(&d->references,NULL);d->identity=proc_uniqueid(p);d->leader_pid=proc_getpid(p);
+        rd_linux_domain_hostname(NULL,d->nodename);
         error=rd_linux_domain_capture_console(p,d,command==2);
         if(error){(void)os_ref_release(&d->references);kfree_type(struct rd_linux_domain,d);return error;}
         os_atomic_inc(&rd_linux_domains_live,relaxed);

@@ -7,6 +7,7 @@ void rd_linux_mount_error(struct proc *,uint64_t,int64_t);
 int rd_linux_getdents(struct proc *,int,user_addr_t,size_t,user_ssize_t *);
 int rd_linux_mount_authorize(struct proc *);
 int rd_linux_sysinfo(struct proc *,user_addr_t);
+int rd_linux_sethostname(proc_t,user_addr_t,int);
 int rd_linux_mount_pts(struct proc *,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_mount_devices(struct proc *,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_mount_tmpfs(struct proc *,user_addr_t,user_addr_t,uint64_t);

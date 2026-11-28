@@ -67,7 +67,7 @@ def overlay(root,edits):
     text=replace_once(text,'else if(FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE',
         'else if(!is_mountinfo&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_PIPE')
     text=replace_once(text,'(event.events&~0x4000201dU)||(!is_socket&&!(event.events&5))',
-        '(event.events&~(is_mountinfo?0x4000000bU:0x4000201dU))||(!is_mountinfo&&!is_socket&&!(event.events&5))')
+        '(event.events&~(is_mountinfo?0x4000000fU:0x4000201dU))||(!is_mountinfo&&!is_socket&&!(event.events&5))')
     text=replace_once(text,'if(wanted&1)error=rd_ep_change(e,fd,EVFILT_READ,EV_ADD|EV_ENABLE,token);',
         'if(is_mountinfo&&op!=2)error=rd_ep_change_flags(e,fd,EVFILT_READ,EV_ADD|EV_ENABLE,token,0x40000000U|wanted);\n    else if(wanted&1)error=rd_ep_change(e,fd,EVFILT_READ,EV_ADD|EV_ENABLE,token);')
     text=replace_once(text,'if(old.events&1)(void)rd_ep_change(e,fd,EVFILT_READ,',

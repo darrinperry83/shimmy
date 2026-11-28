@@ -15,6 +15,13 @@ def overlay(root,edits):
     edits[path]=(before,data+b'\n'+(HERE/'init/domain.inc').read_bytes()+b'\n'+(HERE/'cgroup/membership.inc').read_bytes())
 
     path=root/'bsd/kern/rdxnu_linux_exec.h';before,data=edits[path];text=data.decode()
+    text=replace_once(text,'rd_linux_uname(user_addr_t address)',
+                      'rd_linux_uname(proc_t p,user_addr_t address)')
+    text=replace_once(text,'extern char hostname[];extern lck_mtx_t hostname_lock;extern char version[];',
+                      'extern char version[];')
+    text=replace_once(text,'    lck_mtx_lock(&hostname_lock);strlcpy(info.node,hostname,sizeof(info.node));lck_mtx_unlock(&hostname_lock);',
+                      '    struct rd_linux_domain *domain=rd_linux_domain_hold(p);\n    rd_linux_domain_hostname(domain,info.node);\n    rd_linux_domain_release(domain);')
+    text=replace_once(text,'rd_linux_uname(a0)','rd_linux_uname(p,a0)')
     text=replace_once(text,'    if(nr==220){',
                       '    if(nr==220){\n        if(rd_linux_domain_closing(p))return -3;')
     text=replace_once(text,'    target->rd_linux_clear_tid=0;target->rd_linux_enabled=1;',

@@ -288,3 +288,17 @@ Journald's original glibc continued through sequence-number storage and
 journald stopped at opening `/proc/sys/kernel/hostname` with `ENOENT`.
 All 49 qualification groups passed. The full-init gate remains pending.
 The qualification logs are under `out/qualification/1795846660239485000`.
+
+On D59D8C34, Arch's original systemd set the Linux domain hostname and used
+it in the console login. The Linux reference and two VM domains agreed on
+`uname`, proc hostname reads and the `EPOLLERR` notification journald uses.
+The native Darwin hostname stayed the same. The proc hostname is read-only;
+`sethostname` changes the Linux domain's value.
+
+Original journald passed hostname setup and failed opening its runtime
+journal with `ENOSYS`. The journal trace and kernel error ring are preserved
+under `out/checkpoints/d59d8c34-e394-3a2a-9e92-b480e2b9ebe4`. The ring
+includes syscall 70 (`pwritev`) returning `ENOSYS` during the retry.
+All 49 qualification groups passed, including original systemd getty/login
+and restart, under `out/qualification/1795847521854246000`. The full-init
+gate is still pending.

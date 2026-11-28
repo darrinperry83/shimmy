@@ -1,4 +1,4 @@
-/* Same freestanding AArch64 ELF on Linux and XNU: real boot/random identity. */
+/* Shared AArch64 fixture for proc UUIDs and pollable UTS identity. */
 typedef unsigned long U;
 static long sc(U n,U a,U b,U c,U d,U e,U f){
  register U x0 __asm__("x0")=a,x1 __asm__("x1")=b,x2 __asm__("x2")=c,x3 __asm__("x3")=d,x4 __asm__("x4")=e,x5 __asm__("x5")=f,x8 __asm__("x8")=n;
@@ -7,6 +7,45 @@ static long sc(U n,U a,U b,U c,U d,U e,U f){
 #define S(n,a,b,c,d,e,f) sc(n,(U)(a),(U)(b),(U)(c),(U)(d),(U)(e),(U)(f))
 #define CHECK(e) do{if(!(e)){static const char text[]="PROC_IDENTITY_CHECK " #e "\n";S(64,2,text,sizeof(text)-1,0,0,0);return 204;}}while(0)
 static int equal(const char *a,const char *b,unsigned n){for(unsigned i=0;i<n;i++)if(a[i]!=b[i])return 0;return 1;}
+static const char hostname_path[] = "/proc/sys/kernel/hostname";
+static struct { char system[65], node[65], other[260]; } uts;
+
+static int check_hostname(long fd)
+{
+ char value[66];
+ CHECK(S(160,&uts,0,0,0,0,0)==0);
+ unsigned length=0;
+ while(length<sizeof(uts.node)&&uts.node[length])length++;
+ CHECK(length<sizeof(uts.node));
+ CHECK(S(62,fd,0,0,0,0,0)==0);
+ CHECK(S(63,fd,value,sizeof(value),0,0,0)==length+1);
+ CHECK(equal(value,uts.node,length)&&value[length]=='\n');
+ return 0;
+}
+
+static int inspect_hostname(void)
+{
+ static const char name[]="rdxnu-hostname-probe";
+ long fd=S(56,-100,hostname_path,0x80900,0,0,0);
+ long pollfd=S(56,-100,hostname_path,0,0,0,0);
+ long ep=S(20,0x80000,0,0,0,0,0);
+ struct { unsigned events,padding; U data; } event={0,0,0x314159};
+ struct { int fd; short events,revents; } poll={(int)pollfd,2,0};
+ struct { long sec,nsec; } timeout={0,0};
+ CHECK(fd>=0&&pollfd>=0&&ep>=0&&check_hostname(fd)==0);
+ CHECK(S(21,ep,1,fd,&event,0,0)==0);
+ CHECK(S(22,ep,&event,1,0,0,0)==0);
+ CHECK(S(73,&poll,1,&timeout,0,0,0)==0);
+ CHECK(S(161,1,1,0,0,0,0)==-14&&S(161,name,65,0,0,0,0)==-22);
+ CHECK(S(161,name,sizeof(name)-1,0,0,0,0)==0);
+ CHECK(S(22,ep,&event,1,500,0,0)==1&&event.events==8&&event.data==0x314159);
+ CHECK(S(22,ep,&event,1,0,0,0)==0);
+ CHECK(S(73,&poll,1,&timeout,0,0,0)==1&&poll.revents==10);
+ CHECK(S(73,&poll,1,&timeout,0,0,0)==0);
+ CHECK(check_hostname(fd)==0&&equal(name,uts.node,sizeof(name)));
+ CHECK(S(57,fd,0,0,0,0,0)==0&&S(57,pollfd,0,0,0,0,0)==0&&S(57,ep,0,0,0,0,0)==0);
+ return 0;
+}
 static int valid(const char *s){
  for(unsigned i=0;i<36;i++){
   if(i==8||i==13||i==18||i==23){if(s[i]!='-')return 0;}
@@ -52,13 +91,19 @@ static int inspect(const char expected[37]){
 static int probe(void){
  CHECK(S(53,-100,"/",0755,0,0,0)==0);
  CHECK(S(40,"proc","/proc","proc",0,0,0)==0);
+ CHECK(inspect_hostname()==0);
  char boot[37],again[37];CHECK(read_id("/proc/sys/kernel/random/boot_id",boot)==0&&inspect(boot)==0);
  CHECK(S(64,1,"PROC_BOOT_ID=",13,0,0,0)==13&&S(64,1,boot,37,0,0,0)==37);
  CHECK(S(39,"/proc",0,0,0,0,0)==0&&S(40,"proc","/proc","proc",0,0,0)==0);
  CHECK(read_id("/proc/sys/kernel/random/boot_id",again)==0&&equal(boot,again,37));
  long child=S(220,17,0,0,0,0,0);CHECK(child>=0);
- if(!child){CHECK(S(159,0,0,0,0,0,0)==0&&S(144,65534,0,0,0,0,0)==0&&S(146,65534,0,0,0,0,0)==0);int result=inspect(boot);S(94,result,0,0,0,0,0);for(;;){}}
+ if(!child){CHECK(S(159,0,0,0,0,0,0)==0&&S(144,65534,0,0,0,0,0)==0&&S(146,65534,0,0,0,0,0)==0);
+  long fd=S(56,-100,hostname_path,0,0,0,0);
+  CHECK(fd>=0&&check_hostname(fd)==0&&S(57,fd,0,0,0,0,0)==0);
+  CHECK(S(161,"blocked",7,0,0,0,0)==-1);
+  int result=inspect(boot);S(94,result,0,0,0,0,0);for(;;){}
+ }
  int status=-1;CHECK(S(260,child,&status,0,0,0,0)==child&&status==0);
  CHECK(S(39,"/proc",0,0,0,0,0)==0);return 0;
 }
-void _start(void){int result=probe();if(!result){static const char pass[]="LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}S(94,result,0,0,0,0,0);for(;;){}}
+void _start(void){int result=probe();if(!result){static const char pass[]="LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS\nLINUX_PROC_HOSTNAME_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}S(94,result,0,0,0,0,0);for(;;){}}
