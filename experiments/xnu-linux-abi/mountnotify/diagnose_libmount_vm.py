@@ -44,16 +44,16 @@ def main():
         keys=['rdxnu_linux_domains_live','rdxnu_memfd_live','rdxnu_socket_live','rdxnu_abstract_live',
             'rdxnu_linux_mm_live','rdxnu_linux_vfork_live','rdxnu_pidfd_live','rdxnu_fscontexts_live',
             'rdxnu_detached_mounts','rdxnu_mount_cleanup_pending','rdxnu_owned_mounts_live','rdxnu_mountinfo_live']
-        for mode in ['kernel','nested','system']:
+        for mode in ['kernel','nested','system','filesystem']:
             stdout=OUT/(mode+'-vm-stdout.log');stderr=OUT/(mode+'-vm-stderr.log')
             with stdout.open('wb') as output,stderr.open('wb') as errors:
                 rc=subprocess.run([str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80',
                     '/Library/RDXNU-P0/libmount-run',remote,mode],env=env,stdout=output,stderr=errors,timeout=30).returncode
             counts={key:int(rpc('/usr/sbin/sysctl','-n','kern.'+key)) for key in keys}
-            passed=rc==0 and stdout.read_text().count('LINUX_ORIGINAL_LIBMOUNT_MONITOR_PASS mode='+mode+'\n')==1
+            passed=rc==0 and stdout.read_text().count(('LINUX_DIRECTORY_CREATE_RENAME_REMOVE_WATCH_PASS\n' if mode=='filesystem' else 'LINUX_ORIGINAL_LIBMOUNT_MONITOR_PASS mode='+mode+'\n'))==1
             cases[mode]=dict(status=rc,passed=passed,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),cleanup_counts=counts)
             report=dict(kernel_uuid=uuid,source_audit=source,fixture=fixture,cases=cases,
-                native_libmount_monitor_pass=len(cases)==3 and all(c['passed'] for c in cases.values()),
+                native_libmount_monitor_pass=len(cases)==4 and all(c['passed'] for c in cases.values()),
                 original_tmp_mount_unit_pass=False,full_init_boot_pass=False)
             report_path.write_text(json.dumps(report,indent=2)+'\n')
             if any(counts.values()) or rc not in (0,1):raise ValueError('native infrastructure/cleanup failure; retain report')

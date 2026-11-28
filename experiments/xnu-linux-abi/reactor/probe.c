@@ -21,6 +21,17 @@ static long writeval(int fd,u64 n){return SC(64,fd,&n,8,0);}
 static long reap(long pid,int status){struct info e={0};long n=SC(95,1,pid,&e,4);return n?n:(e.pid==pid&&e.code==1&&e.status==status?0:-1);}
 static long closefd(long fd){return SC(57,fd,0,0,0);}
 static long delay(long ns){struct time t={ns/1000000000,ns%1000000000};return SC(73,0,0,&t,0);}
+static long pollable(void){
+ long ep=SC(20,0,0,0,0),fd=SC(19,0,0x800,0,0);CHECK(ep>=0&&fd>=0);
+ struct time t={0,0};struct {int fd;short events,revents;} poll={ep,1,0};
+ struct event e={0};u64 value=0;
+ CHECK(ctl(ep,1,fd,1,17)==0&&SC(73,&poll,1,&t,0)==0&&poll.revents==0);
+ CHECK(writeval(fd,9)==8&&SC(73,&poll,1,&t,0)==1&&poll.revents==1);
+ CHECK(wait(ep,&e,1,0)==1&&e.data==17&&e.events==1);
+ CHECK(SC(63,fd,&value,8,0)==8&&value==9);
+ poll.revents=0;CHECK(SC(73,&poll,1,&t,0)==0&&poll.revents==0);
+ CHECK(closefd(fd)==0&&closefd(ep)==0);return 0;
+}
 static long constraints(void){
  struct event e={1,0,1};long ep=SC(20,0,0,0,0),fd=SC(19,0,0x800,0,0);CHECK(ep>=0&&fd>=0);
  CHECK(ctl(ep,1,fd,0x80000001U,1)==-95);
@@ -28,7 +39,7 @@ static long constraints(void){
  CHECK(closefd(alias)==0 && closefd(fd)==0);
  struct time t={0,0};u64 mask=0;CHECK(call(22,ep,(u64)&e,1,0,(u64)&mask,8)==-95);
  CHECK(wait(ep,&e,33,0)==0);
- struct {int fd;short events,revents;} poll={ep,1,0};CHECK(SC(73,&poll,1,&t,0)==-95);
+ struct {int fd;short events,revents;} poll={ep,1,0};CHECK(SC(73,&poll,1,&t,0)==0&&poll.revents==0);
  long timer=SC(85,8,0,0,0);CHECK(timer==-95);CHECK(closefd(ep)==0);
  SAY("XNU_REACTOR_CONSTRAINTS_PASS\n");return 0;
 }
@@ -65,7 +76,7 @@ long probe_main(u64 *stack){
   CHECK(wait(ep,&event,1,0)==-9);SAY("REACTOR_CHILD_READY\n");
   char token=0;CHECK(SC(63,3,&token,1,0)==1&&token=='T');CHECK(writeval(fd,9)==8);return 0;
  }
- CHECK(stack[0]==1);const char *self=(const char *)stack[1];struct event events[4];u64 value=0;
+ CHECK(stack[0]==1&&pollable()==0);const char *self=(const char *)stack[1];struct event events[4];u64 value=0;
  unsigned word=7;struct time zero={0,0},short_wait={0,10000000},bad_time={0,1000000000},before,after;
  CHECK(SC(98,&word,128,6,0)==-11&&SC(98,(char *)&word+1,128,7,0)==-22);
  CHECK(SC(98,4,128,7,0)==-14&&SC(98,&word,128,7,1)==-14);

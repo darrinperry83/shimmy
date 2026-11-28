@@ -1,0 +1,85 @@
+{
+  "kernel_uuid": "31A97A0C-A565-3354-A44A-1B929F087C0B",
+  "staged_name": "mounts-31a97a0c-2d04a0fb",
+  "kernel_sha256": "cdf274a47eb14552ee8c8960e6a76ebd3096c3bd2a8f64754b6369118de177e8",
+  "qualification": {
+    "path": "out/qualification/1795841208559554000/report.json",
+    "sha256": "6a107309c357b1f4a7be91cfec888bd60afaf8f66d88a8b0244f6eec3eabaa45"
+  },
+  "qualification_case_count": 47,
+  "experimental_vfork_enabled": true,
+  "experimental_vfork_gate_restored": true,
+  "cleanup_counts": {
+    "kern.rdxnu_linux_domains_live": 0,
+    "kern.rdxnu_memfd_live": 0,
+    "kern.rdxnu_socket_live": 0,
+    "kern.rdxnu_abstract_live": 0,
+    "kern.rdxnu_linux_mm_live": 0,
+    "kern.rdxnu_linux_vfork_live": 0,
+    "kern.rdxnu_pidfd_live": 0,
+    "kern.rdxnu_fscontexts_live": 0,
+    "kern.rdxnu_detached_mounts": 0,
+    "kern.rdxnu_mount_cleanup_pending": 0,
+    "kern.rdxnu_owned_mounts_live": 0,
+    "kern.rdxnu_mountinfo_live": 0
+  },
+  "source_audit": {
+    "path": "out/checkpoints/31a97a0c-a565-3354-a44a-1b929f087c0b/source-audit.json",
+    "sha256": "3edc13e5082801107f5937a73e26619d74f246210f58ff0f7bb12463267a67f1"
+  },
+  "native_original_systemd_tmp_mount_transition_pass": true,
+  "mount_transition": {
+    "path": "out/checkpoints/31a97a0c-a565-3354-a44a-1b929f087c0b/original-systemd-tmp-mount-transition.log",
+    "sha256": "4b43061180909a050ac39c9d1b44ebcf2d26be872d85be7a31ff575b0a173d8e"
+  },
+  "original_libmount_modes": [
+    "kernel",
+    "nested",
+    "system",
+    "filesystem"
+  ],
+  "nested_epoll_pass": true,
+  "mount_edge_maxevents_one_pass": true,
+  "new_mount_api_edge_maxevents_one_pass": true,
+  "retained_failures": [
+    {
+      "path": "out/qualification/1795840319500826000/startup-first-failure.log",
+      "sha256": "efb15303e1e7c2c5a3d082c1645f319b14666625b725d4d170d5e2836126b010"
+    },
+    {
+      "path": "out/qualification/1795841153674514000/vfork.log",
+      "sha256": "229b965ef9961ebce1e088e24a3755663caed985ab9031870e8a8a5abff982ab"
+    }
+  ],
+  "full_init_boot_pass": false,
+  "networking_pass": false,
+  "installer_pass": false,
+  "physical_hardware_pass": false,
+  "live_console_started": true,
+  "live_console_followup_failure": "out/checkpoints/31a97a0c-a565-3354-a44a-1b929f087c0b/live-console-vm-stop.txt",
+  "live_console_typed_command_pass": true,
+  "live_console_physical_keyboard_pass": false,
+  "live_console_surface": {
+    "width": 1587,
+    "height": 951,
+    "row_bytes": 6400,
+    "row_alignment": 128
+  },
+  "live_console_surface_source_sha256": "af2c0654307bd5ab3d4f73f16819224dd0510db7903da35d6a42338fd82a349e",
+  "live_original_systemctl_mount_properties_sha256": "a478115490e1dbfd03c8b9b8d5c2efe636182aca24c778441da3bc277fe396a7",
+  "live_console_cleanup_counts": {
+    "rdxnu_linux_domains_live": 0,
+    "rdxnu_memfd_live": 0,
+    "rdxnu_socket_live": 0,
+    "rdxnu_abstract_live": 0,
+    "rdxnu_linux_mm_live": 0,
+    "rdxnu_linux_vfork_live": 0,
+    "rdxnu_pidfd_live": 0,
+    "rdxnu_fscontexts_live": 0,
+    "rdxnu_detached_mounts": 0,
+    "rdxnu_mount_cleanup_pending": 0,
+    "rdxnu_owned_mounts_live": 0,
+    "rdxnu_mountinfo_live": 0
+  },
+  "live_console_stride_failure_resolved": true
+}

@@ -61,17 +61,17 @@ The 75FEC966 implementation extends these paths specifically for owned
 mount-report descriptions. Ordinary regular files retain their rejection;
 ppoll signal-mask restoration and the existing socket/pipe regressions pass.
 
-The expanded raw fixture now covers independent opens, duplicate observation,
-coalesced remounts and silence after a failed unmount. Cross-domain silence,
-read fault/seek details, nested queues, edge-triggered behavior and forced
-procfs-unmount observer lifetime remain additional gates. The original
+The initial raw fixture covers independent opens, duplicate observation,
+coalesced remounts and silence after a failed unmount. Nested and edge-triggered
+fixtures are described below. Cross-domain silence, read fault/seek details and
+forced procfs-unmount observer lifetime remain additional gates. The original
 `tmp.mount` transition is still required. Neither a passing raw fixture nor the
 bounded manager diagnostic establishes full init, external D-Bus, networking,
 installation or hardware boot.
 
 The actual original-systemctl failure properties are recorded separately in
-[`unit-failures-31a.json`](../service_boot/unit-failures-31a.json). Mount
-notification is the next coherent batch; OOM adjustment, runtime-directory
+[`unit-failures-31a.json`](../service_boot/unit-failures-31a.json). The mount-monitor
+batch addresses one part of that catalog; OOM adjustment, runtime-directory
 setup, limits, I/O priority, static executable loading, filesystem watches,
 FIFO/seqpacket activation and networking remain separate requirements.
 
@@ -123,3 +123,35 @@ silently accept unsupported watches to advance it.
 failure and original-library baseline. Original `tmp.mount`, full init and
 installer gates remain false. 31A69145 and FED604C5 rollback collections remain
 preserved.
+
+## Combined monitor implementation
+
+The next batch adds mount-report EPOLLET delivery, native nested queues and
+named inotify directory events at successful XNU VFS operations. It retains
+native vnode identity and native queue wakeups; directory watches do not use
+snapshot polling. Create/delete and paired rename records use padded Linux
+names, a shared nonzero rename cookie and the existing bounded overflow queue.
+The record storage is a separate allocation so the inotify object stays within
+XNU's typed-allocation size limit.
+
+On kernel 486A26F4, the original libmount kernel, nested, combined userspace
+monitor and filesystem-event fixtures pass. Both legacy and descriptor-based
+mount edge fixtures also pass, with all twelve tracked counts zero. This
+establishes the library contract that previously failed at monitor setup.
+
+A stronger boot fixture then exposed stale epoll readability after draining
+an eventfd. Candidate 31A97A0C adds nonblocking native-note revalidation at poll
+and nested delivery boundaries. It preserves unreturned ET mount events
+without acknowledging them to userspace. It passes all 47 experimental
+qualification groups, including two original
+systemd/getty/login shell sessions, with all twelve tracked counts zero and
+the spawn gate restored. Original systemd reports `tmp.mount` transitioning
+from `mounting-done` to `mounted` and its start job completing with `result=done`.
+Exact identities and retained failures are recorded in
+[`monitor-evidence.json`](monitor-evidence.json). Complete init remains false.
+
+Directory close/attribute/access/open events, mmap-write behavior, last-link
+unlink timing with open descriptors, rename exchange, cross-domain silence,
+forced procfs unmount and concurrent graph mutations remain additional gates.
+Passing these bounded fixtures does not establish full Linux inotify/epoll
+compatibility or complete init boot.

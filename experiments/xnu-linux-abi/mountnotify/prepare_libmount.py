@@ -19,6 +19,7 @@ def main():
 cc -O2 -Wall -Wextra -Werror /work/mountnotify/libmount_probe.c -lmount -o /work/out/libmount/probe
 mkdir -p /work/out/libmount/rootfs/usr/bin /work/out/libmount/rootfs/proc /work/out/libmount/rootfs/run /work/out/libmount/rootfs/tmp
 cp /work/out/libmount/probe /work/out/libmount/rootfs/usr/bin/libmount-probe
+cc -O2 -Wall -Wextra -Werror /work/service_boot/filesystem_probe.c -o /work/out/libmount/rootfs/usr/bin/filesystem-probe
 for library in $(ldd /work/out/libmount/probe | awk '/=> \// {print $3} /^[[:space:]]*\/lib/ {print $1}'); do
  cp -L --parents "$library" /work/out/libmount/rootfs
 done
@@ -27,6 +28,7 @@ uname -r
 for mode in kernel nested system; do
  unshare --mount --propagation private chroot /work/out/libmount/rootfs /usr/bin/libmount-probe "$mode"
 done
+unshare --mount --propagation private chroot /work/out/libmount/rootfs /usr/bin/filesystem-probe
 '''
     log=run(['docker','run','--rm','--privileged','--network','none','-v',f'{ABI}:/work',IMAGE,'sh','-c',script])
     for mode in ['kernel','nested','system']:

@@ -126,10 +126,12 @@ int main(int argc,char **argv)
     if(kr || !connection) return 6;
     CFMutableDictionaryRef props=CFDictionaryCreateMutable(NULL,0,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
     number(props,kIOSurfaceWidth,width);number(props,kIOSurfaceHeight,height);
-    number(props,kIOSurfaceBytesPerElement,4);number(props,kIOSurfaceBytesPerRow,width*4);
-    number(props,kIOSurfaceAllocSize,width*height*4);number(props,kIOSurfacePixelFormat,0x42475241);
+    /* IOSurface chooses a device-compatible row stride and allocation size.
+     * The VM display can resize to widths that are not naturally aligned. */
+    number(props,kIOSurfaceBytesPerElement,4);number(props,kIOSurfacePixelFormat,0x42475241);
     IOSurfaceRef surface=IOSurfaceCreate(props);
     if(!surface) return 7;
+    CFRelease(surface);
 
     if(width<64||height<80)return 8;
     rd_screen_init(&screen,(unsigned)((width-48)/16),(unsigned)((height-48)/28));
@@ -188,6 +190,10 @@ int main(int argc,char **argv)
             IOSurfaceRef next=IOSurfaceCreate(props);if(!next)break;
             kr=IOSurfaceLock(next,0,NULL);if(kr){CFRelease(next);break;}
             uint32_t *pixels=IOSurfaceGetBaseAddress(next);if(!pixels){IOSurfaceUnlock(next,0,NULL);CFRelease(next);break;}size_t stride=IOSurfaceGetBytesPerRow(next)/4;
+            if(IOSurfaceGetBytesPerElement(next)!=4||stride<width||IOSurfaceGetAllocSize(next)<IOSurfaceGetBytesPerRow(next)*height){
+                IOSurfaceUnlock(next,0,NULL);CFRelease(next);fputs("TTY_SURFACE_LAYOUT_INVALID\n",stderr);break;
+            }
+            if(!presented)printf("TTY_SURFACE_LAYOUT width=%zu height=%zu row_bytes=%zu allocation=%zu row_alignment=%zu\n",width,height,IOSurfaceGetBytesPerRow(next),IOSurfaceGetAllocSize(next),IOSurfaceGetPropertyAlignment(kIOSurfaceBytesPerRow));
             render(pixels,width,height,stride);IOSurfaceUnlock(next,0,NULL);int token=0;CGRect bounds=CGRectMake(0,0,width,height);
             kr=begin(connection,&token);if(!kr)kr=layer(connection,0,next,bounds,bounds,0);if(!kr)kr=end(connection);
             if(kr){CFRelease(next);fprintf(stderr,"TTY_DISPLAY_ERROR=0x%x\n",kr);break;}
@@ -198,7 +204,7 @@ int main(int argc,char **argv)
     if(hid){IOHIDManagerUnscheduleFromRunLoop(hid,CFRunLoopGetCurrent(),kCFRunLoopDefaultMode);IOHIDManagerClose(hid,kIOHIDOptionsTypeNone);CFRelease(hid);}rd_hid_event_stop();
     close(input[1]);if(!reaped){kill(child,SIGKILL);while(waitpid(child,&status,0)<0&&errno==EINTR){}}
     char tail[8192];ssize_t tail_size;while((tail_size=read(output[0],tail,sizeof(tail)))>0)(void)write(1,tail,tail_size);close(output[0]);
-    if(presented)CFRelease(presented);CFRelease(props);CFRelease(surface);
+    if(presented)CFRelease(presented);CFRelease(props);
     if(cleanup_mounts(argv[1]))return 16;
     printf("TTY_CONSOLE_EXIT status=%d\n",status);return WIFEXITED(status)&&WEXITSTATUS(status)==0?0:1;
 }

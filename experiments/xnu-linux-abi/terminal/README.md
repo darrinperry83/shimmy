@@ -227,3 +227,24 @@ admission and relays its output. Original systemd's later console reopen, versio
 message and Arch welcome text are captured, followed by the actual manager
 allocation failure. This is a logging/console-lifetime gate, not full init boot.
 See [domain-console-evidence.json](domain-console-evidence.json).
+
+## Resized-display stride correction
+
+The VM can resize beyond its configured 1024-pixel width. Forcing BGRA rows
+to `width * 4` caused the host Virtualization process to abort in Metal's
+`_mtlValidateStrideTextureParameters` when the live console presented a frame.
+This reproduced in both systemd and shell-only modes.
+
+The native console now lets IOSurface choose its aligned row stride and
+allocation size. Rendering uses the returned stride and checks the actual
+buffer layout. At 1587 by 951 pixels the surface reports 6400-byte rows and
+128-byte alignment; the old forced row size was 6348 bytes.
+
+On kernel 31A97A0C, the corrected frontend reaches the original systemd/getty/
+login root shell, accepts an automated typed command and survives a clean stop
+and restart. Original systemctl reports `tmp.mount` active/mounted/success,
+and mountinfo shows a real tmpfs. All twelve tracked counts return to zero on
+stop, and the experimental spawn gate returns to zero before restarting the
+live session. Physical keyboard modifiers and complete init remain unqualified.
+The kernel required no rebuild for this frontend fix. Exact identities and
+retained failures are in [monitor-evidence.json](../mountnotify/monitor-evidence.json).

@@ -9,6 +9,7 @@
 #define RD_INO_EVENTS 256
 struct rd_ino_event {int32_t wd;uint32_t mask,cookie,length;};
 _Static_assert(sizeof(struct rd_ino_event)==16,"Linux inotify event");
+struct rd_ino_record {struct rd_ino_event event;char name[256];};
 struct rd_inotify;
 struct rd_ino_watch {
     LIST_ENTRY(rd_ino_watch) link;
@@ -21,8 +22,8 @@ struct rd_ino_watch {
 };
 struct rd_inotify {
     lck_mtx_t lock;struct selinfo select;
-    unsigned head,count;bool overflow;int next_wd;
-    struct rd_ino_event events[RD_INO_EVENTS];
+    unsigned head,count,bytes;bool overflow;int next_wd;
+    struct rd_ino_record *events;
     struct rd_ino_watch *watches[RD_INO_WATCHES];
 };
 static LCK_GRP_DECLARE(rd_ino_group,"rd_linux_inotify");
@@ -32,17 +33,20 @@ static uint64_t rd_ino_vnode_watches;
 static void rd_ino_wake(struct rd_inotify *object)
 {wakeup(object);selwakeup(&object->select);KNOTE(&object->select.si_note,1);}
 /* Caller holds object->lock. Consecutive identical unread events coalesce. */
-static void rd_ino_push(struct rd_inotify *object,int wd,uint32_t mask)
+static void rd_ino_push_named(struct rd_inotify *object,int wd,uint32_t mask,uint32_t cookie,const char *name,unsigned length)
 {
-    if(object->count){struct rd_ino_event *last=&object->events[(object->head+object->count-1)%RD_INO_EVENTS];
-        if(last->wd==wd&&last->mask==mask)return;}
+    struct rd_ino_record record={.event={.wd=wd,.mask=mask,.cookie=cookie}};
+    if(name&&length){if(length>255)return;memcpy(record.name,name,length);record.event.length=(length+1+15)&~15U;}
+    if(object->count){struct rd_ino_record *last=&object->events[(object->head+object->count-1)%RD_INO_EVENTS];
+        if(!memcmp(last,&record,sizeof(record)))return;}
     if(object->count>=RD_INO_EVENTS-1){
-        if(object->overflow)return;
-        wd=-1;mask=0x4000;object->overflow=true;
+        if(object->overflow)return;memset(&record,0,sizeof(record));record.event.wd=-1;record.event.mask=0x4000;object->overflow=true;
     }
-    object->events[(object->head+object->count)%RD_INO_EVENTS]=(struct rd_ino_event){.wd=wd,.mask=mask};
-    object->count++;rd_ino_wake(object);
+    object->events[(object->head+object->count)%RD_INO_EVENTS]=record;
+    object->count++;object->bytes+=sizeof(record.event)+record.event.length;rd_ino_wake(object);
 }
+static void rd_ino_push(struct rd_inotify *object,int wd,uint32_t mask)
+{rd_ino_push_named(object,wd,mask,0,NULL,0);}
 /* Registry -> object lock order. Retired domain references are dropped only
  * after releasing the registry, because their native resources can close. */
 static void rd_ino_retire(struct rd_ino_watch *watch,uint32_t cause,bool ignored,struct rd_ino_watch **retired)
@@ -120,11 +124,14 @@ static int rd_ino_read(struct fileproc *fp,struct uio *uio,int flags,vfs_context
             error=msleep(object,&object->lock,PWAIT|PCATCH,"linux_inotify",0);if(error)break;
         }
         if(error){lck_mtx_unlock(&object->lock);return error;}
-        if(uio_resid(uio)<sizeof(struct rd_ino_event)){lck_mtx_unlock(&object->lock);return first?EINVAL:0;}
-        struct rd_ino_event event=object->events[object->head];object->head=(object->head+1)%RD_INO_EVENTS;object->count--;
-        if(event.mask==0x4000)object->overflow=false;
-        rd_ino_wake(object);lck_mtx_unlock(&object->lock);
-        error=uiomove((caddr_t)&event,sizeof(event),uio);if(error)return error;first=false;
+        struct rd_ino_record *record=&object->events[object->head];
+        size_t bytes=sizeof(record->event)+record->event.length;
+        if(uio_resid(uio)<bytes){lck_mtx_unlock(&object->lock);return first?EINVAL:0;}
+        error=uiomove((caddr_t)record,(int)bytes,uio);
+        if(error){lck_mtx_unlock(&object->lock);return error;}
+        if(record->event.mask==0x4000)object->overflow=false;
+        object->head=(object->head+1)%RD_INO_EVENTS;object->count--;object->bytes-=(unsigned)bytes;
+        rd_ino_wake(object);lck_mtx_unlock(&object->lock);first=false;
         if(!uio_resid(uio))return 0;
     }
 }
@@ -133,7 +140,7 @@ static int rd_ino_write(struct fileproc *fp,struct uio *uio,int flags,vfs_contex
 static int rd_ino_ioctl(struct fileproc *fp,u_long command,caddr_t data,vfs_context_t ctx)
 {
     (void)ctx;if(command==FIONBIO)return 0;if(command!=FIONREAD)return ENOTTY;
-    struct rd_inotify *object=fp_get_data(fp);lck_mtx_lock(&object->lock);*(int *)(void *)data=(int)(object->count*sizeof(struct rd_ino_event));lck_mtx_unlock(&object->lock);return 0;
+    struct rd_inotify *object=fp_get_data(fp);lck_mtx_lock(&object->lock);*(int *)(void *)data=(int)object->bytes;lck_mtx_unlock(&object->lock);return 0;
 }
 static int rd_ino_select(struct fileproc *fp,int which,void *wql,vfs_context_t ctx)
 {
@@ -148,10 +155,10 @@ static int rd_ino_close(struct fileglob *fg,vfs_context_t ctx)
     for(unsigned i=0;i<RD_INO_WATCHES;i++)if(object->watches[i])rd_ino_retire(object->watches[i],0,false,&retired);
     lck_mtx_unlock(&rd_ino_registry_lock);rd_ino_free_retired(retired);
     lck_mtx_lock(&object->lock);selthreadclear(&object->select);lck_mtx_unlock(&object->lock);
-    lck_mtx_destroy(&object->lock,&rd_ino_group);kfree_type(struct rd_inotify,object);return 0;
+    lck_mtx_destroy(&object->lock,&rd_ino_group);kfree_type(struct rd_ino_record,RD_INO_EVENTS,object->events);kfree_type(struct rd_inotify,object);return 0;
 }
 static int rd_ino_ready(struct knote *kn,struct kevent_qos_s *event)
-{struct rd_inotify *object=knote_kn_hook_get_raw(kn);int ready=object->count!=0;if(ready&&event)knote_fill_kevent(kn,event,(int64_t)(object->count*sizeof(struct rd_ino_event)));return ready;}
+{struct rd_inotify *object=knote_kn_hook_get_raw(kn);int ready=object->count!=0;if(ready&&event)knote_fill_kevent(kn,event,(int64_t)object->bytes);return ready;}
 static int rd_ino_event(struct knote *kn,long hint){(void)hint;return rd_ino_ready(kn,NULL);}
 static void rd_ino_detach(struct knote *kn)
 {struct rd_inotify *object=knote_kn_hook_get_raw(kn);lck_mtx_lock(&object->lock);KNOTE_DETACH(&object->select.si_note,kn);lck_mtx_unlock(&object->lock);}
@@ -169,9 +176,11 @@ static const struct fileops rd_ino_ops={.fo_type=DTYPE_RDXNU_INOTIFY,.fo_read=rd
 int rd_linux_inotify_create(proc_t p,uint32_t flags,int32_t *result)
 {
     if(flags&~0x80800U)return EINVAL;struct rd_inotify *object=kalloc_type(struct rd_inotify,Z_WAITOK|Z_ZERO);if(!object)return ENOMEM;
+    object->events=kalloc_type(struct rd_ino_record,RD_INO_EVENTS,Z_WAITOK|Z_ZERO);
+    if(!object->events){kfree_type(struct rd_inotify,object);return ENOMEM;}
     lck_mtx_init(&object->lock,&rd_ino_group,LCK_ATTR_NULL);object->next_wd=1;struct fileproc *fp=NULL;int fd=0;
     int error=falloc_withinit(p,current_cached_proc_cred(p),vfs_context_current(),&fp,&fd,NULL,NULL);
-    if(error){lck_mtx_destroy(&object->lock,&rd_ino_group);kfree_type(struct rd_inotify,object);return error;}
+    if(error){lck_mtx_destroy(&object->lock,&rd_ino_group);kfree_type(struct rd_ino_record,RD_INO_EVENTS,object->events);kfree_type(struct rd_inotify,object);return error;}
     fp->fp_glob->fg_flag=FREAD|((flags&0x800)?FNONBLOCK:0);fp->fp_glob->fg_ops=&rd_ino_ops;fp_set_data(fp,object);if(flags&0x80000)fp->fp_flags|=FP_CLOEXEC;
     proc_fdlock(p);procfdtbl_releasefd(p,fd,NULL);fp_drop(p,fd,fp,1);proc_fdunlock(p);*result=fd;return 0;
 }
@@ -180,7 +189,7 @@ int rd_linux_inotify_watch(proc_t p,int fd,user_addr_t path,uint32_t mask,int32_
     struct fileproc *fp=NULL;int error=fp_lookup(p,fd,&fp,0);if(error)return error;
     if(fp->fp_glob->fg_ops!=&rd_ino_ops){fp_drop(p,fd,fp,0);return EINVAL;}
     if(!(mask&0xfff)){error=EINVAL;goto out;}
-    if(mask&~0xb300001aU){error=ENOTSUP;goto out;}
+    if(mask&~0xf3000fdaU){error=ENOTSUP;goto out;}
     struct nameidata nd;vfs_context_t ctx=vfs_context_current();
     NDINIT(&nd,LOOKUP,OP_LOOKUP,(mask&0x2000000U)?NOFOLLOW:FOLLOW,UIO_USERSPACE,path,ctx);
     error=namei(&nd);if(error)goto out;
@@ -191,7 +200,9 @@ int rd_linux_inotify_watch(proc_t p,int fd,user_addr_t path,uint32_t mask,int32_
     uint64_t group=0,epoch=0,generation=0;
     bool native=strcmp(vnode_mount(vp)->mnt_vfsstat.f_fstypename,"rdcgroup")!=0;
     if(native){
-        if((mask&0xfff)&~0x18U||(!vnode_isreg(vp)&&!vnode_ischr(vp)))error=ENOTSUP;
+        if(!vnode_isreg(vp)&&!vnode_ischr(vp)&&!vnode_isdir(vp))error=ENOTSUP;
+        else if(vnode_isdir(vp)&&((mask&0xfff)&~0xfc0U))error=ENOTSUP;
+        else if(!vnode_isdir(vp)&&((mask&0xfff)&~0xc1aU))error=ENOTSUP;
         else{
             domain=rd_linux_domain_hold(p);error=domain?vnode_ref_ext(vp,O_EVTONLY,0):EPERM;
             node_ref=!error;

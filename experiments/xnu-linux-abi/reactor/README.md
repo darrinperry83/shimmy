@@ -34,8 +34,8 @@ not by caller userdata; equal userdata on different descriptors remains two
 events. Level readiness, ADD/MOD/DEL, 64-bit userdata, copyout-fault retention,
 one-shot rearming and fair bounded returns are covered by the reference fixture.
 One-shot disables both filters only after that registration is delivered;
-unreturned registrations stay armed. EPOLLET and temporary pwait signal masks
-return EOPNOTSUPP. Pipe/eventfd/timerfd/signalfd sources are supported; regular
+unreturned registrations stay armed. EPOLLET remains limited to owned mount-report descriptions; other source
+classes and temporary pwait signal masks return EOPNOTSUPP. Pipe/eventfd/timerfd/signalfd sources are supported; regular
 vnode sources return EPERM and unqualified descriptor classes return EOPNOTSUPP.
 
 The Linux-facing epoll fileglob can be duplicated and inherited across fork.
@@ -54,8 +54,12 @@ no process reference is pinned and a retained child fileglob cannot keep a
 dangling owner. Operations on that orphaned object return EOPNOTSUPP. Owner
 exec with a non-CLOEXEC epoll descriptor is rejected until subscription transfer
 across native exec is implemented. These are bounded lifecycle rules, not full
-Linux shared-epoll or concurrent-thread qualification. Nested epoll and polling
-an epoll descriptor are also explicitly unsupported.
+Linux shared-epoll or concurrent-thread qualification. Nested epoll and polling an owned epoll descriptor now use native kqueue
+composition. Graph validation rejects self-watches and cycles. Readability
+revalidates native notes so draining a source does not leave stale readiness.
+Edge-triggered mount deliveries that do not fit in a returned batch remain
+pending and keep an outer observer readable. Owner transfer across fork/exec
+and general multithreaded concurrency remain outside this qualification.
 
 ## Timerfd
 
@@ -137,3 +141,17 @@ independently auditable in the pinned XNU source overlay. Keep the kernel,
 personality and Arch package pins separate. General proc/cgroup/rootfs and init
 context, full signal/thread support, networking, shell/input and physical-driver
 qualification are not supplied by this batch.
+
+## Mount-monitor integration fixtures
+
+`verify_nested.py` and `mountnotify/verify_edge.py` run unchanged raw ELFs on
+Linux. Their native diagnostics require the audited compiled source and two
+independent domains with all twelve tracked resource counts returning to zero.
+The edge fixture combines two independent mount-report opens, an inner queue
+with EPOLLET, an outer queue and `maxevents=1`. It covers initial notification,
+mount, remount and unmount without losing an unreturned edge.
+
+The boot fixture also checks empty, ready and drained `ppoll` states for an
+epoll descriptor over an eventfd. Its old unsupported assertion caught the
+new pollability implementation; the stronger positive check then exposed a
+stale native queue-count bug. Both failures are retained in checkpoint logs.

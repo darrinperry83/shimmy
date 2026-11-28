@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import plistlib
 from pathlib import Path
 import subprocess
 import sys
@@ -36,11 +37,14 @@ CASES=[
  ('mount-new-visible',['mountnotify/diagnose_vm.py','--visibility-only','--new-api']),
  ('mount-new-priority',['mountnotify/diagnose_vm.py','--new-api']),
  ('mount-new-priority-epoll',['mountnotify/diagnose_vm.py','--epoll','--new-api']),
+ ('nested-epoll',['reactor/diagnose_nested_vm.py']),
+ ('mount-edge',['mountnotify/diagnose_edge_vm.py']),
+ ('mount-new-edge',['mountnotify/diagnose_edge_vm.py','--new-api']),
+ ('mount-library',['mountnotify/diagnose_libmount_vm.py']),
  ('ppoll-mask',['events/diagnose_ppoll_mask_vm.py']),
  ('queue',['signals/diagnose_queued_vm.py']),
  ('signals',['signals/diagnose_vm.py']),
  ('signal-pstate',['signals/diagnose_pstate_vm.py']),
- ('volume',['installer/vm_volume.py','--mount']),
  ('mm',['vfork/diagnose_vm.py','--mm-only']),
  ('entry',['entry/diagnose_vm.py']),
  ('fdcleanup',['fdcleanup/diagnose_vm.py']),
@@ -117,36 +121,51 @@ def qualify(args):
   except json.JSONDecodeError:data=None
   save();print(name,status,flush=True)
   return status,data
- # Iteration boots start only the agent. Replay the identical staged suite
- # explicitly; the ready marker alone never qualifies the kernel.
- if staged.get('boot_tests_deferred'):
-  label='org.rdxnu.qualification-'+args.staged_name
-  boot_path=ABI/'out/vmapple/results'/f'{args.staged_name}-boot.log'
-  complete=boot_path.exists() and 'XNU_INTERP_PERSONALITY_PASS' in boot_path.read_text()
-  if not complete:
-   try:rpc('/bin/launchctl','list',label)
-   except RuntimeError:
-    rpc('/bin/launchctl','submit','-l',label,'--','/bin/sh','/Library/RDXNU-P0/'+args.staged_name+'-boot.sh',uuid)
-   report['startup_suite_replayed']=True;save()
- # Boot is asynchronous. Wait for completion before treating a partial log as a
- # failure. Do not retry individual failed contracts or erase their first result.
- deadline=time.monotonic()+args.boot_timeout
+ # Run the staged suite once. launchctl submit creates a restarting job and
+ # can overwrite the first failure before the host observes it.
+ replay_label=None
  boot=ABI/'out/vmapple/results'/f'{args.staged_name}-boot.log'
- while not boot.exists() or 'XNU_INTERP_PERSONALITY_PASS' not in boot.read_text():
-  if time.monotonic()>=deadline:raise RuntimeError('boot did not finish; evidence at '+str(target))
-  time.sleep(1)
- status,_=run('startup',[ABI/'startup/verify_runtime.py',args.staged_name])
- if status:raise RuntimeError('startup failed; evidence at '+str(target))
- if staged.get('boot_tests_deferred'):
-  # submit creates an OnDemand=false job, so launchd restarts it after the
-  # display helper exits. Stop owning that replay once its verified suite has
-  # completed; otherwise it launches fresh Linux domains during later tests.
-  label='org.rdxnu.qualification-'+args.staged_name
-  try:rpc('/bin/launchctl','list',label)
-  except RuntimeError:pass
-  else:
-   rpc('/bin/launchctl','remove',label)
+ try:
+  if staged.get('boot_tests_deferred'):
+   label='org.rdxnu.qualification-'+args.staged_name
+   complete=boot.exists() and 'XNU_INTERP_PERSONALITY_PASS' in boot.read_text()
+   if not complete:
+    from start_vm_tty import deploy
+    try:rpc('/bin/launchctl','list',label)
+    except RuntimeError:pass
+    else:rpc('/bin/launchctl','remove',label)
+    status_path='/Volumes/My Shared Files/results/'+args.staged_name+'-replay-status'
+    status_file=boot.with_name(args.staged_name+'-replay-status')
+    rpc('/bin/rm','-f',status_path)
+    command=('/bin/sh /Library/RDXNU-P0/'+args.staged_name+'-boot.sh '+uuid+
+             '; result=$?; printf "%s\\n" "$result" > "'+status_path+'"; exit "$result"')
+    plist=target/'startup-replay.plist'
+    plist.write_bytes(plistlib.dumps(dict(Label=label,ProgramArguments=['/bin/sh','-c',command],RunAtLoad=True,KeepAlive=False)))
+    remote='/Library/RDXNU-P0/'+label+'.plist'
+    deploy(plist,remote)
+    rpc('/bin/launchctl','load',remote)
+    replay_label=label
+    report['startup_suite_replayed']=True;save()
+  deadline=time.monotonic()+args.boot_timeout
+  while not boot.exists() or 'XNU_INTERP_PERSONALITY_PASS' not in boot.read_text():
+   if replay_label and status_file.exists():
+    code=status_file.read_text().strip()
+    report['startup_replay_exit_status']=code
+    if boot.exists():
+     (target/'startup-first-failure.log').write_bytes(boot.read_bytes())
+    save()
+    raise RuntimeError('startup replay exited '+code+' before completion; evidence at '+str(target))
+   if time.monotonic()>=deadline:raise RuntimeError('boot did not finish; evidence at '+str(target))
+   time.sleep(.2)
+  status,_=run('startup',[ABI/'startup/verify_runtime.py',args.staged_name])
+  if status:raise RuntimeError('startup failed; evidence at '+str(target))
+ finally:
+  if replay_label:
+   rpc('/bin/launchctl','remove',replay_label)
    report['startup_replay_job_removed']=True;save()
+ # Root-dependent fixtures require the recorded APFS volume after every reboot.
+ status,_=run('volume',[ABI/'installer/vm_volume.py','--mount'])
+ if status:raise RuntimeError('installer root preparation failed; evidence at '+str(target))
  if args.enable_vfork:
   status,_=run('vfork',[ABI/'vfork/diagnose_vm.py','--enable-vfork'])
   if status:raise RuntimeError('shared-map spawn failed; evidence at '+str(target))

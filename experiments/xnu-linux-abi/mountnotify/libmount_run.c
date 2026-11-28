@@ -19,7 +19,7 @@ int main(int argc,char **argv)
     const char prefix[]="/Library/RDXNU-P0/libmount-fixture-";
     if(argc!=3||geteuid()||sysctlbyname("kern.hv_vmm_present",&hv,&bytes,NULL,0)||hv!=1||
        uname(&name)||!strstr(name.version,"ARM64_VMAPPLE")||strncmp(argv[1],prefix,sizeof(prefix)-1))return 2;
-    if(strcmp(argv[2],"kernel")&&strcmp(argv[2],"nested")&&strcmp(argv[2],"system"))return 2;
+    if(strcmp(argv[2],"kernel")&&strcmp(argv[2],"nested")&&strcmp(argv[2],"system")&&strcmp(argv[2],"filesystem"))return 2;
     for(const char *p=argv[1]+sizeof(prefix)-1;*p;p++)if(!strchr("0123456789abcdef",*p))return 2;
     if(strlen(argv[1]+sizeof(prefix)-1)!=16)return 2;
     struct statfs base;if(statfs(argv[1],&base)||strcmp(base.f_fstypename,"apfs"))return 2;
@@ -28,7 +28,7 @@ int main(int argc,char **argv)
         struct rlimit core={0,0};uint32_t command=1;uint64_t domain=0;size_t size=sizeof(domain);
         if(setsid()<0||setrlimit(RLIMIT_CORE,&core)||chroot(argv[1])||chdir("/")||
            sysctlbyname("kern.rdxnu_linux_domain",&domain,&size,&command,sizeof(command))||!domain)_exit(120);
-        char *args[]={"/usr/bin/libmount-probe",argv[2],NULL},*env[]={NULL};execve(args[0],args,env);_exit(121);
+        char *args[]={!strcmp(argv[2],"filesystem")?"/usr/bin/filesystem-probe":"/usr/bin/libmount-probe",argv[2],NULL},*env[]={NULL};execve(args[0],args,env);_exit(121);
     }
     int status=-1;while(waitpid(child,&status,0)<0)if(errno!=EINTR)return 2;child=0;alarm(0);
     static const struct {const char *path,*type;} paths[]={{"/tmp/childmnt","tmpfs"},{"/run","tmpfs"},{"/proc","rdprocfs"}};
