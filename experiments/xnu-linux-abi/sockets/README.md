@@ -1,12 +1,19 @@
 # Native Unix sockets
 
 The service IPC batch adds native Unix streams, pathname listen/connect/accept,
-immutable SO_PEERCRED snapshots and regular-file SCM_RIGHTS transfer. Native
+immutable SO_PEERCRED and SO_PEERGROUPS snapshots, and regular-file SCM_RIGHTS transfer. Native
 Unix queues and garbage collection retain descriptor ownership. Accept and
 MSG_CMSG_CLOEXEC flags are set before publishing descriptors. The shared
 Linux/XNU fixtures cover partial reads, half-close/EOF, readiness, peer exit,
 truncation, failed copyout and process exit with open or unaccepted sockets.
 SO_REUSEADDR and listener queries use actual native state.
+
+Peer supplementary groups use the same authorization-backed group view as
+`getgroups`. The socket retains the snapshot from listen, connect or socket-pair
+creation. When the supplied buffer is too small, SO_PEERGROUPS returns ERANGE
+and writes the required length without copying the group list. The shared
+fixture checks this behavior and verifies that later credential changes leave
+the peer snapshot intact.
 
 Queued connections rejected by the domain/credential hook must use native
 soabort and a final reference-dropping unlock. Calling sofreelastref directly

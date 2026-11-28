@@ -318,3 +318,15 @@ with `ENOTCONN`; `busctl --system list` then failed to connect. Journald
 stayed active. All 49 qualification groups passed under
 `out/qualification/1795849208702727000`. The service journal and inotify
 test receipt are in `out/checkpoints/8bf16aaf-451d-36c9-99d0-3c6569c683ef`.
+
+On 1A5E4F25, all 49 qualification groups passed with native
+`SO_PEERGROUPS`. A probe reproduced the original launcher's libcap-ng
+credential failure: `capget` returned `ENOSYS` and the attempted UID/GID drop
+left the child at UID/GID 0. In a separate diagnostic, a child dropped to
+the dbus account using the existing native credential calls and executed
+the original broker. That broker consumed the peer's group snapshot and
+created its signal descriptor. Its edge-triggered epoll registration of
+that descriptor returned `EOPNOTSUPP`, before the `AddName` reply.
+The original system bus is still unavailable. See
+`out/qualification/1795850332563351000` and
+`out/checkpoints/1a5e4f25-be28-35f1-a57b-4f626da2711c`.

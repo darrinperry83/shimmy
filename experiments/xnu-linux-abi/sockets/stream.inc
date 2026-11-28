@@ -5,16 +5,16 @@ int rd_linux_socket_listen_cred(struct socket *so,proc_t p)
 {
  lck_spin_lock(&rd_sock_lock);bool owned=rd_sock_find_locked(so)!=NULL;lck_spin_unlock(&rd_sock_lock);
  if(!owned)return 0;if(!p)return EACCES;
- struct rd_sock_cred cred=rd_sock_current_cred(p);uint64_t domain=rd_linux_domain_id(p);int error=0;
+ struct rd_sock_identity identity=rd_sock_current_identity(p);uint64_t domain=rd_linux_domain_id(p);int error=0;
  lck_spin_lock(&rd_sock_lock);struct rd_sock *s=rd_sock_find_locked(so);
- if(s){if(s->domain!=domain)error=EACCES;else s->own=cred;}
+ if(s){if(s->domain!=domain)error=EACCES;else s->own=identity;}
  lck_spin_unlock(&rd_sock_lock);return error;
 }
 int rd_linux_socket_stream_connect(struct socket *client,struct socket *listener,struct socket *accepted,proc_t p)
 {
  lck_spin_lock(&rd_sock_lock);bool owned=rd_sock_find_locked(client)!=NULL||rd_sock_find_locked(listener)!=NULL;lck_spin_unlock(&rd_sock_lock);
  if(!owned)return 0;if(!p)return EACCES;
- struct rd_sock_cred cred=rd_sock_current_cred(p);uint64_t domain=rd_linux_domain_id(p);
+ struct rd_sock_identity identity=rd_sock_current_identity(p);uint64_t domain=rd_linux_domain_id(p);
  /* Native Unix socket locks are held: allocation must not wait. */
  struct rd_sock *pending=kalloc_type(struct rd_sock,Z_NOWAIT|Z_ZERO);
  lck_spin_lock(&rd_sock_lock);struct rd_sock *c=rd_sock_find_locked(client),*l=rd_sock_find_locked(listener);
@@ -24,7 +24,7 @@ int rd_linux_socket_stream_connect(struct socket *client,struct socket *listener
   else if(!pending)error=ENOMEM;
   else{
    pending->ops=socketops;pending->ops.fo_close=rd_sock_close;pending->ops.fo_ioctl=rd_sock_ioctl;pending->ops.fo_kqfilter=rd_linux_socket_state_kqfilter;pending->socket=accepted;pending->domain=domain;
-   pending->own=l->own;pending->peer=cred;pending->peer_valid=true;
+   pending->own=l->own;pending->peer=identity;pending->peer_valid=true;
    unsigned bucket=rd_sock_hash(accepted);pending->next=rd_socks[bucket];rd_socks[bucket]=pending;os_atomic_inc(&rd_sock_live,relaxed);
    c->peer=l->own;c->peer_valid=true;pending=NULL;
   }

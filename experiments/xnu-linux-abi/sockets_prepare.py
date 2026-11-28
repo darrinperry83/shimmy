@@ -8,7 +8,8 @@ def overlay(root,edits):
  def read(relative):
   p=root/relative;before,data=edits[p] if p in edits else (p.read_bytes(),p.read_bytes());return p,before,data.decode()
  p,before,s=read('bsd/kern/rdxnu_linux_exec.h')
- s=replace_once(s,'    case ENOTSUP: return 95;', '''    case ENOTSOCK: return 88; case EDESTADDRREQ: return 89; case EMSGSIZE: return 90;
+ s=replace_once(s,'    case ENOTSUP: return 95;', '''    case ENODATA: return 61;
+    case ENOTSOCK: return 88; case EDESTADDRREQ: return 89; case EMSGSIZE: return 90;
     case EPROTOTYPE: return 91; case ENOPROTOOPT: return 92; case EPROTONOSUPPORT: return 93;
     case ESOCKTNOSUPPORT: return 94; case EAFNOSUPPORT: return 97; case EADDRINUSE: return 98;
     case EADDRNOTAVAIL: return 99; case ENETDOWN: return 100; case ENETUNREACH: return 101;

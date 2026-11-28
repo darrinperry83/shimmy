@@ -2,13 +2,20 @@
 #include "rdxnu_linux_state.h"
 #include <sys/un.h>
 int rd_linux_socket_errno(int);
+unsigned rd_linux_groups_snapshot(proc_t,gid_t [NGROUPS]);
 static LCK_GRP_DECLARE(rd_sock_group,"rd_linux_socket");
 static LCK_SPIN_DECLARE(rd_sock_lock,&rd_sock_group);
 struct rd_sock_cred {int32_t pid;uint32_t uid,gid;};
-struct rd_sock {struct fileops ops;struct rd_sock *next;struct socket *socket;uint64_t domain;bool passcred,file_owned,peer_valid;unsigned timestamp;struct rd_sock_cred own,peer;};
+struct rd_sock_identity {
+ struct rd_sock_cred cred;
+ unsigned group_count;
+ gid_t groups[NGROUPS];
+};
+struct rd_sock {struct fileops ops;struct rd_sock *next;struct socket *socket;uint64_t domain;bool passcred,file_owned,peer_valid;unsigned timestamp;struct rd_sock_identity own,peer;};
 enum {
  RD_SO_TIMESTAMP = 29,
  RD_SO_TIMESTAMPNS = 35,
+ RD_SO_PEERGROUPS = 59,
  RD_SCM_PACKET_TIME = 0x52445453, /* Private, native Unix queue metadata. */
 };
 #define RD_SOCK_BUCKETS 256
@@ -20,8 +27,28 @@ SYSCTL_UINT(_kern,OID_AUTO,rdxnu_abstract_live,CTLFLAG_RD|CTLFLAG_LOCKED,&rd_lin
 static unsigned rd_sock_hash(struct socket *so){return ((uintptr_t)so>>5)&(RD_SOCK_BUCKETS-1);}
 static struct rd_sock *rd_sock_find_locked(struct socket *so)
 {for(struct rd_sock *s=rd_socks[rd_sock_hash(so)];s;s=s->next)if(s->socket==so)return s;return NULL;}
-static struct rd_sock_cred rd_sock_current_cred(proc_t p)
-{return (struct rd_sock_cred){rd_linux_pid_public(p,proc_getpid(p)),kauth_getuid(),kauth_getgid()};}
+static struct rd_sock_identity rd_sock_current_identity(proc_t p)
+{
+ struct rd_sock_identity identity={.cred={rd_linux_pid_public(p,proc_getpid(p)),kauth_getuid(),kauth_getgid()}};
+ identity.group_count=rd_linux_groups_snapshot(p,identity.groups);
+ return identity;
+}
+
+static int rd_sock_peer_groups(struct rd_sock *s,user_addr_t address,user_addr_t size_address)
+{
+ int32_t capacity;
+ if(copyin(size_address,&capacity,sizeof(capacity)))return EFAULT;
+ if(capacity<0)return EINVAL;
+ lck_spin_lock(&rd_sock_lock);
+ bool valid=s->peer_valid;
+ struct rd_sock_identity peer=s->peer;
+ lck_spin_unlock(&rd_sock_lock);
+ if(!valid)return ENODATA;
+ int32_t size=(int32_t)(peer.group_count*sizeof(gid_t));
+ if(capacity<size)return copyout(&size,size_address,sizeof(size))?EFAULT:ERANGE;
+ if(size&&copyout(peer.groups,address,(size_t)size))return EFAULT;
+ return copyout(&size,size_address,sizeof(size));
+}
 bool rd_linux_socket_domain(struct socket *so,uint64_t *domain)
 {
  lck_spin_lock(&rd_sock_lock);struct rd_sock *s=rd_sock_find_locked(so);
@@ -98,7 +125,7 @@ static int rd_sock_prepare(proc_t p,int family,uint32_t type,int protocol,struct
  if(error){kfree_type(struct rd_sock,s);return error;}
  error=socreate(AF_UNIX,&so,native_type,0);
  if(error){fp_free(p,fd,fp);kfree_type(struct rd_sock,s);return error;}
- s->ops=socketops;s->ops.fo_close=rd_sock_close;s->ops.fo_ioctl=rd_sock_ioctl;s->ops.fo_kqfilter=rd_linux_socket_state_kqfilter;s->socket=so;s->domain=rd_linux_domain_id(p);s->file_owned=true;s->own=rd_sock_current_cred(p);
+ s->ops=socketops;s->ops.fo_close=rd_sock_close;s->ops.fo_ioctl=rd_sock_ioctl;s->ops.fo_kqfilter=rd_linux_socket_state_kqfilter;s->socket=so;s->domain=rd_linux_domain_id(p);s->file_owned=true;s->own=rd_sock_current_identity(p);
  fp->fp_glob->fg_ops=&s->ops;fp->fp_glob->fg_flag=FREAD|FWRITE;fp_set_data(fp,so);
  if(type&0x80000)fp->fp_flags|=FP_CLOEXEC;
  if(type&0x800){fp->fp_glob->fg_flag|=FNONBLOCK;socket_lock(so,1);so->so_state|=SS_NBIO;socket_unlock(so,1);}
@@ -126,7 +153,7 @@ static int rd_sock_pair(proc_t p,int family,uint32_t type,int protocol,user_addr
  int error=rd_sock_prepare(p,family,type,protocol,&fp[0],&fds[0],&s[0]);if(error)return error;
  error=rd_sock_prepare(p,family,type,protocol,&fp[1],&fds[1],&s[1]);if(error)goto bad;
  error=soconnect2(s[0]->socket,s[1]->socket);if(!error&&(type&15)==2)error=soconnect2(s[1]->socket,s[0]->socket);
- if(!error&&(type&15)==1){s[0]->peer=s[1]->own;s[1]->peer=s[0]->own;s[0]->peer_valid=s[1]->peer_valid=true;}
+ if(!error){s[0]->peer=s[1]->own;s[1]->peer=s[0]->own;s[0]->peer_valid=s[1]->peer_valid=true;}
  if(!error)error=copyout(fds,address,sizeof(fds));if(error)goto bad;
  rd_sock_register(s[0]);rd_sock_register(s[1]);
  /* Both endpoints, their descriptor flags and native connection are complete
@@ -228,9 +255,10 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
   if(!error)error=rd_sock_name(address,a[1],a[2]);if(address)free_sockaddr(address);
  }else if(nr==208||nr==209){
   if(a[1]!=1)error=ENOPROTOOPT;
+  else if(nr==209&&a[2]==RD_SO_PEERGROUPS)error=rd_sock_peer_groups(s,a[3],a[4]);
   else if(nr==209&&(a[2]==2||a[2]==17||a[2]==30||a[2]==38||a[2]==39)){
    uint32_t capacity=0;if(copyin(a[4],&capacity,4))error=EFAULT;
-   else if(a[2]==17){struct rd_sock_cred cred;bool valid;lck_spin_lock(&rd_sock_lock);cred=s->peer;valid=s->peer_valid;lck_spin_unlock(&rd_sock_lock);
+   else if(a[2]==17){struct rd_sock_cred cred;bool valid;lck_spin_lock(&rd_sock_lock);cred=s->peer.cred;valid=s->peer_valid;lck_spin_unlock(&rd_sock_lock);
     if(!valid)error=ENOTCONN;else{uint32_t bytes=MIN(capacity,(uint32_t)sizeof(cred));if(bytes)error=copyout(&cred,a[3],bytes);if(!error)error=copyout(&bytes,a[4],4);}
    }else{int answer=0;if(a[2]==2||a[2]==30){socket_lock(so,1);answer=(so->so_options&(a[2]==2?SO_REUSEADDR:SO_ACCEPTCONN))!=0;socket_unlock(so,1);}else if(a[2]==39)answer=1;
     uint32_t bytes=MIN(capacity,4U);if(bytes)error=copyout(&answer,a[3],bytes);if(!error)error=copyout(&bytes,a[4],4);

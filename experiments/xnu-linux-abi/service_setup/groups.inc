@@ -2,6 +2,27 @@
  * groups separate from Darwin's effective-group slot. No memberd lookup. */
 #include <kern/rdxnu_linux_state.h>
 _Static_assert(NGROUPS<=16,"Linux credential sidecar capacity must cover native groups");
+unsigned rd_linux_groups_snapshot(proc_t p,gid_t groups[NGROUPS])
+{
+    struct rd_linux_proc_state *s=p->p_stats?p->p_stats->ps_rd_linux:NULL;
+    if(s){
+        lck_mtx_lock(&s->heap_lock);
+        bool valid=s->groups_valid;
+        unsigned count=s->group_count;
+        if(valid)memcpy(groups,s->groups,count*sizeof(gid_t));
+        lck_mtx_unlock(&s->heap_lock);
+        if(valid)return count;
+    }
+    /* Every existing native group is a supplementary membership until
+     * the Linux personality owns an explicit group list. */
+    kauth_cred_t cred=kauth_cred_get_with_ref();
+    posix_cred_t pc=posix_cred_get(cred);
+    unsigned count=pc->cr_ngroups;
+    memcpy(groups,pc->cr_groups,count*sizeof(gid_t));
+    kauth_cred_unref(&cred);
+    return count;
+}
+
 int rd_linux_groups(proc_t p,bool setting,int count,user_addr_t address,int32_t *result)
 {
     struct rd_linux_proc_state *s=p->p_stats->ps_rd_linux;
@@ -29,16 +50,7 @@ int rd_linux_groups(proc_t p,bool setting,int count,user_addr_t address,int32_t 
         *result=0;return 0;
     }
     if(count<0)return EINVAL;
-    lck_mtx_lock(&s->heap_lock);
-    bool valid=s->groups_valid;
-    if(valid){n=s->group_count;memcpy(groups,s->groups,n*sizeof(gid_t));}
-    lck_mtx_unlock(&s->heap_lock);
-    if(!valid){
-        /* At initial admission, every existing native group is a legitimate
-         * supplementary membership. Explicit Linux setgroups owns later lists. */
-        kauth_cred_t cred=kauth_cred_get_with_ref();posix_cred_t pc=posix_cred_get(cred);
-        n=pc->cr_ngroups;memcpy(groups,pc->cr_groups,n*sizeof(gid_t));kauth_cred_unref(&cred);
-    }
+    n=rd_linux_groups_snapshot(p,groups);
     if(count&&count<(int)n)return EINVAL;
     if(count&&n)error=copyout(groups,address,n*sizeof(gid_t));
     if(!error)*result=(int32_t)n;return error;

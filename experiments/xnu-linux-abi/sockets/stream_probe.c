@@ -16,6 +16,37 @@ static int option(int fd,int name,int expected)
 static int identity(int fd,int pid,unsigned uid,unsigned gid)
 {struct cred c={0};unsigned length=sizeof(c);return S(209,fd,1,17,&c,&length,0)==0&&length==sizeof(c)&&c.pid==pid&&c.uid==uid&&c.gid==gid;}
 static int closefd(int fd){return S(57,fd,0,0,0,0,0)==0;}
+static int peer_groups(void)
+{
+ unsigned groups[16]={0}, len=sizeof(groups);
+ long idle=S(198,1,1,0,0,0,0);CHECK(idle>=0);
+ CHECK(S(209,idle,1,59,groups,&len,0)==-61&&closefd((int)idle));
+ if(S(175,0,0,0,0,0,0)!=0){
+  unsigned own[16]={0};long count=S(158,16,own,0,0,0,0);
+  CHECK(count>=0);
+  int pair[2];CHECK(S(199,1,0x80002,0,pair,0,0)==0);
+  len=sizeof(groups);CHECK(S(209,pair[0],1,59,groups,&len,0)==0&&len==4*(unsigned)count);
+  for(long index=0;index<count;index++)CHECK(groups[index]==own[index]);
+  CHECK(closefd(pair[0])&&closefd(pair[1]));
+  return 0;
+ }
+ long child=S(220,17,0,0,0,0,0);CHECK(child>=0);
+ if(!child){
+  const unsigned initial[]={30013,30012,30012}, changed[]={30021};
+  CHECK(S(159,3,initial,0,0,0,0)==0);
+  int pair[2];CHECK(S(199,1,0x80001,0,pair,0,0)==0);
+  CHECK(S(159,1,changed,0,0,0,0)==0);
+  len=4;groups[0]=99;
+  CHECK(S(209,pair[0],1,59,groups,&len,0)==-34&&len==12&&groups[0]==99);
+  len=sizeof(groups);
+  CHECK(S(209,pair[0],1,59,groups,&len,0)==0&&len==12&&groups[0]==30012&&groups[1]==30012&&groups[2]==30013);
+  CHECK(S(209,pair[1],1,59,1,&len,0)==-14);
+  CHECK(closefd(pair[0])&&closefd(pair[1]));
+  S(94,0,0,0,0,0,0);return 203;
+ }
+ int status=-1;CHECK(S(260,child,&status,0,0,0,0)==child&&status==0);
+ return 0;
+}
 static int transfer(void)
 {
  int pair[2]={-1,-1};CHECK(S(199,1,0x80801,0,pair,0,0)==0);
@@ -90,7 +121,7 @@ static int listening(void)
 }
 void _start(void)
 {
- int status=transfer();if(!status)status=listening();
+ int status=peer_groups();if(!status)status=transfer();if(!status)status=listening();
  if(!status){static const char pass[]="LINUX_SERVICE_STREAM_IPC_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}
  S(94,status,0,0,0,0,0);for(;;){}
 }
