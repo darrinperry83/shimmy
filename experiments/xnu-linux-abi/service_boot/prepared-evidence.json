@@ -1,0 +1,66 @@
+{
+  "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
+  "linux_reference_kernel": "6.8.0-117-generic",
+  "unit_catalog_sha256": "f6d5251e4f986d4477b7ad815a54144ebd97b4a21df9c16c633209885e3984bf",
+  "contracts": {
+    "ipc": {
+      "status": 0,
+      "source_sha256": "74801881429a97a3c8d16dbc30f6b412badb7bf3e919fde8e5c0c74476a8a3c9",
+      "linux_elf_sha256": "93ad2d5f0542c110d614419bd101ef2f1d302a8db71ebecbcd14c3cd97ff432e",
+      "log_sha256": "62955d927245ecea0d6f4d39b96833856efe3e2b55a9ab6fc379be3a89c828e2",
+      "linux_reference_pass": true,
+      "native_runtime_pass": false
+    },
+    "mount": {
+      "status": 0,
+      "source_sha256": "76b08a6c9fa8bcd533f9d6e6f622cea938999f182b90b31facdb756a91692d88",
+      "linux_elf_sha256": "f718fb17004fa2548d398b807c6e57122382c658ef3c63e8c585fddbeebcdafc",
+      "log_sha256": "d0c0e9cf326a88de0fb92d975b24dbfe8c7e56654f81a7dc8a279aed4416794b",
+      "linux_reference_pass": true,
+      "native_runtime_pass": false
+    },
+    "policy": {
+      "status": 0,
+      "source_sha256": "bcef671e17e3df56b58b477e10ebd04bc8828e8d2e20ed657ab356f94e293ffa",
+      "linux_elf_sha256": "7bdfa194451b7936c88e13a1a3e71bf4a231b3686d24e176d855f5a1a9cad0c6",
+      "log_sha256": "e010c9547c5188cd49444f9604e9701b5ae51aff6aa2128af9fcf5079e126f70",
+      "linux_reference_pass": true,
+      "native_runtime_pass": false
+    },
+    "filesystem": {
+      "status": 0,
+      "source_sha256": "c0537974b39f56f73803675dc5b6702a707d86cf1f10c69a0848522ff5d435f0",
+      "linux_elf_sha256": "f37e35cbac8f715288df5d24660cb2407d011da1b7508698875329d78b997bc0",
+      "log_sha256": "aa7120de58ca954436917fb5e271fa4f39c5265fa2f15f79617ef91d3114d2d9",
+      "linux_reference_pass": true,
+      "native_runtime_pass": false
+    }
+  },
+  "native_service_boot_pass": false,
+  "native_oom_pressure_policy_pass": false,
+  "full_init_boot_pass": false,
+  "requirement_manifest_sha256": "4b7e110734103d53e37a87843571c61c52de1513efb7991944c6b639fa5d6c95",
+  "proc_identity_linux_reference": {
+    "linux_reference_pass": true,
+    "linux_image": "sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443",
+    "linux_reference_kernel": "6.8.0-117-generic",
+    "linux_elf_sha256": "a54d41f2559be327096774d07e4491681e51add257e93dd624505645e507e531",
+    "native_supervisor_sha256": "c9941e63ae99711afa963ababe7771a92dd5966d90e2f4964dc4a3a4b3c8efb3",
+    "probe_source_sha256": "0ccaf9c86d1e16d383b87405c1c11ac75664bc3fc9c5bcf089498779191b2ad5",
+    "supervisor_source_sha256": "6efb5b714dab8299e45942378ebec781beab90a2a1c6d47a5b38b15ee1a962cf",
+    "reference_log_sha256": "8b4411a3b7e127f7d7de0889c8a09023ddfa584df29a88e0a8026d40d412b607",
+    "native_runtime_pass": false
+  },
+  "source_sha256": {
+    "service_boot/filesystem_probe.c": "c0537974b39f56f73803675dc5b6702a707d86cf1f10c69a0848522ff5d435f0",
+    "service_boot/policy_probe.c": "bcef671e17e3df56b58b477e10ebd04bc8828e8d2e20ed657ab356f94e293ffa",
+    "service_boot/audit_units.py": "e980e574b8506ac3548a8353c6bf8091436c27515e6f1650b02eb148a820b186",
+    "service_boot/mount_probe.c": "76b08a6c9fa8bcd533f9d6e6f622cea938999f182b90b31facdb756a91692d88",
+    "service_boot/prepare.py": "e5513c55c0e27bb49166d87a40f23c26481010fcdea70229d11b56538c50a6e8",
+    "service_boot/ipc_probe.c": "74801881429a97a3c8d16dbc30f6b412badb7bf3e919fde8e5c0c74476a8a3c9",
+    "procidentity/diagnose_vm.py": "432eb33ff180513c357fb0576871b5f88d1a563e09fa05fd01ce786132c704b5",
+    "procidentity/verify.py": "7d31630e873a02fba59dc7bd099f8912f475a25046cfbfff1e31648a35069448",
+    "procidentity/probe.c": "0ccaf9c86d1e16d383b87405c1c11ac75664bc3fc9c5bcf089498779191b2ad5"
+  },
+  "scope": "Prepared Linux references and installed-unit requirements only; native service/full-init/installer gates remain false."
+}

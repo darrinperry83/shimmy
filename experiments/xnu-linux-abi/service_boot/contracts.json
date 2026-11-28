@@ -1,0 +1,155 @@
+{
+  "preserved_kernel_uuid": "FED604C5-454E-3E97-B0F7-359BD7CA0ABA",
+  "unit_catalog_sha256": "f6d5251e4f986d4477b7ad815a54144ebd97b4a21df9c16c633209885e3984bf",
+  "installed_file_count": 384,
+  "installed_link_count": 121,
+  "contracts": [
+    {
+      "id": "boot-identity",
+      "state": "implemented_unqualified",
+      "required_by": [
+        "dbus-broker.service",
+        "systemd-logind.service"
+      ],
+      "reference_fixture": "procidentity/probe.c",
+      "native_requirement": "Native boot-session UUID plus native random UUID reads; compare mounts/domains and actual native sysctl."
+    },
+    {
+      "id": "abstract-unix",
+      "state": "missing",
+      "required_by": [
+        "systemctl",
+        "dbus-broker.service",
+        "systemd-logind.service"
+      ],
+      "reference_fixture": "service_boot/ipc_probe.c",
+      "native_requirement": "Opaque names, uniqueness, close lifetime and native Unix listen/accept/connect queues in the owning domain."
+    },
+    {
+      "id": "stream-send-credentials",
+      "state": "missing",
+      "required_by": [
+        "systemd-journald.socket",
+        "systemd-journald.service"
+      ],
+      "reference_fixture": "service_boot/ipc_probe.c",
+      "native_requirement": "Native send-time identity in control messages; immutable peer snapshots remain separate."
+    },
+    {
+      "id": "pidfd-rights-stream-datagram",
+      "state": "missing",
+      "required_by": [
+        "systemd-userdbd.service",
+        "systemd-logind.service",
+        "systemd notify handoff"
+      ],
+      "reference_fixture": "service_boot/ipc_probe.c",
+      "native_requirement": "Native process references and fileglob/Unix GC survive transfer, original close, target exit and signal authorization."
+    },
+    {
+      "id": "unix-queue-rdhup",
+      "state": "missing",
+      "required_by": [
+        "dbus-broker.service",
+        "systemd-journald.service"
+      ],
+      "reference_fixture": "service_boot/ipc_probe.c",
+      "native_requirement": "Actual queue state and native half-close readiness; never acknowledge an empty queue while bytes remain."
+    },
+    {
+      "id": "mount-publication-notification",
+      "state": "missing",
+      "required_by": [
+        "tmp.mount",
+        "systemd mount units"
+      ],
+      "reference_fixture": "service_boot/mount_probe.c",
+      "native_requirement": "Native VFS topology, held mountinfo FD observation, per-open generation, POLLPRI/kqueue and child-exit visibility."
+    },
+    {
+      "id": "capability-authority",
+      "state": "requires_enforced_design",
+      "required_by": [
+        "systemd-userdbd.service",
+        "systemd-logind.service",
+        "systemd-journald.service",
+        "systemd-networkd.service"
+      ],
+      "reference_fixture": "service_boot/policy_probe.c",
+      "native_requirement": "Version negotiation and per-process effective/permitted/bounding state backed by real authority across all available native entry paths."
+    },
+    {
+      "id": "oom-resource-policy",
+      "state": "requires_native_policy_qualification",
+      "required_by": [
+        "dbus-broker.service",
+        "systemd-journald.service",
+        "systemd-udevd.service"
+      ],
+      "reference_fixture": "service_boot/policy_probe.c",
+      "native_requirement": "Native memory-pressure ordering/protection, authorization and native accounting; readback alone is not policy enforcement."
+    },
+    {
+      "id": "runtime-directory-sandbox-lifecycle",
+      "state": "partial",
+      "required_by": [
+        "systemd-logind.service",
+        "systemd-resolved.service",
+        "systemd-userdbd.service"
+      ],
+      "reference_fixture": "service_setup/identity_probe.c",
+      "native_requirement": "Native ownership/mode, safe resolution, tmpfs, read-only enforcement and teardown. Independently qualify requested isolation."
+    },
+    {
+      "id": "socket-notify-service-integration",
+      "state": "pending",
+      "required_by": [
+        "dbus-broker.service",
+        "systemd-userdbd.service",
+        "systemd-logind.service",
+        "systemd-journald.service"
+      ],
+      "reference_fixture": null,
+      "native_requirement": "Original units and unchanged executables, actual D-Bus replies, running broker and notify handoff, settled restart and cleanup."
+    },
+    {
+      "id": "network-device-services",
+      "state": "missing",
+      "required_by": [
+        "systemd-networkd.service",
+        "systemd-resolved.service",
+        "systemd-udevd.service"
+      ],
+      "reference_fixture": null,
+      "native_requirement": "Native Internet sockets, route/link state and actual Apple device events; compare required protocol requests before implementing."
+    },
+    {
+      "id": "installer-recovery-update-roundtrip",
+      "state": "pending",
+      "required_by": [
+        "rdxnu-installer.target"
+      ],
+      "reference_fixture": null,
+      "native_requirement": "Real package install into case-sensitive APFS, DNS/network/input, recovery reinstall and independent XNU/Arch qualification/rollback."
+    },
+    {
+      "id": "seqpacket-fifo-readiness",
+      "state": "missing",
+      "required_by": [
+        "systemd socket units"
+      ],
+      "reference_fixture": "service_boot/ipc_probe.c",
+      "native_requirement": "Native record-preserving connection queues and FIFO vnode/kqueue filters."
+    },
+    {
+      "id": "directory-inotify",
+      "state": "missing",
+      "required_by": [
+        "systemd path units and ask-password watches"
+      ],
+      "reference_fixture": "service_boot/filesystem_probe.c",
+      "native_requirement": "Native VFS create/rename/unlink notifications with names, cookies and lifetime."
+    }
+  ],
+  "native_full_init_ready": false
+}

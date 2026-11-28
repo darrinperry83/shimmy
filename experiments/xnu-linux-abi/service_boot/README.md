@@ -1,0 +1,68 @@
+# Prepared service-boot integration batch
+
+The acceptance target is original Arch systemd and its installer unit graph,
+with journal, D-Bus, login, networking and install/recovery working on XNU.
+FED604C5 is the preserved console/transport checkpoint. A listening socket or
+a successful reference fixture does not establish a running service.
+
+## Inputs prepared before another candidate boot
+
+`audit_units.py` reads the verified case-sensitive APFS root and records every
+installed unit/drop-in directive, dependency symlink and file digest in
+`unit-catalog.json`. The original root archive digest and volume UUID bind that
+inventory to the installer root. This is a catalogue, not a replacement for
+systemd's dependency resolver or proof that runtime generators have run.
+
+`prepare.py` builds and executes the contracts below on the pinned Linux image.
+It preserves the actual ELF files, source/ELF/log hashes and pass markers under
+`out/service-boot/`. XNU must execute those same artifacts with an owned initial
+domain root. The mount fixture's namespace/root setup belongs to the platform
+runner: Linux uses a private mount namespace; XNU must supply its isolated,
+owned root. The fixture does not pretend that Linux unshare is implemented.
+
+```
+python3 experiments/xnu-linux-abi/service_boot/audit_units.py
+python3 experiments/xnu-linux-abi/procidentity/verify.py
+python3 experiments/xnu-linux-abi/service_boot/prepare.py
+```
+
+## Grouped implementation and acceptance
+
+| Group | Required behavior and prepared evidence | Native implementation boundary |
+| --- | --- | --- |
+| Boot identity and private temporary-directory preparation | Stable boot ID across reads, fork, mounts and domains; fresh v4 UUIDs; read-only access for root/nonroot. Original systemd's `setup_tmp_dir_one` calls `sd_id128_get_boot` before creating private directories. | `/proc/sys/kernel/random` uses XNU's actual boot-session UUID and native CSPRNG. `procidentity` has a passing Linux reference and a compiled candidate; runtime qualification is pending. Do not populate files in the macOS root to imitate procfs. |
+| Abstract Unix IPC | Opaque length-delimited keys, embedded NUL bytes, duplicate-bind errors, exact-name connect, queue/accept behavior and release/rebind after last close. Required by sd-bus client description binds. | Native Unix socket queues plus domain-scoped address ownership, connected to actual socket lifetime. No pathname substitution, ignored bind, private accept queue or userspace relay. Still unimplemented. |
+| Credentials and transferable handles | Stream send-time credentials differ from immutable connection credentials. Pidfds survive stream and datagram transfer, originals close, CLOEXEC is atomic, signal authorization and target-exit readiness remain valid in another process. | Native kauth credentials, fileglob internalization/externalization and Unix GC. Preserve the actual pidfd process identity and domain checks. Do not reuse the shim's socket surrogate. Stream credentials and datagram/pidfd rights remain incomplete. |
+| Mount reporting and notification | A child mounts real tmpfs, exits, and its parent sees the mount through a held mountinfo fd, receives POLLPRI, reads the update, clears readiness and observes unmount. | Native VFS publication/unmount and domain-visible generation tracking; native kqueue wakeups with per-open observation state. The existing mount topology snapshot is insufficient without the notification contract. No fake successful mount or polling daemon. |
+| Other configured socket and filesystem events | The catalogue includes ListenSequentialPacket and ListenFIFO. Prepared tests cover seqpacket record boundaries and abstract listen/accept lifetime, protocol-specific abstract ownership, FIFO epoll wakeup, Unix queue queries, RDHUP, and directory create/rename/delete watches with paired rename cookies. | Native protocol/queue semantics, FIFO vnode filters, VFS lifecycle notifications and inode/path identity. Do not map seqpacket to a byte stream or silently discard directory changes. These still need native implementations/qualification. |
+| Service authority and capability ABI | Version negotiation, per-process capability state, fork isolation and a real denied chown after dropping CAP_CHOWN while retaining UID 0. The parent's authority stays intact. | Enforcement must cover native authority and any Darwin/Mach entry path available to a Linux task. A capset cache that leaves native root authority available is invalid. Existing native UID/GID drops do not implement this model. |
+| OOM and resource policy | Original journal, broker and udev units request -250, -900 and -1000. Prepared Linux tests cover readback, privilege rules, inherited descriptors and denied unprivileged negative adjustment. | An enforced native memory-pressure policy is required. Storing a number alone is insufficient. The prepared permission test does not prove victim selection, and no XNU OOM-policy implementation is qualified. Keep native accounting and policy ownership with XNU. |
+| Runtime directories and sandbox setup | Correct mkdir/open/chown/mode, safe path traversal, read-only mounts, lifecycle and cleanup for each captured RuntimeDirectory/PrivateDevices/ProtectSystem request. | Reuse the existing native VFS/credential/mount tests, and extend them for the actual unit directives. A service reaching ExecStart after a sandbox fallback does not qualify the requested isolation. |
+| Network and device services | Original networkd/resolved socket requirements include AF_INET/AF_INET6, route-netlink and capabilities. Udev needs actual device events; optional audit/SELinux options may use truthful unsupported fallbacks. | Native socket/ifnet/route and Apple device state are the backends. Quiet substitute netlink sockets and synthetic hardware success are invalid. These remain later integration requirements, not transport-checkpoint capabilities. |
+
+The current original units explicitly request these interfaces. The catalogue
+also retains other directives rather than silently discarding unfamiliar ones.
+Before promoting a batch, compare the live root's catalogue with this prepared
+input and assess changed service requirements.
+
+## Promotion sequence
+
+1. Preserve FED604C5 and its 31/33 qualification evidence.
+2. Finish each grouped native backend and compare the prepared ELF behavior.
+   Retain first failures, exact kernel/source hashes and native Darwin controls.
+3. Exercise original journal/broker/userdb/logind units. Require actual D-Bus
+   replies, inherited activation listeners, stable service processes and notify
+   handoff; unit log messages and zero supervisor status alone are insufficient.
+4. Require original login/PAM/getty restart, working mount units and bounded
+   service cleanup. Recheck the complete default and experimental regressions.
+5. Continue through network configuration/DNS and installation/recovery round
+   trips on the case-sensitive APFS target, then isolated XNU/Arch update gates.
+
+`prepared-evidence.json` records Linux preparation only. No full-init, native
+service, networking, installer or physical-hardware gate is promoted by it.
+
+References: the working shim's `BOOT_TO_INIT.md`,
+`docs/LOGIND-SESSION-PIDFD.md`, `src/net.c`, `tests/guest-mountapi.c`,
+`tests/guest-umount2.c` and transferable-pidfd regressions; systemd v262.2
+`src/core/namespace.c`, `src/core/execute.c` and
+`src/libsystemd/sd-bus/bus-socket.c`; Linux v6.8 `drivers/char/random.c`.

@@ -1,0 +1,64 @@
+/* Same freestanding AArch64 ELF on Linux and XNU: real boot/random identity. */
+typedef unsigned long U;
+static long sc(U n,U a,U b,U c,U d,U e,U f){
+ register U x0 __asm__("x0")=a,x1 __asm__("x1")=b,x2 __asm__("x2")=c,x3 __asm__("x3")=d,x4 __asm__("x4")=e,x5 __asm__("x5")=f,x8 __asm__("x8")=n;
+ __asm__ volatile("svc #0":"+r"(x0):"r"(x1),"r"(x2),"r"(x3),"r"(x4),"r"(x5),"r"(x8):"memory","cc");return (long)x0;
+}
+#define S(n,a,b,c,d,e,f) sc(n,(U)(a),(U)(b),(U)(c),(U)(d),(U)(e),(U)(f))
+#define CHECK(e) do{if(!(e)){static const char text[]="PROC_IDENTITY_CHECK " #e "\n";S(64,2,text,sizeof(text)-1,0,0,0);return 204;}}while(0)
+static int equal(const char *a,const char *b,unsigned n){for(unsigned i=0;i<n;i++)if(a[i]!=b[i])return 0;return 1;}
+static int valid(const char *s){
+ for(unsigned i=0;i<36;i++){
+  if(i==8||i==13||i==18||i==23){if(s[i]!='-')return 0;}
+  else if(!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')))return 0;
+ }
+ return s[36]=='\n';
+}
+static int read_id(const char *path,char out[37]){
+ long fd=S(56,-100,path,0,0,0,0);
+ if(fd<0){unsigned length=0;while(path[length])length++;S(64,2,path,length,0,0,0);char code[]=" open=0x0000000000000000\n";for(unsigned i=0;i<16;i++)code[8+i]="0123456789abcdef"[((U)fd>>(60-4*i))&15];S(64,2,code,sizeof(code)-1,0,0,0);}
+ CHECK(fd>=0);
+ CHECK(S(63,fd,(void *)1,37,0,0,0)==-14);
+ CHECK(S(63,fd,out,37,0,0,0)==37&&valid(out));
+ CHECK(S(63,fd,out,37,0,0,0)==0&&S(57,fd,0,0,0,0,0)==0);return 0;
+}
+static int inspect(const char expected[37]){
+ const char *boot="/proc/sys/kernel/random/boot_id",*random="/proc/sys/kernel/random/uuid";
+ char value[37],partial[37],prior[37];CHECK(read_id(boot,value)==0&&equal(value,expected,37));
+ CHECK(S(56,-100,boot,1,0,0,0)==-13&&S(56,-100,random,1,0,0,0)==-13);
+ CHECK(read_id("/proc/sys/kernel/random/../random/boot_id",value)==0&&equal(value,expected,37));
+ long fd=S(56,-100,boot,0,0,0,0);CHECK(fd>=0&&"partial boot open");
+ CHECK(S(63,fd,partial,7,0,0,0)==7&&S(63,fd,partial+7,30,0,0,0)==30&&equal(partial,expected,37));
+ CHECK(S(62,fd,36,0,0,0,0)==36&&S(63,fd,value,37,0,0,0)==1&&value[0]=='\n');
+ CHECK(S(62,fd,0,0,0,0,0)==0&&S(63,fd,value,37,0,0,0)==37&&equal(value,expected,37)&&S(57,fd,0,0,0,0,0)==0);
+ CHECK(read_id(random,prior)==0);
+ for(unsigned i=0;i<16;i++){
+  CHECK(read_id(random,value)==0&&!equal(value,prior,37));
+  CHECK(value[14]=='4'&&(value[19]=='8'||value[19]=='9'||value[19]=='a'||value[19]=='b'));
+  for(unsigned j=0;j<37;j++)prior[j]=value[j];
+ }
+ fd=S(56,-100,"/proc/sys/kernel/random",0x4000,0,0,0);CHECK(fd>=0);
+ char entries[512];long bytes=S(61,fd,entries,sizeof(entries),0,0,0);CHECK(bytes>0);
+ unsigned found=0;
+ for(long at=0;at<bytes;){
+  unsigned short length=*(unsigned short *)(entries+at+16);CHECK(length>=20&&at+length<=bytes);
+  char *name=entries+at+19;
+  if(equal(name,"boot_id",8)){CHECK(entries[at+18]==8);found|=1;}
+  if(equal(name,"uuid",5)){CHECK(entries[at+18]==8);found|=2;}
+  at+=length;
+ }
+ CHECK(found==3&&S(57,fd,0,0,0,0,0)==0);return 0;
+}
+static int probe(void){
+ CHECK(S(53,-100,"/",0755,0,0,0)==0);
+ CHECK(S(40,"proc","/proc","proc",0,0,0)==0);
+ char boot[37],again[37];CHECK(read_id("/proc/sys/kernel/random/boot_id",boot)==0&&inspect(boot)==0);
+ CHECK(S(64,1,"PROC_BOOT_ID=",13,0,0,0)==13&&S(64,1,boot,37,0,0,0)==37);
+ CHECK(S(39,"/proc",0,0,0,0,0)==0&&S(40,"proc","/proc","proc",0,0,0)==0);
+ CHECK(read_id("/proc/sys/kernel/random/boot_id",again)==0&&equal(boot,again,37));
+ long child=S(220,17,0,0,0,0,0);CHECK(child>=0);
+ if(!child){CHECK(S(159,0,0,0,0,0,0)==0&&S(144,65534,0,0,0,0,0)==0&&S(146,65534,0,0,0,0,0)==0);int result=inspect(boot);S(94,result,0,0,0,0,0);for(;;){}}
+ int status=-1;CHECK(S(260,child,&status,0,0,0,0)==child&&status==0);
+ CHECK(S(39,"/proc",0,0,0,0,0)==0);return 0;
+}
+void _start(void){int result=probe();if(!result){static const char pass[]="LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}S(94,result,0,0,0,0,0);for(;;){}}
