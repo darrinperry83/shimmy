@@ -29,7 +29,7 @@ def linux():
     cmd = ("cc -O2 -Wall -Wextra -Werror /work/ambient/resolved_probe.c "
            "-o /work/out/resolved-caps/probe && /work/out/resolved-caps/probe")
     log = subprocess.check_output(
-        ["docker", "run", "--rm", "--network", "none", "--sysctl",
+        ["docker", "run", "--rm", "--network", "none", "--cap-add", "SYS_ADMIN", "--sysctl",
          "net.ipv4.ip_unprivileged_port_start=1024", "-v", f"{ABI}:/work",
          IMAGE, "sh", "-c", cmd], text=True, timeout=40)
     (OUT / "linux-reference.log").write_text(log)

@@ -2,6 +2,8 @@
 #include <errno.h>
 #include <grp.h>
 #include <linux/capability.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +14,7 @@
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s: %s\n", #x, strerror(errno)); return 1; } } while (0)
 
+static const unsigned admin = 1U << CAP_SYS_ADMIN;
 static const unsigned expected = (1U << CAP_SETPCAP) | (1U << CAP_NET_BIND_SERVICE) | (1U << CAP_NET_RAW);
 static struct __user_cap_header_struct header = {_LINUX_CAPABILITY_VERSION_3, 0};
 static struct __user_cap_data_struct data[2];
@@ -58,6 +61,10 @@ int main(int argc, char **argv)
             CHECK(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_IS_SET, caps[i], 0, 0) == 1);
         }
         CHECK(network_authority(1) == 0);
+        CHECK(prctl(PR_CAPBSET_READ, CAP_SYS_ADMIN, 0, 0, 0) == 0);
+        struct sock_filter allow[] = { BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW) };
+        struct sock_fprog program = {.len = 1, .filter = allow};
+        CHECK(syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &program) == -1 && errno == EACCES);
         memset(data, 0, sizeof(data));
         CHECK(syscall(SYS_capset, &header, data) == 0);
         CHECK(network_authority(0) == 0);
@@ -65,7 +72,7 @@ int main(int argc, char **argv)
         perror("exec after capability drop");
         return 1;
     }
-    CHECK((data[0].permitted & expected) == expected);
+    CHECK((data[0].permitted & (expected | admin)) == (expected | admin));
     CHECK(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_NET_BIND_SERVICE, 0, 0) == -1 && errno == EPERM);
     CHECK(prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) == 0);
     data[0].inheritable = expected;
@@ -76,6 +83,14 @@ int main(int argc, char **argv)
     CHECK(prctl(PR_GET_SECUREBITS, 0, 0, 0, 0) == 16);
     CHECK(setresuid(65534, 65534, 65534) == 0);
     memset(data, 0, sizeof(data));
+    data[0] = (struct __user_cap_data_struct){expected | admin, expected | admin, expected | admin};
+    CHECK(syscall(SYS_capset, &header, data) == 0);
+    CHECK(prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 0);
+    struct sock_filter allow[] = { BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW) };
+    struct sock_fprog program = {.len = 1, .filter = allow};
+    CHECK(syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &program) == 0);
+    CHECK(prctl(PR_GET_SECCOMP, 0, 0, 0, 0) == SECCOMP_MODE_FILTER);
+    CHECK(prctl(PR_CAPBSET_DROP, CAP_SYS_ADMIN, 0, 0, 0) == 0);
     data[0] = (struct __user_cap_data_struct){expected, expected, expected};
     CHECK(syscall(SYS_capset, &header, data) == 0);
     for (unsigned i = 0; i < sizeof(caps) / sizeof(caps[0]); i++) {

@@ -12,6 +12,7 @@ def overlay(root,edits):
 #define CRF_RDXNU_NO_ROOT_OVERRIDE 0x02000000
 #define RDXNU_CAP_NET_BIND_SERVICE (1U << 10)
 #define RDXNU_CAP_NET_RAW          (1U << 13)
+#define RDXNU_CAP_SYS_ADMIN        (1U << 21)
 #define RDXNU_CAP_NATIVE_SET (0x1c1U | RDXNU_CAP_NET_BIND_SERVICE | RDXNU_CAP_NET_RAW)''')
  s=replace_once(s,'\tstruct au_session cr_audit;             /* user auditing data */',
   '''\tstruct au_session cr_audit;             /* user auditing data */
@@ -19,6 +20,7 @@ def overlay(root,edits):
 	struct rd_linux_cred_caps {
 		uint32_t effective, permitted, inheritable, ambient, denied;
 		uint32_t explicit_sets;
+		uint64_t admin_domain;
 	} cr_rd_linux_caps;
 #endif''')
  edits[path]=(before,s.encode())

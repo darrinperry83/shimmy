@@ -12,6 +12,8 @@ int rd_linux_cap_drop_bound(proc_t,unsigned);
 void rd_linux_cap_on_exec(proc_t,bool,bool);
 void rd_linux_cap_status(kauth_cred_t,unsigned *,unsigned *,unsigned *,unsigned *,unsigned *);
 bool rd_linux_cap_authorize(kauth_cred_t,unsigned);
+unsigned rd_linux_cap_supported(kauth_cred_t);
+bool rd_linux_cap_admin(proc_t);
 bool rd_linux_cap_customized(kauth_cred_t);
 
 static bool rd_linux_cap_root_identity(kauth_cred_t cred)
@@ -111,6 +113,7 @@ static int64_t rd_linux_caps(proc_t p,arm_saved_state_t *state,bool setting)
  kauth_cred_t cred=kauth_cred_proc_ref(target);
  bool root_identity=rd_linux_cap_root_identity(cred);
  unsigned flags=posix_cred_get(cred)->cr_flags;
+ unsigned supported=rd_linux_cap_supported(cred);
  unsigned bounding;
  struct rd_linux_cap_word current[2]={};
  rd_linux_cap_status(cred,&current[0].effective,&current[0].permitted,&bounding,&current[0].inheritable,NULL);
@@ -120,7 +123,7 @@ static int64_t rd_linux_caps(proc_t p,arm_saved_state_t *state,bool setting)
  if(!memcmp(words,current,size))return 0;
  uint32_t requested=words[0].effective|words[0].permitted|words[0].inheritable;
  uint32_t high=(words[1].effective|words[1].permitted|words[1].inheritable)&0x1ffU;
- if(high||(requested&~RDXNU_CAP_NATIVE_SET))return root_identity?-95:-1;
+ if(high||(requested&~supported))return root_identity?-95:-1;
  if(!requested&&!root_identity&&!(flags&CRF_RDXNU_ID_RESTRICTED)&&!current[0].permitted&&!current[0].inheritable)return 0;
  int error=rd_linux_cap_restrict(p,words[0].effective,words[0].permitted,words[0].inheritable);
  return error?-rd_linux_errno(error):0;

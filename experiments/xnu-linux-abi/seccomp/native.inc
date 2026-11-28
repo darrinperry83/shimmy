@@ -59,7 +59,8 @@ rd_seccomp_install(proc_t p, uint64_t flags, user_addr_t address)
     if (!count || count > RD_SC_MAX_INSNS) return -22;
     /* The Linux ABI checks the user descriptor before install privilege.
      * Libseccomp relies on EFAULT from a NULL pointer when probing flags. */
-    if (!(os_atomic_load(&p->p_ladvflag, acquire) & P_RDXNU_NO_NEW_PRIVS)) return -13;
+    if (!(os_atomic_load(&p->p_ladvflag, acquire) & P_RDXNU_NO_NEW_PRIVS) &&
+        !rd_linux_cap_admin(p)) return -13;
     if (flags & RD_SC_FLAG_TSYNC) {
         proc_lock(p);
         struct uthread *first = TAILQ_FIRST(&p->p_uthlist);
