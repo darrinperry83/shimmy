@@ -42,9 +42,10 @@ def sources():
             raise ValueError(f"{name}: unexpected revision {actual}")
 
 
-def extract_kdk():
-    spec = CONFIG["kdk"]
-    image = OUT / spec["filename"]
+def extract_kdk(spec=None, artifacts=OUT):
+    spec = CONFIG["kdk"] if spec is None else spec
+    artifacts.mkdir(parents=True, exist_ok=True)
+    image = artifacts / spec["filename"]
     if not image.exists():
         run("curl", "-fL", "--retry", "3", "--connect-timeout", "30",
             spec["url"], "-o", image)
@@ -52,12 +53,12 @@ def extract_kdk():
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     if digest != spec["sha256"]:
         raise ValueError("KDK digest mismatch; refusing extraction")
-    expanded = OUT / "kdk-expanded"
-    receipt = OUT / "kdk-extraction.json"
+    expanded = artifacts / "kdk-expanded"
+    receipt = artifacts / "kdk-extraction.json"
     if not receipt.exists():
         if expanded.exists():
             raise ValueError("incomplete KDK extraction exists; inspect before retrying")
-        mount = OUT / "kdk-volume"
+        mount = artifacts / "kdk-volume"
         mount.mkdir(exist_ok=True)
         run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image)
         try:
@@ -73,7 +74,7 @@ def extract_kdk():
             run("hdiutil", "detach", mount)
     elif json.loads(receipt.read_text())["dmg_sha256"] != digest:
         raise ValueError("KDK receipt does not match image")
-    root = OUT / "KDK_26.5.1_25F80.kdk"
+    root = artifacts / spec.get("bundle", "KDK_26.5.1_25F80.kdk")
     complete = root / ".rdxnu-payloads-merged"
     if not complete.exists():
         for name in ("KDK.pkg", "KDK_SDK.pkg"):
