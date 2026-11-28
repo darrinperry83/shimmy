@@ -24,13 +24,15 @@ old-kernel fallback. F_SEAL_SEAL, SHRINK, GROW, WRITE and FUTURE_WRITE apply to
 byte operations. A descriptor created without ALLOW_SEALING starts sealed
 against adding more seals. Unknown seal bits return EINVAL.
 
-Memory mappings are unsupported in this first version, including native mmap
-on an inherited descriptor. Writable-map lifetime accounting is needed before
-F_SEAL_WRITE can safely coexist with mapping support. Proc-fd reopen returns
-EPERM and unsupported native fcntl/ioctl commands are rejected to prevent an
-alias from escaping the seal object. This is a deliberately bounded byte-I/O
-contract; it does not claim the complete memfd ABI, executable memfds, proc-fd
-reopen, huge pages or mapped-file sealing.
+Private and shared data mappings use the native vnode pager. The seal mutex
+serializes mapping admission with adding seals, and native UBC accounting
+blocks F_SEAL_WRITE while the vnode can still have writable shared mappings.
+UBC can retain that indication until the last mapping is gone. If the native
+pager fails to report a writable mapping, F_SEAL_WRITE remains unavailable on
+that file. Both write seals reject new writable shared maps and remove the
+maximum write protection from new read-only shared maps. F_SEAL_FUTURE_WRITE
+keeps already admitted mappings usable. Executable memory mappings and
+proc-fd reopen remain unsupported.
 
 `verify.py --linux-reference` builds the identical raw AArch64 ELF and runs it
 in the pinned Linux container. `diagnose_vm.py` requires a live matching kernel
@@ -44,11 +46,11 @@ seals effective through native byte-I/O entry points without changing vnode,
 fileglob, driver, scheduler or VM structure layouts. No generic mount reporting
 entry is added for the anonymous backing mount.
 
-`verify.py --linux-reference` builds one raw AArch64 ELF and checks it against
-Linux. A separate native-only constraints ELF requires mapping attempts to fail
-explicitly. `diagnose_vm.py` requires a fresh compiled-source audit and matching
-live kernel UUID before deploying either fixture. A Linux comparison pass alone
-does not qualify the XNU implementation or full systemd boot.
+The shared fixture checks mapped writes across fork and descriptor reads,
+F_SEAL_WRITE rejection while writable maps exist, and a successful seal after
+unmapping. It also checks that `mprotect` cannot add write access to a sealed
+shared map, and that writes to a private map leave the file unchanged. The
+native-only fixture checks that executable mappings are rejected.
 
 The existing shim contract and tests were reviewed in `src/syscalls_ext.c`
 (`do_memfd_create`), `src/syscalls.c` (seals and ftruncate), and

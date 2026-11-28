@@ -26,8 +26,7 @@ int memfd_main(void)
  CHECK(fdflags==1&&(status&~0x20000L)==2);
  CHECK(S(25,fd,1034,0,0,0,0)==0);
 #ifdef RD_MEMFD_CONSTRAINTS
- CHECK(S(222,0,16384,3,1,fd,0)==-95);
- CHECK(S(222,0,16384,1,2,fd,0)==-95);
+ CHECK(S(222,0,16384,5,1,fd,0)==-95);
  CHECK(S(25,fd,4,0x402,0,0,0)==0);
  CHECK(S(68,fd,"x",1,0,0,0)==-95);
  CHECK(S(25,fd,4,2,0,0,0)==0);
@@ -58,6 +57,29 @@ int memfd_main(void)
  fd=S(279,"future",2,0,0,0,0);CHECK(fd>=0);
  CHECK(S(64,fd,"ok",2,0,0,0)==2&&S(25,fd,1033,16,0,0,0)==0&&S(25,fd,1034,0,0,0,0)==16);
  CHECK(S(64,fd,"!",1,0,0,0)==-1&&S(46,fd,4,0,0,0,0)==0&&S(57,fd,0,0,0,0,0)==0);
+ fd=S(279,"shared",3,0,0,0,0);CHECK(fd>=0&&S(46,fd,16384,0,0,0,0)==0);
+ long mapping=S(222,0,16384,3,1,fd,0);CHECK(mapping>0);
+ volatile char *shared=(volatile char *)mapping;
+ *shared='A';
+ CHECK(S(67,fd,b,1,0,0,0)==1&&b[0]=='A');
+ child=S(220,17,0,0,0,0,0);CHECK(child>=0);
+ if(!child){*shared='B';S(94,0,0,0,0,0,0);return 203;}
+ CHECK(S(260,child,&child_status,0,0,0,0)==child&&child_status==0&&*shared=='B');
+ CHECK(S(25,fd,1033,8,0,0,0)==-16&&S(25,fd,1034,0,0,0,0)==0);
+ CHECK(S(25,fd,1033,16,0,0,0)==0);
+ *shared='C';
+ CHECK(S(67,fd,b,1,0,0,0)==1&&b[0]=='C');
+ CHECK(S(222,0,16384,3,1,fd,0)==-1);
+ CHECK(S(215,mapping,16384,0,0,0,0)==0);
+ CHECK(S(25,fd,1033,8,0,0,0)==0);
+ long readonly=S(222,0,16384,1,1,fd,0);
+ CHECK(readonly>0&&*(volatile char *)readonly=='C');
+ CHECK(S(226,readonly,16384,3,0,0,0)==-13);
+ CHECK(S(215,readonly,16384,0,0,0,0)==0);
+ long private=S(222,0,16384,3,2,fd,0);CHECK(private>0);
+ *(volatile char *)private='D';
+ CHECK(S(67,fd,b,1,0,0,0)==1&&b[0]=='C');
+ CHECK(S(215,private,16384,0,0,0,0)==0&&S(57,fd,0,0,0,0,0)==0);
  static const char pass[]="LINUX_MEMFD_SERIALIZATION_PASS\n";CHECK(S(64,1,pass,sizeof(pass)-1,0,0,0)==sizeof(pass)-1);return 0;
 }
 __asm__(".text\n.global _start\n_start:\nbl memfd_main\nmov x8,#94\nsvc #0\nb .\n");

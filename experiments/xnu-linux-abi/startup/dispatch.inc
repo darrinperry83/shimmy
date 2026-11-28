@@ -237,13 +237,15 @@ static int64_t rd_linux_sigaction(struct proc *p, uint64_t number, user_addr_t a
 
 /* Reuse the shim's clock-number/error contract; XNU owns the boot epoch.
  * MONOTONIC uses native awake uptime; BOOTTIME includes native sleep time.
- * Linux-specific NTP discipline and CPU clock IDs are not qualified here.
+ * Process and thread CPU clocks use scheduler accounting.
  */
 #include <kern/clock.h>
+#include <kern/recount.h>
 #include <mach/mach_time.h>
 static int64_t rd_linux_clock(uint64_t nr, int32_t clock_id, user_addr_t address)
 {
-    if (clock_id!=0 && clock_id!=1 && clock_id!=4 && clock_id!=7) return -22;
+    bool cpu=clock_id==2||clock_id==3;
+    if (!cpu && clock_id!=0 && clock_id!=1 && clock_id!=4 && clock_id!=7) return -22;
     struct { int64_t sec, nsec; } result={0,0};
     if (nr==114) {
         if (!address) return 0; /* clock_getres permits a null output. */
@@ -257,8 +259,13 @@ static int64_t rd_linux_clock(uint64_t nr, int32_t clock_id, user_addr_t address
         clock_get_calendar_nanotime(&secs,&nsecs);
         result.sec=secs;result.nsec=nsecs;
     } else {
-        uint64_t ns;
-        absolutetime_to_nanoseconds(clock_id==7 ? mach_continuous_time() : mach_absolute_time(),&ns);
+        uint64_t ticks,ns;
+        if(clock_id==2){
+            struct recount_times_mach times=recount_task_times(current_task());
+            ticks=times.rtm_user+times.rtm_system;
+        }else if(clock_id==3)ticks=thread_get_runtime_self();
+        else ticks=clock_id==7?mach_continuous_time():mach_absolute_time();
+        absolutetime_to_nanoseconds(ticks,&ns);
         result.sec=ns/1000000000ULL;result.nsec=ns%1000000000ULL;
     }
     return copyout(&result,address,sizeof(result)) ? -14 : 0;

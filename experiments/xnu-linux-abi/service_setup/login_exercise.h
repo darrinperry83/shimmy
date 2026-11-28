@@ -1,11 +1,11 @@
 /* Native acceptance fixture for original systemd -> agetty -> login -> bash.
- * Require commands executed in two distinct systemd-owned root shells. */
+ * Require two distinct root shells and an original system bus connection. */
 #include <sys/proc.h>
 #include <libproc.h>
 static char rd_login_tail[32768];static size_t rd_login_used;
-static unsigned rd_login_sent;static bool rd_login_seen[2];static pid_t rd_login_pid[2];
+static unsigned rd_login_sent;static bool rd_login_seen[2],rd_login_bus_seen;static pid_t rd_login_pid[2];
 static bool rd_login_stop_requested;
-static bool rd_login_pass(void){return rd_login_seen[0]&&rd_login_seen[1];}
+static bool rd_login_pass(void){return rd_login_seen[0]&&rd_login_seen[1]&&rd_login_bus_seen;}
 static void rd_login_observe(const char *bytes,size_t count)
 {
  if(count>=sizeof(rd_login_tail))return;
@@ -20,6 +20,7 @@ static void rd_login_observe(const char *bytes,size_t count)
   char marker[64];snprintf(marker,sizeof(marker),"RDXNU_SYSTEMD_LOGIN_%u",i+1);
   if(strstr(rd_login_tail,marker))rd_login_seen[i]=true;
  }
+ if(strstr(rd_login_tail,"RDXNU_SYSTEMD_BUS_REPLY"))rd_login_bus_seen=true;
 }
 static int rd_login_progress(int master)
 {
@@ -48,8 +49,14 @@ static int rd_login_progress(int master)
   if(length>(int)sizeof(suffix)-1&&!strcmp(path+strlen(path)-(sizeof(suffix)-1),suffix)){shell=table[i].kp_proc.p_pid;break;}
  }
  free(table);if(!shell)return 0;
- char command[256];int count=snprintf(command,sizeof(command),
-  "test -o monitor && test \"$(/usr/bin/id -u)\" = 0 && printf '%%s%%s\\n' RDXNU_SYSTEMD_ LOGIN_%u; exit\n",rd_login_sent+1);
+ const char *check_bus=rd_login_sent?
+  "/usr/bin/busctl --system --timeout=3s --no-pager list >/dev/null && "
+  "/usr/bin/busctl --system --timeout=3s call org.freedesktop.DBus /org/freedesktop/DBus "
+  "org.freedesktop.DBus GetId >/dev/null && /usr/bin/systemctl --quiet is-active dbus.service && "
+  "printf '%s%s\\n' RDXNU_SYSTEMD_ BUS_REPLY; ":"";
+ char command[512];int count=snprintf(command,sizeof(command),
+  "%stest -o monitor && test \"$(/usr/bin/id -u)\" = 0 && "
+  "printf '%%s%%s\\n' RDXNU_SYSTEMD_ LOGIN_%u; exit\n",check_bus,rd_login_sent+1);
  if(count<0||count>=(int)sizeof(command)||write(master,command,(size_t)count)!=count)return -1;
  rd_login_pid[rd_login_sent++]=shell;return 0;
 }

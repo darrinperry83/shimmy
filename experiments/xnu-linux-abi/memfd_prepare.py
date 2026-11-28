@@ -25,7 +25,34 @@ def overlay(root,edits):
     s=replace_once(s,'\terror = VNOP_WRITE(vp, uio, ioflag, ctx);','\terror = rd_linux_memfd_vwrite(fp,vp,uio,ioflag,ctx);')
     edits[path]=(before,s.encode())
     path,before,s=read('bsd/kern/kern_mman.c')
-    s=replace_once(s,'\t\tfpref = 1;\n\t\tswitch (FILEGLOB_DTYPE(fp->fp_glob)) {','\t\tfpref = 1;\n        extern bool rd_linux_memfd_fileglob(struct fileglob *);\n        if(rd_linux_memfd_fileglob(fp->fp_glob)){error=ENOTSUP;goto bad;}\n\t\tswitch (FILEGLOB_DTYPE(fp->fp_glob)) {')
+    s=replace_once(s,'int\nmmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)\n{',
+      '''bool rd_linux_memfd_fileglob(struct fileglob *);
+int rd_linux_memfd_map_begin(struct fileglob *,bool,int,int *);
+void rd_linux_memfd_map_end(struct fileglob *,vnode_t,bool);
+
+int
+mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
+{''')
+    s=replace_once(s,'\tint                     fpref = 0;',
+      '\tint                     fpref = 0;\n    bool rd_memfd_locked=false;')
+    s=replace_once(s,'\nmap_file_retry:',
+      '''
+        if(rd_linux_memfd_fileglob(fp->fp_glob)){
+            error=rd_linux_memfd_map_begin(fp->fp_glob,(flags&MAP_SHARED)!=0,prot,&maxprot);
+            if(error){vnode_put(vp);goto bad;}
+            rd_memfd_locked=true;
+        }
+map_file_retry:''')
+    s=replace_once(s,'\n\tif (!mapanon) {\n\t\t(void)vnode_put(vp);',
+      '''\n    if(rd_memfd_locked){
+        rd_linux_memfd_map_end(fp->fp_glob,vp,result==KERN_SUCCESS&&
+            (flags&MAP_SHARED)&&(maxprot&VM_PROT_WRITE));
+        rd_memfd_locked=false;
+    }
+\tif (!mapanon) {
+\t\t(void)vnode_put(vp);''')
+    s=replace_once(s,'\n\tif (fpref) {\n\t\tfp_drop(p, fd, fp, 0);',
+      '\n    if(rd_memfd_locked)rd_linux_memfd_map_end(fp->fp_glob,vp,false);\n\tif (fpref) {\n\t\tfp_drop(p, fd, fp, 0);')
     edits[path]=(before,s.encode())
     path,before,s=read('bsd/kern/kern_descrip.c')
     anchor='\tSYS_FCNTL_DECLARE_VFS_CONTEXT(context);\n\n\tis64bit = proc_is64bit(p);'

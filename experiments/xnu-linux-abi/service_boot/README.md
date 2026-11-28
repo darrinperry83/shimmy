@@ -382,3 +382,16 @@ reached its start limit and both `busctl` requests failed. The service
 journal and kernel error ring are under
 `out/checkpoints/92f5793f-3ab0-3eba-809c-08c2277786d4`. All 49 VM
 qualification groups passed under `out/qualification/1795853086572489000`.
+
+On 3A5FC394, the original Arch D-Bus unit stayed active. XNU supplied
+process and thread CPU clocks and native shared memfd mappings for the
+journal. `busctl --system list` showed systemd as PID 1 and the active
+broker launcher. `GetId` returned a bus ID before and after requesting
+`org.freedesktop.locale1`. The locale service activation reached systemd,
+which failed with 218/CAPABILITIES before execing localed. Logind and
+udevd also remained failed. The bus reply, activation result and console
+log are in `out/checkpoints/3a5fc394-e08b-377e-819e-d578b5010405`.
+All 49 VM qualification groups passed under
+`out/qualification/1795853737948320000`. The original systemd login
+fixture now also requires a successful system-bus name listing and ID
+reply after getty starts its second shell.

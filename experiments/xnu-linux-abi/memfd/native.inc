@@ -4,13 +4,14 @@
  * Dup/fork share native fileglobs and the per-object seal mutex. */
 #include <sys/filio.h>
 #include <sys/random.h>
+#include <sys/ubc.h>
 LCK_GRP_DECLARE(rd_memfd_group,"rdxnu-memfd");
 LCK_MTX_DECLARE(rd_memfd_mount_lock,&rd_memfd_group);
 static vnode_t rd_memfd_root;
 static int rd_memfd_mount_error;
 static uint64_t rd_memfd_live;
 SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_memfd_live,CTLFLAG_RD,&rd_memfd_live,"Live Linux anonymous file descriptions");
-struct rd_memfd {struct fileops ops;lck_mtx_t lock;uint32_t seals;};
+struct rd_memfd {struct fileops ops;lck_mtx_t lock;uint32_t seals;bool untracked_write_map;};
 static int rd_memfd_close(struct fileglob *fg,vfs_context_t ctx)
 {
     struct rd_memfd *m=__DECONST(struct rd_memfd *,fg->fg_ops);
@@ -29,8 +30,36 @@ bool rd_linux_memfd_fcntl_allowed(struct fileglob *fg,int cmd)
     if(!rd_linux_memfd_fileglob(fg))return true;
     return cmd==F_DUPFD||cmd==F_DUPFD_CLOEXEC||cmd==F_GETFD||cmd==F_SETFD||cmd==F_GETFL||cmd==F_SETFL;
 }
-/* No writable mapping is acknowledged until its VM lifetime can participate
- * in F_SEAL_WRITE. Reject even native mappings of an inherited descriptor. */
+static bool rd_memfd_has_writable_map(vnode_t vp)
+{
+    vnode_lock_spin(vp);
+    bool mapped=ubc_is_mapped_writable(vp);
+    vnode_unlock(vp);
+    return mapped;
+}
+
+int rd_linux_memfd_map_begin(struct fileglob *fg,bool shared,int prot,int *maxprot)
+{
+    struct rd_memfd *m=__DECONST(struct rd_memfd *,fg->fg_ops);
+    if(prot&VM_PROT_EXECUTE)return ENOTSUP;
+    lck_mtx_lock(&m->lock);
+    if(shared&&(m->seals&(8|16))){
+        if(prot&VM_PROT_WRITE){lck_mtx_unlock(&m->lock);return EPERM;}
+        *maxprot&=~VM_PROT_WRITE;
+    }
+    *maxprot&=~VM_PROT_EXECUTE;
+    return 0;
+}
+
+void rd_linux_memfd_map_end(struct fileglob *fg,vnode_t vp,bool writable)
+{
+    struct rd_memfd *m=__DECONST(struct rd_memfd *,fg->fg_ops);
+    /* Refuse a future write seal if a pager accepted a writable mapping
+     * without reporting its lifetime through native UBC accounting. */
+    if(writable&&!rd_memfd_has_writable_map(vp))m->untracked_write_map=true;
+    lck_mtx_unlock(&m->lock);
+}
+
 int rd_linux_memfd_vwrite(struct fileproc *fp,vnode_t vp,struct uio *uio,int flags,vfs_context_t ctx)
 {
     if(!rd_linux_memfd_fileglob(fp->fp_glob))return VNOP_WRITE(vp,uio,flags,ctx);
@@ -68,6 +97,8 @@ int rd_linux_memfd_seals(proc_t p,int fd,int cmd,uint32_t seals,int32_t *result)
     if(cmd==1034)*result=(int32_t)m->seals;
     else if(seals&~31U)error=EINVAL;
     else if(!(fp->fp_glob->fg_flag&FWRITE)||(m->seals&1))error=EPERM;
+    else if((seals&8)&&!(m->seals&8)&&(m->untracked_write_map||
+        rd_memfd_has_writable_map(fp_get_data(fp))))error=EBUSY;
     else{m->seals|=seals;*result=0;}
     lck_mtx_unlock(&m->lock);fp_drop(p,fd,fp,0);return error;
 }

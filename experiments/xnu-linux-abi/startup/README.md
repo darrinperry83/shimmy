@@ -101,9 +101,14 @@ rebasing clocks to the launch of a compatibility process. Resolution is derived
 from the native timebase. Invalid IDs precede pointer errors; getres permits a
 null output, while invalid output addresses return EFAULT.
 
+PROCESS_CPUTIME_ID (2) and THREAD_CPUTIME_ID (3) report the current task's
+and current thread's native scheduler accounting. The fixture requires
+both CPU-time clocks to advance as it runs. Candidate 3A5FC394 passed the
+fixture and the original Arch D-Bus broker started successfully.
+
 MONOTONIC and MONOTONIC_RAW currently use the same native awake counter, following
 the shim's mapping. Distinct Linux NTP frequency discipline, suspend/resume
-qualification, CPU-clock accounting, coarse clocks, and alarm clocks remain
+qualification, CPU clocks for other processes, coarse clocks, and alarm clocks remain
 outside this gate. The fixture checks normalized values, nondecreasing uptime,
 boottime ordering, resolution, pointer errors, and TLS preservation across calls.
 A systemd version pass does not establish complete Linux clock semantics.
