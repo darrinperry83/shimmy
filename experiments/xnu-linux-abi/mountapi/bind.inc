@@ -1,0 +1,183 @@
+/* A private mount endpoint. A native mount by filesystem name cannot supply
+ * the kernel-resolved source vnode that this endpoint requires. */
+#include <miscfs/bindfs/bindfs.h>
+#include <bindfs.h>
+
+extern const struct vnodeopv_desc rd_bind_opv;
+static vfstable_t rd_bind_table;
+
+static const unsigned rd_bind_inherited_flags =
+    MNT_RDONLY | MNT_NOSUID | MNT_NODEV | MNT_NOEXEC | MNT_NOATIME | MNT_STRICTATIME;
+
+static int
+rd_bind_mount(mount_t mp, vnode_t source, user_addr_t data, vfs_context_t ctx)
+{
+    if (mp->mnt_flag & MNT_UPDATE)
+        return ENOTSUP;
+    proc_t p = vfs_context_proc(ctx);
+    int error = rd_linux_mount_authorize(p);
+    if (error)
+        return error;
+    if (!source || data)
+        return EINVAL;
+    mount_t lower = vnode_mount(source);
+    if (rd_mount_owner(lower) != rd_linux_domain_id(p))
+        return EPERM;
+    if (!vnode_isvroot(source) || strcmp(lower->mnt_vfsstat.f_fstypename, "tmpfs"))
+        return ENOTSUP;
+
+    vnode_t root;
+    error = bind_nodeget(mp, source, NULLVP, &root, NULL, 1);
+    if (error)
+        return error;
+    error = vnode_ref(root);
+    if (error)
+        vnode_recycle(root);
+    vnode_put(root);
+    if (error)
+        return error;
+    vfs_setfsprivate(mp, root);
+    vfs_getnewfsid(mp);
+    mp->mnt_flag |= MNT_DONTBROWSE | MNT_LOCAL | (lower->mnt_flag & rd_bind_inherited_flags);
+    return 0;
+}
+
+static int
+rd_bind_root(mount_t mp, vnode_t *result, __unused vfs_context_t ctx)
+{
+    vnode_t root = vfs_fsprivate(mp);
+    int error = vnode_getwithref(root);
+    if (!error)
+        *result = root;
+    return error;
+}
+
+static int
+rd_bind_unmount(mount_t mp, int flags, __unused vfs_context_t ctx)
+{
+    vnode_t root = vfs_fsprivate(mp);
+    int error = vnode_getalways(root);
+    if (error)
+        return error;
+    error = vflush(mp, root, (flags & MNT_FORCE) ? FORCECLOSE : 0);
+    if (!error && !(flags & MNT_FORCE) && vnode_isinuse(root, 1))
+        error = EBUSY;
+    if (!error) {
+        vnode_rele(root);
+        vnode_recycle(root);
+    }
+    vnode_put(root);
+    if (!error) {
+        vfs_setfsprivate(mp, NULL);
+        (void)vflush(mp, NULLVP, FORCECLOSE);
+    }
+    return error;
+}
+
+static mount_t
+rd_bind_backing_mount(mount_t mp)
+{
+    vnode_t root = vfs_fsprivate(mp);
+    return vnode_mount(BINDVPTOLOWERVP(root));
+}
+
+static dev_t
+rd_bind_device(mount_t mp)
+{
+    return rd_bind_backing_mount(mp)->mnt_vfsstat.f_fsid.val[0];
+}
+
+void
+rd_linux_bind_stat_device(vnode_t vp, dev_t *device)
+{
+    mount_t mp = vnode_mount(vp);
+    if (!strcmp(mp->mnt_vfsstat.f_fstypename, "rdbindfs"))
+        *device = rd_bind_device(mp);
+}
+
+static void
+rd_bind_statfs_identity(mount_t mp, struct statfs64 *stats)
+{
+    if (!strcmp(stats->f_fstypename, "rdbindfs")) {
+        stats->f_fsid = rd_bind_backing_mount(mp)->mnt_vfsstat.f_fsid;
+        strlcpy(stats->f_fstypename, "tmpfs", sizeof(stats->f_fstypename));
+    }
+}
+
+static int
+rd_bind_stat(mount_t mp, struct vfs_attr *attrs, vfs_context_t ctx)
+{
+    return VFS_GETATTR(rd_bind_backing_mount(mp), attrs, ctx);
+}
+
+static int
+rd_bind_sync(mount_t mp, int waitfor, vfs_context_t ctx)
+{
+    mount_t lower = rd_bind_backing_mount(mp);
+    int error = vfs_busy(lower, LK_NOWAIT);
+    if (!error) {
+        error = VFS_SYNC(lower, waitfor, ctx);
+        vfs_unbusy(lower);
+    }
+    return error;
+}
+
+int
+rd_linux_bind_private(proc_t p, user_addr_t path)
+{
+    int error = rd_linux_mount_authorize(p);
+    if (error)
+        return error;
+    struct nameidata nd;
+    NDINIT(&nd, LOOKUP, OP_MOUNT, FOLLOW | AUDITVNPATH1, UIO_USERSPACE64,
+        path, vfs_context_current());
+    error = namei(&nd);
+    if (error)
+        return error;
+    vnode_t root = nd.ni_vp;
+    mount_t mp = vnode_mount(root);
+    if (rd_mount_owner(mp) != rd_linux_domain_id(p))
+        error = EPERM;
+    else if (!vnode_isvroot(root) || strcmp(mp->mnt_vfsstat.f_fstypename, "rdbindfs"))
+        error = ENOTSUP;
+    /* A cloned mount is already private. No peer group exists to leave. */
+    nameidone(&nd);
+    vnode_put(root);
+    return error;
+}
+
+static struct vfsops rd_bind_vfs_ops = {
+    .vfs_mount = rd_bind_mount,
+    .vfs_unmount = rd_bind_unmount,
+    .vfs_root = rd_bind_root,
+    .vfs_getattr = rd_bind_stat,
+    .vfs_sync = rd_bind_sync,
+};
+
+static int
+rd_bind_register(void)
+{
+    static const struct vnodeopv_desc *opvs[] = {&rd_bind_opv};
+    lck_mtx_lock(&rd_rt_register_lock);
+    int error = 0;
+#if !BINDFS
+    static bool cache_ready;
+    if (!cache_ready) {
+        error = bindfs_init(NULL);
+        if (error)
+            error = ENOMEM;
+        else
+            cache_ready = true;
+    }
+#endif
+    if (!error && !rd_bind_table) {
+        struct vfs_fsentry entry = {
+            .vfe_vfsops = &rd_bind_vfs_ops, .vfe_vopcnt = 1, .vfe_opvdescs = opvs,
+            .vfe_flags = VFS_TBLTHREADSAFE | VFS_TBLNOTYPENUM | VFS_TBL64BITREADY,
+        };
+        strlcpy(entry.vfe_fsname, "rdbindfs", sizeof(entry.vfe_fsname));
+        error = vfs_fsadd(&entry, &rd_bind_table);
+    }
+    lck_mtx_unlock(&rd_rt_register_lock);
+    return error;
+}

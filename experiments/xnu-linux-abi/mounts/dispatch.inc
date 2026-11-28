@@ -6,6 +6,7 @@ int rd_linux_terminal_ioctl(struct proc *,int,uint32_t,user_addr_t);
 void rd_linux_mount_error(struct proc *,uint64_t,int64_t);
 int rd_linux_getdents(struct proc *,int,user_addr_t,size_t,user_ssize_t *);
 int rd_linux_mount_authorize(struct proc *);
+int rd_linux_bind_private(proc_t,user_addr_t);
 int rd_linux_sysinfo(struct proc *,user_addr_t);
 int rd_linux_sethostname(proc_t,user_addr_t,int);
 int rd_linux_mount_pts(struct proc *,user_addr_t,user_addr_t,uint64_t);
@@ -96,6 +97,7 @@ static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *s
     if(nr==39){int e=rd_linux_unmount_tmpfs(p,a0,a1);return e?-rd_linux_errno(e):0;}
     int e=rd_linux_mount_authorize(p);if(e)return -rd_linux_errno(e);
     uint64_t flags=get_saved_state_reg(state,3);
+    if(flags==(1ULL<<18)){e=rd_linux_bind_private(p,a1);return e?-rd_linux_errno(e):0;}
     if(flags&32){e=rd_linux_remount(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}
     char source[MAXPATHLEN];size_t length=0;
     if(a0&&(e=copyinstr(a0,source,sizeof(source),&length)))return -rd_linux_errno(e);

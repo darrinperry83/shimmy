@@ -1,0 +1,237 @@
+/* Vnodes for a Linux-domain clone of an owned tmpfs root. The native
+ * bindfs cache keeps each attachment's vnode identity separate while the
+ * backing tmpfs supplies file data, attributes, and directory entries. */
+#include <security/mac_framework.h>
+#include <sys/file.h>
+
+vop_t *rd_bind_vnode_ops;
+
+static int
+rd_bind_lookup(struct vnop_lookup_args *args)
+{
+    vnode_t directory = args->a_dvp;
+    struct componentname *name = args->a_cnp;
+    if (name->cn_flags & ISDOTDOT ||
+        (name->cn_namelen == 1 && name->cn_nameptr[0] == '.'))
+        return bind_lookup(args);
+
+    vnode_t lower = BINDVPTOLOWERVP(directory), child = NULLVP;
+    int error = vnode_getwithref(lower);
+    if (error)
+        return error;
+    error = vnode_authorize(lower, NULLVP, KAUTH_VNODE_SEARCH, args->a_context);
+#if CONFIG_MACF
+    if (!error)
+        error = mac_vnode_check_lookup(args->a_context, lower, name);
+#endif
+    if (!error)
+        error = VNOP_LOOKUP(lower, &child, name, args->a_context);
+    if (!error) {
+        enum vtype type = vnode_vtype(child);
+        if (type != VDIR && type != VREG && type != VLNK)
+            error = ENOTSUP;
+        else
+            error = bind_nodeget(vnode_mount(directory), child, directory,
+                args->a_vpp, name, 0);
+    }
+    if (child)
+        vnode_put(child);
+    vnode_put(lower);
+    return error;
+}
+
+static int
+rd_bind_getattr(struct vnop_getattr_args *args)
+{
+    vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
+    int error = vnode_getwithref(lower);
+    if (!error) {
+        error = VNOP_GETATTR(lower, args->a_vap, args->a_context);
+        vnode_put(lower);
+    }
+    return error;
+}
+
+static int
+rd_bind_readdir(struct vnop_readdir_args *args)
+{
+    vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
+    int error = vnode_getwithref(lower);
+    if (!error) {
+        error = VNOP_READDIR(lower, args->a_uio, args->a_flags,
+            args->a_eofflag, args->a_numdirent, args->a_context);
+        vnode_put(lower);
+    }
+    return error;
+}
+
+static int
+rd_bind_change_directory(vnode_t directory, vnode_t child,
+    struct componentname *name, struct vnode_attr *attr, vnode_t *result,
+    vfs_context_t ctx, bool is_directory)
+{
+    vnode_t lower = BINDVPTOLOWERVP(directory);
+    int error = vnode_getwithref(lower);
+    if (error)
+        return error;
+    vnode_t entry = child ? BINDVPTOLOWERVP(child) : NULLVP;
+    if (entry && (error = vnode_getwithref(entry))) {
+        vnode_put(lower);
+        return error;
+    }
+    if (vfs_isrdonly(vnode_mount(directory)) || vfs_isrdonly(vnode_mount(lower)))
+        error = EROFS;
+    if (!error) {
+        kauth_action_t action = entry ? KAUTH_VNODE_DELETE_CHILD :
+            is_directory ? KAUTH_VNODE_ADD_SUBDIRECTORY : KAUTH_VNODE_ADD_FILE;
+        error = vnode_authorize(lower, NULLVP, action, ctx);
+    }
+    if (!error && entry)
+        error = vnode_authorize(entry, lower, KAUTH_VNODE_DELETE, ctx);
+#if CONFIG_MACF
+    if (!error)
+        error = entry ? mac_vnode_check_unlink(ctx, lower, entry, name) :
+            mac_vnode_check_create(ctx, lower, name, attr);
+#endif
+    if (!error && entry)
+        error = is_directory ? VNOP_RMDIR(lower, entry, name, ctx) :
+            VNOP_REMOVE(lower, entry, name, 0, ctx);
+    else if (!error) {
+        error = is_directory ? VNOP_MKDIR(lower, &entry, name, attr, ctx) :
+            VNOP_CREATE(lower, &entry, name, attr, ctx);
+        if (!error)
+            error = bind_nodeget(vnode_mount(directory), entry, directory,
+                result, name, 0);
+    }
+    if (entry)
+        vnode_put(entry);
+    vnode_put(lower);
+    return error;
+}
+
+static int
+rd_bind_create(struct vnop_create_args *args)
+{
+    if (args->a_vap->va_type != VREG)
+        return ENOTSUP;
+    return rd_bind_change_directory(args->a_dvp, NULLVP, args->a_cnp,
+        args->a_vap, args->a_vpp, args->a_context, false);
+}
+
+static int
+rd_bind_mkdir(struct vnop_mkdir_args *args)
+{
+    return rd_bind_change_directory(args->a_dvp, NULLVP, args->a_cnp,
+        args->a_vap, args->a_vpp, args->a_context, true);
+}
+
+static int
+rd_bind_remove(struct vnop_remove_args *args)
+{
+    if (args->a_flags)
+        return ENOTSUP;
+    return rd_bind_change_directory(args->a_dvp, args->a_vp, args->a_cnp,
+        NULL, NULL, args->a_context, false);
+}
+
+static int
+rd_bind_rmdir(struct vnop_rmdir_args *args)
+{
+    return rd_bind_change_directory(args->a_dvp, args->a_vp, args->a_cnp,
+        NULL, NULL, args->a_context, true);
+}
+
+static int
+rd_bind_open(struct vnop_open_args *args)
+{
+    vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
+    int error = vnode_getwithref(lower);
+    if (error)
+        return error;
+    if ((args->a_mode & FWRITE) && (vfs_isrdonly(vnode_mount(args->a_vp)) ||
+        vfs_isrdonly(vnode_mount(lower))))
+        error = EROFS;
+#if CONFIG_MACF
+    if (!error)
+        error = mac_vnode_check_open(args->a_context, lower, args->a_mode);
+#endif
+    if (!error)
+        error = VNOP_OPEN(lower, args->a_mode, args->a_context);
+    vnode_put(lower);
+    return error;
+}
+
+static int
+rd_bind_setattr(struct vnop_setattr_args *args)
+{
+    struct vnode_attr *attr = args->a_vap;
+    if (attr->va_active != VNODE_ATTR_va_data_size)
+        return ENOTSUP;
+    vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
+    int error = vnode_getwithref(lower);
+    if (error)
+        return error;
+    if (vfs_isrdonly(vnode_mount(args->a_vp)))
+        error = EROFS;
+#if CONFIG_MACF
+    if (!error)
+        error = mac_vnode_check_truncate(args->a_context,
+            vfs_context_ucred(args->a_context), lower);
+#endif
+    if (!error)
+        error = vnode_setattr(lower, attr, args->a_context);
+    vnode_put(lower);
+    return error;
+}
+
+static int
+rd_bind_mmap_check(__unused struct vnop_mmap_check_args *args)
+{
+    /* A second pager would lose coherence with mappings of the source. */
+    return ENODEV;
+}
+
+static int
+rd_bind_write(struct vnop_write_args *args)
+{
+    vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
+    int error = vnode_getwithref(lower);
+    if (error)
+        return error;
+    if (vfs_isrdonly(vnode_mount(args->a_vp)) || vfs_isrdonly(vnode_mount(lower)))
+        error = EROFS;
+#if CONFIG_MACF
+    if (!error)
+        error = mac_vnode_check_write(args->a_context,
+            vfs_context_ucred(args->a_context), lower);
+#endif
+    if (!error)
+        error = VNOP_WRITE(lower, args->a_uio, args->a_ioflag, args->a_context);
+    vnode_put(lower);
+    return error;
+}
+
+static const struct vnodeopv_entry_desc rd_bind_entries[] = {
+    {&vnop_default_desc, (vop_t)bindfs_default},
+    {&vnop_lookup_desc, (vop_t)rd_bind_lookup},
+    {&vnop_getattr_desc, (vop_t)rd_bind_getattr},
+    {&vnop_readdir_desc, (vop_t)rd_bind_readdir},
+    {&vnop_create_desc, (vop_t)rd_bind_create},
+    {&vnop_mkdir_desc, (vop_t)rd_bind_mkdir},
+    {&vnop_remove_desc, (vop_t)rd_bind_remove},
+    {&vnop_rmdir_desc, (vop_t)rd_bind_rmdir},
+    {&vnop_open_desc, (vop_t)rd_bind_open},
+    {&vnop_setattr_desc, (vop_t)rd_bind_setattr},
+    {&vnop_mmap_check_desc, (vop_t)rd_bind_mmap_check},
+    {&vnop_close_desc, (vop_t)bindfs_close},
+    {&vnop_read_desc, (vop_t)bindfs_read},
+    {&vnop_write_desc, (vop_t)rd_bind_write},
+    {&vnop_readlink_desc, (vop_t)bindfs_readlink},
+    {&vnop_fsync_desc, (vop_t)bindfs_fsync},
+    {&vnop_pathconf_desc, (vop_t)bindfs_pathconf},
+    {&vnop_inactive_desc, (vop_t)bind_inactive},
+    {&vnop_reclaim_desc, (vop_t)bind_reclaim},
+    {NULL, NULL},
+};
+
+const struct vnodeopv_desc rd_bind_opv = {&rd_bind_vnode_ops, rd_bind_entries};

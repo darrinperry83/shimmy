@@ -14,7 +14,7 @@ def overlay(root, edits):
     text = replace_once(text, 'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
         (HERE/'mountapi/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     text = replace_once(text, '    else if(nr==158||nr==159)',
-        '    else if(nr==429||nr==430||nr==431||nr==432||nr==442)value=rd_linux_mountapi_dispatch(p,state,nr);\n    else if(nr==158||nr==159)')
+        '    else if(nr==428||nr==429||nr==430||nr==431||nr==432||nr==442)value=rd_linux_mountapi_dispatch(p,state,nr);\n    else if(nr==158||nr==159)')
     edits[path] = before, text.encode()
     path, before, text = read('bsd/sys/file_internal.h')
     text = replace_once(text, 'DTYPE_RDXNU_PIDFD = 17', 'DTYPE_RDXNU_PIDFD = 17,\n\tDTYPE_RDXNU_FSOPEN = 18')
@@ -52,7 +52,43 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
     ):
         body = replace_once(body, old, new)
     text = text[:start]+body+text[end:]
-    edits[path] = before, (text+'\n'+(HERE/'mountapi/native.inc').read_text()).encode()
+    text = replace_once(text, '#include "rdxnu_linux_statfs.h"',
+        '#include "rdxnu_linux_statfs.h"\nstatic void rd_bind_statfs_identity(mount_t, struct statfs64 *);')
+    for stats in ('sfsp', '&sfs'):
+        original = (f'error = (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)'
+                    f'?rd_linux_statfs_copyout({stats},uap->buf):copyout(')
+        # Each statfs entry point holds an iocount on a vnode of this mount.
+        text = replace_once(text, original,
+            f'if (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)\n'
+            f'        rd_bind_statfs_identity(mp, {stats});\n    '+original)
+    edits[path] = before, (text+'\n'+(HERE/'mountapi/bind.inc').read_text()+'\n'+
+                          (HERE/'mountapi/native.inc').read_text()).encode()
+    # Keep Apple's public bindfs registration at its stock configuration.
+    # The Linux-only backend needs the vnode helpers on macOS as well.
+    path, before, text = read('bsd/conf/files')
+    for source in ('bind_subr.c', 'bind_vnops.c'):
+        text = replace_once(text, f'bsd/miscfs/bindfs/{source:18}optional bindfs',
+            f'bsd/miscfs/bindfs/{source:18}standard')
+    edits[path] = before, text.encode()
+    path, before, text = read('bsd/miscfs/bindfs/bind_subr.c')
+    text = replace_once(text, 'int\nbind_getnewvnode(', 'extern vop_t *rd_bind_vnode_ops;\n\nint\nbind_getnewvnode(')
+    text = replace_once(text, '\tvnfs_param.vnfs_vops       = bindfs_vnodeop_p;',
+        '\tbool rd_bind = !strcmp(vfs_statfs(mp)->f_fstypename, "rdbindfs");\n'
+        '\tvnfs_param.vnfs_vops       = rd_bind ? rd_bind_vnode_ops : bindfs_vnodeop_p;')
+    text = replace_once(text, '\tvnfs_param.vnfs_flags      = VNFS_ADDFSREF;',
+        '\tvnfs_param.vnfs_flags      = VNFS_ADDFSREF | (rd_bind ? VNFS_CANTCACHE : 0);')
+    edits[path] = before, text.encode()
+    path, before, text = read('bsd/miscfs/bindfs/bind_vnops.c')
+    edits[path] = before, (text+'\n'+(HERE/'mountapi/bind-vnodes.inc').read_text()).encode()
+    path, before, text = read('bsd/vfs/vfs_vnops.c')
+    text = replace_once(text, 'int\nvn_stat_noauth(',
+        'void rd_linux_bind_stat_device(vnode_t, dev_t *);\nint\nvn_stat_noauth(')
+    text = replace_once(text, '\t\tsb64->st_dev = va.va_fsid;',
+        '\t\tsb64->st_dev = va.va_fsid;\n'
+        '\t\tproc_t rd_proc = vfs_context_proc(ctx);\n'
+        '\t\tif (rd_proc && (os_atomic_load(&rd_proc->p_ladvflag, relaxed) & P_RDXNU_LINUX))\n'
+        '\t\t\trd_linux_bind_stat_device(vp, &sb64->st_dev);')
+    edits[path] = before, text.encode()
     path, before, text = read('bsd/vfs/vfs_lookup.c')
     text = replace_once(text, 'int rd_linux_procfd_resolve(',
                         'bool rd_linux_mount_detached(proc_t,mount_t);\nint rd_linux_procfd_resolve(')

@@ -50,12 +50,20 @@ than being acknowledged. In particular, `noswap`, `ramfs` and NOSYMFOLLOW are
 unavailable: the Apple driver has not established those guarantees. Systemd
 has explicit fallback probes for these cases.
 
-This is not the entire Linux mount API. Open-tree cloning, fspick,
-mount_setattr, arbitrary attached-tree moves, mount namespaces and BENEATH
-replacement remain unavailable.
+`open_tree(OPEN_TREE_CLONE)` can clone an owned tmpfs root, including the
+installer's `/run`. It creates a detached native attachment backed by the
+source tmpfs. `move_mount` publishes it with a distinct mount ID and the same
+filesystem device and inode numbers. Regular-file data, sizes, and directory
+entries come from the source. A clone inherits the source's mount restrictions.
+`MS_PRIVATE` is already the attachment's propagation mode.
+
+This implementation covers nonrecursive clones of owned tmpfs roots and
+ordinary reads, writes, creation, truncation and removal within them. Namespace
+propagation groups, other backing filesystems, subtree clones, renames and
+memory mappings through the alias remain outside this batch.
 
 The service-login extension implements `umount2(MNT_DETACH)` for an owned leaf
-tmpfs, including the no-follow flag. It disconnects native publication and
+tmpfs or tmpfs clone, including the no-follow flag. It disconnects native publication and
 global enumeration, preserves old open files/cwd, and permits a replacement at
 the same target. Deferred cleanup never disconnects the replacement. Guest
 mount/move/unmount commands share a topology mutex; ordinary I/O does not.

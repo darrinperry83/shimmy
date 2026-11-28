@@ -8,7 +8,7 @@ static uint64_t rd_fs_live,rd_fs_detached,rd_fs_cleanup_pending;
 SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_fscontexts_live,CTLFLAG_RD,&rd_fs_live,"Live mount API contexts");
 SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_detached_mounts,CTLFLAG_RD,&rd_fs_detached,"Unpublished mount API filesystems");
 SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_mount_cleanup_pending,CTLFLAG_RD,&rd_fs_cleanup_pending,"Detached filesystems awaiting native unmount");
-enum rd_fs_kind {RD_FS_TMPFS,RD_FS_PROC,RD_FS_SYS,RD_FS_DEV,RD_FS_PTS};
+enum rd_fs_kind {RD_FS_TMPFS,RD_FS_PROC,RD_FS_SYS,RD_FS_DEV,RD_FS_PTS,RD_FS_BIND};
 static const struct {
     const char *linux,*native;
 } rd_fs_types[]={
@@ -17,6 +17,7 @@ static const struct {
     [RD_FS_SYS]={"sysfs","rdsysfs"},
     [RD_FS_DEV]={"devtmpfs","rddevfs"},
     [RD_FS_PTS]={"devpts","rddevpts"},
+    [RD_FS_BIND]={NULL,"rdbindfs"},
 };
 struct rd_fscontext {
     os_refcnt_t refs;lck_mtx_t lock;struct rd_linux_domain *domain;
@@ -87,7 +88,7 @@ int rd_linux_fsopen(proc_t p,user_addr_t name,uint64_t flags,int32_t *result)
      * driver has not established a guarantee that it will never swap. */
     unsigned kind=0;
     for(;kind<sizeof(rd_fs_types)/sizeof(rd_fs_types[0]);kind++)
-        if(!strcmp(type,rd_fs_types[kind].linux))break;
+        if(rd_fs_types[kind].linux&&!strcmp(type,rd_fs_types[kind].linux))break;
     if(kind==sizeof(rd_fs_types)/sizeof(rd_fs_types[0]))return ENODEV;
     struct rd_fscontext *fs=rd_fs_allocate(p);if(!fs)return ENOMEM;
     fs->kind=(enum rd_fs_kind)kind;
@@ -100,12 +101,13 @@ int rd_linux_fsopen(proc_t p,user_addr_t name,uint64_t flags,int32_t *result)
     fp->fp_glob->fg_ops=&rd_fs_ops;fp_set_data(fp,fs);if(flags&1)fp->fp_flags|=FP_CLOEXEC;
     rd_fs_publish_fd(p,fp,fd);*result=fd;return 0;
 }
-static int rd_fs_create(proc_t p,struct rd_fscontext *fs)
+static int rd_fs_create(proc_t p,struct rd_fscontext *fs,vnode_t source)
 {
     vfs_context_t ctx=vfs_context_current();
     int error=0;
     if(fs->kind==RD_FS_PROC||fs->kind==RD_FS_SYS)error=rd_rt_register(fs->kind==RD_FS_SYS);
     else if(fs->kind==RD_FS_DEV||fs->kind==RD_FS_PTS)error=rd_dev_register(fs->kind==RD_FS_PTS);
+    else if(fs->kind==RD_FS_BIND)error=rd_bind_register();
     if(error)return error;
 
     const char *native=rd_fs_types[fs->kind].native;
@@ -118,11 +120,12 @@ static int rd_fs_create(proc_t p,struct rd_fscontext *fs)
     mount_t mp=NULL;vnode_t anchor=NULLVP,root=NULLVP;bool mounted=false;
     if(!error)error=vfs_rootmountalloc(native,native,&mp);
     if(!error){
+        mp->mnt_mount_id=os_atomic_inc_orig(&mount_unique_id,relaxed);
         mp->mnt_flag&=~(MNT_RDONLY|MNT_ROOTFS);mp->mnt_vfsstat.f_owner=kauth_cred_getuid(vfs_context_ucred(ctx));mp->mnt_vfsstat.f_mntonname[0]=0;
         lck_rw_lock_shared(&rootvnode_rw_lock);anchor=rootvnode;
         error=anchor?vnode_getwithref(anchor):ENOENT;lck_rw_unlock_shared(&rootvnode_rw_lock);
         if(!error){error=vnode_ref(anchor);vnode_put(anchor);if(error)anchor=NULLVP;}else anchor=NULLVP;
-        if(!error){mp->mnt_vnodecovered=anchor;error=VFS_MOUNT(mp,NULLVP,scratch,ctx);mounted=!error;}
+        if(!error){mp->mnt_vnodecovered=anchor;error=VFS_MOUNT(mp,source,scratch,ctx);mounted=!error;}
         if(!error)error=VFS_ROOT(mp,&root,ctx);
         if(!error&&(fs->kind==RD_FS_TMPFS||fs->kind==RD_FS_DEV)){
             error=VNOP_SETATTR(root,&fs->attributes,ctx);
@@ -170,7 +173,7 @@ int rd_linux_fsconfig(proc_t p,int fd,uint64_t cmd,user_addr_t key,user_addr_t v
     if(aux||cmd>7)error=EINVAL;
     else if(cmd==6||cmd==7){
         if(key||value)error=EINVAL;
-        else if(cmd==6){if(fs->mp)error=EBUSY;else error=rd_fs_create(p,fs);}
+        else if(cmd==6){if(fs->mp)error=EBUSY;else error=rd_fs_create(p,fs,NULLVP);}
         else if(!fs->mount_fd)error=EBUSY;
         else error=rd_fs_update(fs,fs->pending_ro?(fs->flags|MNT_RDONLY):(fs->flags&~MNT_RDONLY));
     }else if(cmd==0||cmd==1){
@@ -204,6 +207,62 @@ int rd_linux_fsconfig(proc_t p,int fd,uint64_t cmd,user_addr_t key,user_addr_t v
     }else error=ENOTSUP;
     lck_mtx_unlock(&fs->lock);fp_drop(p,fd,fp,0);return error;
 }
+static int
+rd_fs_tree_fd(proc_t p,struct rd_fscontext *fs,bool cloexec,int32_t *result)
+{
+    int error=0;
+    struct rd_path_link *link=NULL;struct fileproc *mfp;int mfd;
+    if(!error){link=kalloc_type(struct rd_path_link,Z_WAITOK|Z_ZERO);if(!link)error=ENOMEM;}
+    if(!error)error=vnode_ref(fs->root);
+    if(!error){error=falloc_withinit(p,current_cached_proc_cred(p),vfs_context_current(),&mfp,&mfd,NULL,NULL);if(error)vnode_rele(fs->root);}
+    if(!error){
+        os_ref_retain(&fs->refs);link->ops=rd_path_ops;link->owner=fs;link->release=rd_fs_release;
+        mfp->fp_glob->fg_ops=&link->ops;mfp->fp_glob->fg_flag=O_DIRECTORY;fp_set_data(mfp,fs->root);
+        if(cloexec)mfp->fp_flags|=FP_CLOEXEC;
+        fs->mount_fd=true;fs->pending_ro=!!(fs->flags&MNT_RDONLY);rd_fs_publish_fd(p,mfp,mfd);*result=mfd;
+    }else if(link)kfree_type(struct rd_path_link,link);
+    return error;
+}
+
+int
+rd_linux_open_tree(proc_t p, int fd, user_addr_t path, uint64_t flags,
+    int32_t *result)
+{
+    const unsigned clone=1, cloexec=0x80000, nofollow=0x100, noautomount=0x800;
+    if (flags & ~(clone | cloexec | nofollow | noautomount))
+        return ENOTSUP;
+    if (!(flags & clone))
+        return rd_linux_opath(p, fd, path,
+            (flags & cloexec) | ((flags & nofollow) ? 0x8000 : 0), result);
+
+    int error = rd_linux_mount_authorize(p);
+    if (error)
+        return error;
+    struct nameidata nd;
+    vfs_context_t ctx = vfs_context_current();
+    NDINIT(&nd, LOOKUP, OP_MOUNT, (flags & nofollow ? NOFOLLOW : FOLLOW) |
+        AUDITVNPATH1, UIO_USERSPACE64, path, ctx);
+    error = nameiat(&nd, fd);
+    if (error)
+        return error;
+    vnode_t source = nd.ni_vp;
+    nameidone(&nd);
+    struct rd_fscontext *fs = rd_fs_allocate(p);
+    if (!fs) {
+        vnode_put(source);
+        return ENOMEM;
+    }
+    fs->kind = RD_FS_BIND;
+    error = rd_fs_create(p, fs, source);
+    vnode_put(source);
+    if (!error) {
+        fs->flags = fs->mp->mnt_flag & rd_bind_inherited_flags;
+        error = rd_fs_tree_fd(p, fs, flags & cloexec, result);
+    }
+    rd_fs_release(fs);
+    return error;
+}
+
 int rd_linux_fsmount(proc_t p,int fd,uint64_t flags,uint64_t attributes,int32_t *result)
 {
     if(flags&~1ULL||attributes&~0x3fULL||(attributes&0x30)==0x30)return EINVAL;
@@ -214,16 +273,7 @@ int rd_linux_fsmount(proc_t p,int fd,uint64_t flags,uint64_t attributes,int32_t 
     if(attributes&4)native|=MNT_NODEV;if(attributes&8)native|=MNT_NOEXEC;
     if(attributes&0x10)native|=MNT_NOATIME;if(attributes&0x20)native|=MNT_STRICTATIME;
     if(!error)error=rd_fs_update(fs,native);
-    struct rd_path_link *link=NULL;struct fileproc *mfp;int mfd;
-    if(!error){link=kalloc_type(struct rd_path_link,Z_WAITOK|Z_ZERO);if(!link)error=ENOMEM;}
-    if(!error)error=vnode_ref(fs->root);
-    if(!error){error=falloc_withinit(p,current_cached_proc_cred(p),vfs_context_current(),&mfp,&mfd,NULL,NULL);if(error)vnode_rele(fs->root);}
-    if(!error){
-        os_ref_retain(&fs->refs);link->ops=rd_path_ops;link->owner=fs;link->release=rd_fs_release;
-        mfp->fp_glob->fg_ops=&link->ops;mfp->fp_glob->fg_flag=O_DIRECTORY;fp_set_data(mfp,fs->root);
-        if(flags&1)mfp->fp_flags|=FP_CLOEXEC;
-        fs->mount_fd=true;fs->pending_ro=!!(native&MNT_RDONLY);rd_fs_publish_fd(p,mfp,mfd);*result=mfd;
-    }else if(link)kfree_type(struct rd_path_link,link);
+    if(!error)error=rd_fs_tree_fd(p,fs,flags&1,result);
     lck_mtx_unlock(&fs->lock);fp_drop(p,fd,fp,0);return error;
 }
 static int
@@ -255,14 +305,15 @@ rd_linux_mount_setattr(proc_t p,int fd,user_addr_t path,uint64_t flags,
     if(empty)return EINVAL;
     error=copyin(address,&attr,sizeof(attr));
     if(error)return error;
-    if(attr.userns||attr.propagation||(attr.set&~0x3fULL)||(attr.clear&~0x7fULL))return ENOTSUP;
+    if(attr.userns||(attr.propagation&&attr.propagation!=(1ULL<<18))||(attr.set&~0x3fULL)||(attr.clear&~0x7fULL))return ENOTSUP;
     if((attr.set&0x30)==0x30 || ((attr.set&0x30) && (attr.clear&0x70)!=0x70) ||
         ((attr.clear&0x70) && (attr.clear&0x70)!=0x70))return EINVAL;
     error=rd_linux_mount_authorize(p);if(error)return error;
     struct fileproc *fp;struct rd_fscontext *fs;
     error=rd_fs_lookup_mount(p,fd,&fp,&fs);if(error)return error;
     lck_mtx_lock(&fs->lock);
-    if(fs->attached)error=ENOTSUP;
+    if(fs->kind==RD_FS_BIND&&(attr.set||attr.clear))error=ENOTSUP;
+    else if(fs->attached&&(attr.set||attr.clear))error=ENOTSUP;
     else{
         static const int native_flags[]={MNT_RDONLY,MNT_NOSUID,MNT_NODEV,MNT_NOEXEC,
             MNT_NOATIME,MNT_STRICTATIME};
@@ -319,12 +370,13 @@ int rd_linux_move_mount(proc_t p,int fromfd,user_addr_t from,int tofd,user_addr_
     }
     lck_mtx_unlock(&fs->lock);fp_drop(p,fromfd,fp,0);return error;
 }
-/* Detach a leaf tmpfs from the namespace without revoking native open-file
+/* Detach a leaf runtime mount from the namespace without revoking native open-file
  * or cwd references. Its eventual destruction uses the same non-forced
  * native unmount path as anonymous mount descriptors. */
 static int rd_linux_detach_leaf(proc_t p,mount_t mp)
 {
-    if(strcmp(mp->mnt_vfsstat.f_fstypename,"tmpfs"))return ENOTSUP;
+    const char *type=mp->mnt_vfsstat.f_fstypename;
+    if(strcmp(type,"tmpfs")&&strcmp(type,"rdbindfs"))return ENOTSUP;
     struct rd_fscontext *owner=rd_fs_allocate(p);if(!owner)return ENOMEM;
     int error=0;mount_lock(mp);
     if(mp->mnt_lflag&(MNT_LUNMOUNT|MNT_LMOUNT|MNT_LDEAD))error=EBUSY;

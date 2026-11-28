@@ -84,6 +84,7 @@ static int rd_mount_escape(const char *source,char *out,size_t capacity)
     }
     out[used]=0;return 0;
 }
+static dev_t rd_bind_device(mount_t);
 static int rd_mount_report_one(mount_t mp,void *argument)
 {
     struct rd_mount_report *r=argument;proc_t p=vfs_context_proc(r->ctx);
@@ -108,10 +109,12 @@ static int rd_mount_report_one(mount_t mp,void *argument)
         flags&MNT_NOEXEC?",noexec":"",flags&MNT_NOATIME?",noatime":"",
         flags&MNT_STRICTATIME?",strictatime":"");
     const char *type=mp->mnt_vfsstat.f_fstypename;
+    bool bind=!strcmp(type,"rdbindfs");
+    if(bind)type="tmpfs";
     if(!strcmp(type,"rdprocfs"))type="proc";else if(!strcmp(type,"rdsysfs"))type="sysfs";else if(!strcmp(type,"rddevfs"))type="devtmpfs";else if(!strcmp(type,"rddevpts"))type="devpts";else if(!strcmp(type,"rdcgroup"))type="cgroup2";
     uint64_t id=vfs_mount_id(mp)+1,parent=id;
     if(mp->mnt_vnodecovered)parent=vfs_mount_id(vnode_mount(mp->mnt_vnodecovered))+1;
-    dev_t device=mp->mnt_vfsstat.f_fsid.val[0];
+    dev_t device=bind?rd_bind_device(mp):mp->mnt_vfsstat.f_fsid.val[0];
     int bytes;
     if(r->info)bytes=snprintf(r->line,MAXPATHLEN*4+512,"%llu %llu %u:%u / %s %s - %s %s %s\n",
         id,parent,(unsigned)major(device),(unsigned)minor(device),r->escaped,options,type,type,flags&MNT_RDONLY?"ro":"rw");
