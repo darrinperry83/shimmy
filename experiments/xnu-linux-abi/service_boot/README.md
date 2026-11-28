@@ -486,3 +486,16 @@ root and nonroot Linux processes. All 49 VM qualification groups passed.
 Four units still fail at boot: resolved, its two sockets, and the coredump
 socket. See `out/qualification/1795862507742970000` and the service health
 and socket acceptance logs in `out/checkpoints/a9c81413-17d1-3c4b-913b-59918e9e6faa`.
+
+Candidate `C31AAD3F` exposes read-only netlink link and address dumps backed
+by XNU's current interface and address tables. The stock Arch `ip -brief
+address` and its JSON form returned the VM's real loopback and attached
+interfaces. The shared Linux/XNU fixture exercises multipart replies, the
+zero-filled attribute buffer used by iproute2, and a non-consuming datagram
+length probe. Blocking Arch TCP reached the Arch Linux ARM HTTPS endpoint.
+Stock curl still failed while fetching `SO_ERROR` after nonblocking connect,
+and name resolution remained unavailable with the default installer setup.
+See `out/checkpoints/c31aad3f-fd7c-36b1-90db-6cde99174bb1` for the live
+service report and the native and Arch connection checks.
+All 49 VM qualification groups passed on this build, and all tracked resource
+counters returned to zero. See `out/qualification/1795863761589362000`.

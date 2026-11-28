@@ -96,11 +96,101 @@ static int inet_probe(void)
     return 0;
 }
 
+struct netlink_address { unsigned short family,pad; unsigned port,groups; };
+struct netlink_header { unsigned length; unsigned short type,flags; unsigned sequence,port; };
+struct route_link { unsigned char family,pad; unsigned short type; unsigned index,flags,change; };
+struct route_addr { unsigned char family,prefix,flags,scope; unsigned index; };
+
+static int route_probe(void)
+{
+    long fd=S(198,16,0x80803,0,0,0,0);
+    CHECK(fd>=0);
+    struct netlink_address local={.family=16}, kernel={.family=16};
+    CHECK(S(200,fd,&local,sizeof(local),0,0,0)==0);
+    unsigned length=sizeof(local);
+    CHECK(S(204,fd,&local,&length,0,0,0)==0&&length==sizeof(local)&&local.family==16&&local.port&&local.groups==0);
+    int protocol=-1;
+    length=sizeof(protocol);
+    CHECK(S(209,fd,1,38,&protocol,&length,0)==0&&protocol==0);
+    long ep=S(20,0x80000,0,0,0,0,0);
+    struct event event={.events=1,.data=42};
+    CHECK(ep>=0&&S(21,ep,1,fd,&event,0,0)==0);
+
+    unsigned loopback=0;
+    for (unsigned sequence=1;sequence<=2;sequence++) {
+        struct netlink_header request={.type=sequence==1?18:22,.flags=0x301,.sequence=sequence};
+        struct route_link link={0};
+        struct route_addr address={.family=2};
+        unsigned char unused_attributes[128]={0};
+        struct iov iov[3]={{&request,sizeof(request)},
+            {sequence==1?(void *)&link:(void *)&address,sequence==1?sizeof(link):sizeof(address)},
+            {unused_attributes,sequence==1?0:sizeof(unused_attributes)}};
+        request.length=sizeof(request)+iov[1].size;
+        struct msg message={.name=&kernel,.namelen=sizeof(kernel),.iov=iov,.count=3};
+        long expected=request.length+iov[2].size;
+        long sent=S(211,fd,&message,0,0,0,0);
+        if(sent!=expected)trace_value(sent);
+        CHECK(sent==expected);
+        int done=0, found=0;
+        for (unsigned packet=0;packet<16&&!done;packet++) {
+            CHECK(S(22,ep,&event,1,2000,0,0)==1&&(event.events&1)&&event.data==42);
+            _Alignas(8) unsigned char data[8192];
+            struct netlink_address source={0};
+            length=sizeof(source);
+            struct iov empty={data,0};
+            struct msg peek={.iov=&empty,.count=1};
+            long pending=S(212,fd,&peek,0x22,0,0,0);
+            CHECK(pending>0&&pending<=(long)sizeof(data)&&(peek.flags&0x20));
+            long size=S(207,fd,data,sizeof(data),0,&source,&length);
+            CHECK(size==pending&&length==sizeof(source)&&source.family==16&&source.port==0&&source.groups==0);
+            for (unsigned offset=0;offset<(unsigned)size;) {
+                CHECK((unsigned)size-offset>=sizeof(struct netlink_header));
+                const struct netlink_header *header=(const void *)(data+offset);
+                CHECK(header->length>=sizeof(*header)&&header->length<=(unsigned)size-offset);
+                CHECK(header->sequence==sequence&&header->port==local.port&&(header->flags&2));
+                const unsigned char *body=data+offset+sizeof(*header);
+                unsigned remaining=header->length-sizeof(*header);
+                if (header->type==3) {
+                    CHECK(remaining>=sizeof(int)&&*(const int *)body==0);
+                    done=1;
+                } else if (sequence==1&&header->type==16) {
+                    CHECK(remaining>=sizeof(struct route_link));
+                    const struct route_link *info=(const void *)body;
+                    if (info->type==772&&(info->flags&8)) {
+                        loopback=info->index;
+                        found=loopback!=0;
+                    }
+                } else if (sequence==2&&header->type==20) {
+                    CHECK(remaining>=sizeof(struct route_addr));
+                    const struct route_addr *info=(const void *)body;
+                    if (info->index==loopback&&info->family==2&&info->prefix==8) {
+                        unsigned attribute=sizeof(*info);
+                        while (remaining-attribute>=4) {
+                            const unsigned short *fields=(const void *)(body+attribute);
+                            CHECK(fields[0]>=4&&fields[0]<=remaining-attribute);
+                            const unsigned char *ip=body+attribute+4;
+                            if (fields[1]==2&&fields[0]==8&&ip[0]==127&&ip[1]==0&&ip[2]==0&&ip[3]==1) found=1;
+                            attribute+=(fields[0]+3U)&~3U;
+                            CHECK(attribute<=remaining);
+                        }
+                    }
+                }
+                offset+=(header->length+3U)&~3U;
+                CHECK(offset<=(unsigned)size);
+            }
+        }
+        CHECK(done&&found);
+    }
+    CHECK(S(57,ep,0,0,0,0,0)==0&&S(57,fd,0,0,0,0,0)==0);
+    return 0;
+}
+
 static int main_probe(void)
 {
  CHECK(pair_probe()==0);
  CHECK(timeout_probe()==0);
  CHECK(inet_probe()==0);
+ CHECK(route_probe()==0);
  unsigned own_uid=(unsigned)S(174,0,0,0,0,0,0),own_gid=(unsigned)S(176,0,0,0,0,0,0);
  struct addr address={1,"/notify"};int on=1;long fd=S(198,1,0x80802,0,0,0,0);CHECK(fd>=0);
  CHECK(S(25,fd,1,0,0,0,0)==1);CHECK((S(25,fd,3,0,0,0,0)&0x800)!=0);

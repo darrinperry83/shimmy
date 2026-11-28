@@ -44,7 +44,7 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
  native=(HERE/'sockets/native.inc').read_text().replace('struct rd_sock_iov {',(HERE/'sockets/stream.inc').read_text()+'\nstruct rd_sock_iov {')
  native=replace_once(native,'static int rd_sock_name(', (HERE/'sockets/inet.inc').read_text()+'\nstatic int rd_sock_name(')
  native=replace_once(native,'static int rd_sock_send(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_send(')
- native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\nint64_t rd_linux_socket_call(')
+ native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+(HERE/'sockets/route_dump.inc').read_text()+'\nint64_t rd_linux_socket_call(')
  edits[p]=(before,(s+'\n'+native).encode())
  p,before,s=read('bsd/kern/uipc_usrreq.c')
  s=replace_once(s,'static int\nuipc_accept(', 'bool rd_linux_socket_domain(struct socket *,uint64_t *);\nstatic struct sockaddr rd_linux_sun_noname={.sa_len=2,.sa_family=AF_UNIX};\nstatic int\nuipc_accept(')
@@ -89,6 +89,29 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
  s=replace_once(s,'int\nunp_externalize(', 'bool rd_linux_socket_recv_cloexec(void);\nint\nunp_externalize(')
  s=replace_once(s,'\t\tfp->fp_glob = rp[i];', '\t\tfp->fp_glob = rp[i];\n\t\tif(rd_linux_socket_recv_cloexec())fp->fp_flags|=FP_CLOEXEC;')
  edits[p]=(before,s.encode())
+ p,before,s=read('bsd/kern/uipc_socket.c')
+ head = ('int\nsoreceive(struct socket *so, struct sockaddr **psa, struct uio *uio,\n'
+         '    struct mbuf **mp0, struct mbuf **controlp, int *flagsp)')
+ s=replace_once(s,head,'''int rd_soreceive_record(struct socket *,struct sockaddr **,struct uio *,
+    struct mbuf **,struct mbuf **,int *,ssize_t *);
+
+int
+soreceive(struct socket *so, struct sockaddr **psa, struct uio *uio,
+    struct mbuf **mp0, struct mbuf **controlp, int *flagsp)
+{
+    return rd_soreceive_record(so,psa,uio,mp0,controlp,flagsp,NULL);
+}
+
+int
+rd_soreceive_record(struct socket *so, struct sockaddr **psa, struct uio *uio,
+    struct mbuf **mp0, struct mbuf **controlp, int *flagsp, ssize_t *record_length)''')
+ start=s.index('int\nrd_soreceive_record(')
+ tail=s[start:]
+ tail=replace_once(tail,'\tmoff = 0;\n\toffset = 0;', '''    /* SB_LOCK pins this record through peeks and delivery to the caller. */
+    if (record_length) *record_length = m ? m_length(m) : 0;
+\tmoff = 0;
+\toffset = 0;''')
+ edits[p]=(before,(s[:start]+tail).encode())
  p,before,s=read('bsd/kern/kern_descrip.c')
  s=replace_once(s,'\tcase DTYPE_NETPOLICY:\n\t\treturn (fg->fg_lflags & FG_CONFINED) == 0;', '\tcase DTYPE_NETPOLICY:\n\tcase DTYPE_RDXNU_PIDFD:\n\t\treturn (fg->fg_lflags & FG_CONFINED) == 0;')
  edits[p]=(before,s.encode())
