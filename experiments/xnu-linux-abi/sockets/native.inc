@@ -22,6 +22,7 @@ enum {
  RD_SO_TIMESTAMP = 29,
  RD_SO_TIMESTAMPNS = 35,
  RD_SO_PEERGROUPS = 59,
+ RD_SCM_ROUTE_GROUP = 0x52444752,
  RD_SCM_PACKET_TIME = 0x52445453, /* Private, native Unix queue metadata. */
 };
 #define RD_SOCK_BUCKETS 256
@@ -294,7 +295,8 @@ static int rd_sock_send_batch(proc_t p,struct socket *so,user_addr_t address,uin
  return *result?0:error;
 }
 
-static int rd_sock_receive_name(struct socket *,struct sockaddr *,user_addr_t,user_addr_t);
+static int rd_sock_receive_name(struct socket *,struct sockaddr *,struct mbuf *,user_addr_t,user_addr_t);
+static bool rd_sock_route_pktinfo(struct socket *);
 int rd_soreceive_record(struct socket *,struct sockaddr **,struct uio *,
     struct mbuf **,struct mbuf **,int *,ssize_t *);
 static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool cloexec,bool full_length,struct rd_sock_msg *msg,user_addr_t length_address,user_addr_t message_address,int64_t *result)
@@ -319,13 +321,13 @@ static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool c
  if(error&&before!=uio_resid(uio)&&(error==ERESTART||error==EINTR||error==EWOULDBLOCK))error=0;
  if(!error){
   *result=size_record?record_length:before-uio_resid(uio);msg->flags=(native_flags&MSG_TRUNC)?0x20:0;msg->controllen=0;
-  if(msg->name&&length_address)error=rd_sock_receive_name(so,from,msg->name,length_address);
+  if(msg->name&&length_address)error=rd_sock_receive_name(so,from,control,msg->name,length_address);
   bool passcred=false;unsigned timestamp=0;
   lck_spin_lock(&rd_sock_lock);
   struct rd_sock *entry=rd_sock_find_locked(so);
   if(entry){passcred=entry->passcred;if(so->so_type==SOCK_DGRAM)timestamp=entry->timestamp;}
   lck_spin_unlock(&rd_sock_lock);
-  if(!error)error=rd_sock_output_controls(p,control,msg,passcred,timestamp,(flags&MSG_PEEK)!=0);
+  if(!error)error=rd_sock_output_controls(p,control,msg,passcred,timestamp,rd_sock_route_pktinfo(so),(flags&MSG_PEEK)!=0);
   if(!error&&message_address&&(copyout(&msg->controllen,message_address+40,8)||copyout(&msg->flags,message_address+48,4)))error=EFAULT;
  }
  if(error)rd_sock_discard_received(p,control,(flags&MSG_PEEK)!=0);

@@ -126,3 +126,17 @@ origin, destination and offender. The same probe runs as root and UID
 payload bytes quoted by the native ICMP packet. This scope covers native
 ICMP delivery and epoll readiness. Linux-local errors and poll error
 readiness remain separate work.
+
+## Route netlink
+
+Native XNU link and address changes feed the Linux route socket multicast
+groups for links, IPv4 addresses, and IPv6 addresses. Linux subscribers receive
+the originating group in `sockaddr_nl` and, when requested, a
+`NETLINK_PKTINFO` control record. Unicast dump replies report group zero.
+The routing callbacks copy event state before returning. A kernel worker
+delivers the records through the existing socket queues.
+
+Run `python3 sockets/route_probe.py` in the test Linux userspace. After it
+prints `RDXNU_ROUTE_SUBSCRIBED`, add and remove the test address
+`192.0.2.78/32` on the disposable guest's native loopback interface. The
+probe checks both notifications, their packet metadata, and membership removal.

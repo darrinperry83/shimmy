@@ -4,7 +4,9 @@
 enum {
  RD_AF_NETLINK=16, RD_NETLINK_ROUTE=0, RD_NETLINK_KOBJECT_UEVENT=15, RD_SOL_NETLINK=270,
  RD_NETLINK_ADD_MEMBERSHIP=1, RD_NETLINK_DROP_MEMBERSHIP=2,
- RD_NETLINK_LIST_MEMBERSHIPS=9, RD_UEVENT_KERNEL_GROUP=1, RD_UEVENT_GROUPS=3,
+ RD_NETLINK_PKTINFO=3, RD_NETLINK_LIST_MEMBERSHIPS=9,
+ RD_ROUTE_LINK_GROUP=1, RD_ROUTE_IPV4_ADDR_GROUP=5, RD_ROUTE_IPV6_ADDR_GROUP=9,
+ RD_ROUTE_GROUPS=(1U<<0)|(1U<<4)|(1U<<8), RD_UEVENT_KERNEL_GROUP=1, RD_UEVENT_GROUPS=3,
  RD_SO_ATTACH_FILTER=26, RD_SO_DETACH_FILTER=27, RD_UEVENT_FILTER_LIMIT=512,
 };
 struct rd_netlink_address {uint16_t family,pad;uint32_t port,groups;};
@@ -18,11 +20,20 @@ struct rd_uevent {
  unsigned filter_count;
  uint32_t port,groups;
  int type,protocol;
+ bool pktinfo;
 };
 static LCK_MTX_DECLARE(rd_uevent_lock,&rd_sock_group);
 static struct rd_uevent *rd_uevents;
 static uint32_t rd_uevent_port=UINT32_MAX;
 static uint64_t rd_uevent_sequence;
+static int rd_route_events_init(void);
+static unsigned rd_route_ports;
+
+static uint32_t
+rd_uevent_supported_groups(const struct rd_uevent *endpoint)
+{
+ return endpoint->protocol==RD_NETLINK_ROUTE?RD_ROUTE_GROUPS:RD_UEVENT_GROUPS;
+}
 
 static void rd_uevent_close(struct rd_uevent *endpoint)
 {
@@ -30,6 +41,7 @@ static void rd_uevent_close(struct rd_uevent *endpoint)
  struct rd_uevent **link=&rd_uevents;
  while(*link!=endpoint)link=&(*link)->next;
  *link=endpoint->next;
+ if(endpoint->protocol==RD_NETLINK_ROUTE)os_atomic_dec(&rd_route_ports,relaxed);
  lck_mtx_unlock(&rd_uevent_lock);
  if(endpoint->filter)kfree_data(endpoint->filter,endpoint->filter_count*sizeof(*endpoint->filter));
  kfree_type(struct rd_uevent,endpoint);
@@ -42,12 +54,17 @@ static int rd_uevent_create(proc_t p,uint32_t type,int protocol,int *result)
  if((type&15)!=2&&(type&15)!=3)return ESOCKTNOSUPPORT;
  uint64_t domain=rd_linux_domain_id(p);
  if(!domain)return EACCES;
+ if(protocol==RD_NETLINK_ROUTE){
+  int error=rd_route_events_init();
+  if(error)return error;
+ }
  struct rd_uevent *endpoint=kalloc_type(struct rd_uevent,Z_WAITOK|Z_ZERO);
  struct fileproc *fp=NULL;struct rd_sock *owner=NULL;int fd=-1;
  int error=rd_sock_prepare(p,1,(type&~15U)|2,0,&fp,&fd,&owner);
  if(error){kfree_type(struct rd_uevent,endpoint);return error;}
  owner->uevent=endpoint;endpoint->owner=owner;endpoint->type=type&15;endpoint->protocol=protocol;
  lck_mtx_lock(&rd_uevent_lock);
+ if(protocol==RD_NETLINK_ROUTE)os_atomic_inc(&rd_route_ports,relaxed);
  endpoint->next=rd_uevents;rd_uevents=endpoint;
  lck_mtx_unlock(&rd_uevent_lock);
  rd_sock_register(owner);
@@ -86,8 +103,7 @@ static int
 rd_uevent_bind_address(proc_t p,struct rd_uevent *endpoint,struct rd_netlink_address *address,bool autobind)
 {
  if(address->family!=RD_AF_NETLINK)return EINVAL;
- if(endpoint->protocol==RD_NETLINK_ROUTE&&address->groups)return ENOTSUP;
- if(address->groups&~RD_UEVENT_GROUPS)return EINVAL;
+ if(address->groups&~rd_uevent_supported_groups(endpoint))return EINVAL;
  int error=0;
  lck_mtx_lock(&rd_uevent_lock);
  if(endpoint->port&&address->port&&address->port!=endpoint->port)error=EINVAL;
@@ -177,15 +193,26 @@ static int rd_uevent_call(proc_t p,struct rd_uevent *endpoint,uint64_t nr,const 
  if(nr==205)return ENOTCONN;
  if(nr==208&&a[1]==1&&(a[2]==RD_SO_ATTACH_FILTER||a[2]==RD_SO_DETACH_FILTER))
   return endpoint->protocol==RD_NETLINK_KOBJECT_UEVENT?rd_uevent_set_filter(endpoint,a[2],a[3],a[4]):ENOPROTOOPT;
+ if(a[1]==RD_SOL_NETLINK&&a[2]==RD_NETLINK_PKTINFO&&endpoint->protocol==RD_NETLINK_ROUTE){
+  if(nr==209)return rd_uevent_copy_option(os_atomic_load(&endpoint->pktinfo,relaxed),a);
+  if(nr==208){
+   uint32_t enabled;
+   if(a[4]<sizeof(enabled))return EINVAL;
+   if(copyin(a[3],&enabled,sizeof(enabled)))return EFAULT;
+   os_atomic_store(&endpoint->pktinfo,enabled!=0,relaxed);
+   return 0;
+  }
+ }
  if(nr==208&&a[1]==RD_SOL_NETLINK&&(a[2]==RD_NETLINK_ADD_MEMBERSHIP||a[2]==RD_NETLINK_DROP_MEMBERSHIP)){
-  if(endpoint->protocol!=RD_NETLINK_KOBJECT_UEVENT)return ENOTSUP;
   uint32_t group;
   if(a[4]<sizeof(group))return EINVAL;
   if(copyin(a[3],&group,sizeof(group)))return EFAULT;
-  if(group<1||group>2)return EINVAL;
+  if(group<1||group>32)return EINVAL;
+  uint32_t bit=1U<<(group-1);
+  if(!(bit&rd_uevent_supported_groups(endpoint)))return ENOTSUP;
   lck_mtx_lock(&rd_uevent_lock);
-  if(a[2]==RD_NETLINK_ADD_MEMBERSHIP)endpoint->groups|=1U<<(group-1);
-  else endpoint->groups&=~(1U<<(group-1));
+  if(a[2]==RD_NETLINK_ADD_MEMBERSHIP)endpoint->groups|=bit;
+  else endpoint->groups&=~bit;
   lck_mtx_unlock(&rd_uevent_lock);
   return 0;
  }
@@ -206,7 +233,16 @@ static int rd_uevent_call(proc_t p,struct rd_uevent *endpoint,uint64_t nr,const 
  return ENOTSUP;
 }
 
-static int rd_sock_receive_name(struct socket *so,struct sockaddr *from,user_addr_t output,user_addr_t size)
+static bool rd_sock_route_pktinfo(struct socket *so)
+{
+ lck_spin_lock(&rd_sock_lock);
+ struct rd_sock *owner=rd_sock_find_locked(so);
+ bool enabled=owner&&owner->uevent&&os_atomic_load(&owner->uevent->pktinfo,relaxed);
+ lck_spin_unlock(&rd_sock_lock);
+ return enabled;
+}
+
+static int rd_sock_receive_name(struct socket *so,struct sockaddr *from,struct mbuf *control,user_addr_t output,user_addr_t size)
 {
  lck_spin_lock(&rd_sock_lock);
  struct rd_sock *owner=rd_sock_find_locked(so);
@@ -214,6 +250,8 @@ static int rd_sock_receive_name(struct socket *so,struct sockaddr *from,user_add
  uint32_t groups=netlink&&owner->uevent->protocol==RD_NETLINK_KOBJECT_UEVENT?RD_UEVENT_KERNEL_GROUP:0;
  lck_spin_unlock(&rd_sock_lock);
  if(!netlink)return rd_sock_name(from,output,size);
+ uint32_t group=rd_sock_route_group(control);
+ if(group)groups=1U<<(group-1);
  const struct rd_netlink_address source={.family=RD_AF_NETLINK,.groups=groups};
  return rd_uevent_copy_address(&source,output,size);
 }

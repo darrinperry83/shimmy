@@ -1,5 +1,6 @@
-/* Read-only rtnetlink dumps from XNU's live ifnet and ifaddr tables.
+/* Native routing snapshots and asynchronous rtnetlink notifications.
  * Related wire contracts also exist in src/netlink_route_snapshot.c. */
+#include <kern/thread_call.h>
 #include <net/if.h>
 #include <net/if_types.h>
 #include <net/kpi_interface.h>
@@ -16,8 +17,9 @@ _Static_assert(sizeof(struct rd_route_header)==16 && sizeof(struct rd_route_link
 enum { RD_ROUTE_REQUEST_MAX=152, RD_ROUTE_RESPONSE_MAX=8192, RD_ROUTE_MULTI=2 };
 struct rd_route_dump {
     uint8_t *bytes;
-    size_t used;
+    size_t used, capacity;
     uint32_t sequence, port;
+    uint16_t flags;
     int error;
 };
 
@@ -26,7 +28,7 @@ rd_route_put(struct rd_route_dump *dump, const void *data, size_t length)
 {
     size_t padded = (length + 3) & ~3UL;
     if (dump->error) return;
-    if (padded > RD_ROUTE_RESPONSE_MAX - dump->used) {
+    if (padded > dump->capacity - dump->used) {
         dump->error = ENOBUFS;
         return;
     }
@@ -47,7 +49,7 @@ rd_route_header(struct rd_route_dump *dump, size_t base, uint16_t message)
 {
     if (dump->error) return;
     struct rd_route_header header = {(uint32_t)(dump->used - base), message,
-        RD_ROUTE_MULTI, dump->sequence, dump->port};
+        dump->flags, dump->sequence, dump->port};
     memcpy(dump->bytes + base, &header, sizeof(header));
 }
 
@@ -60,8 +62,8 @@ rd_route_ifname(ifnet_t interface, char name[IFNAMSIZ])
     return length > 0 && length < IFNAMSIZ ? 0 : ENAMETOOLONG;
 }
 
-static void
-rd_route_link_message(struct rd_route_dump *dump, ifnet_t interface, const char *name)
+static struct rd_route_link
+rd_route_link_info(ifnet_t interface)
 {
     uint16_t flags = ifnet_flags(interface);
     uint16_t type = ifnet_type(interface);
@@ -77,17 +79,23 @@ rd_route_link_message(struct rd_route_dump *dump, ifnet_t interface, const char 
     if (flags & IFF_PROMISC) link.flags|=0x100;
     if (flags & IFF_MULTICAST) link.flags|=0x1000;
 
+    return link;
+}
+
+static void
+rd_route_link_message(struct rd_route_dump *dump, const struct rd_route_link *link,
+    const char *name, uint32_t mtu, ifnet_t interface, uint16_t message)
+{
     size_t base = dump->used;
     rd_route_put(dump,NULL,sizeof(struct rd_route_header));
-    rd_route_put(dump,&link,sizeof(link));
+    rd_route_put(dump,link,sizeof(*link));
     rd_route_attr(dump,3,name,(uint16_t)(strlen(name)+1));
-    uint32_t mtu = ifnet_mtu(interface);
     if (mtu) rd_route_attr(dump,4,&mtu,sizeof(mtu));
-    uint8_t address[32], length=ifnet_addrlen(interface);
+    uint8_t address[32], length=interface?ifnet_addrlen(interface):0;
     if (length && length<=sizeof(address) && !ifnet_lladdr_copy_bytes(interface,address,length)) {
         rd_route_attr(dump,1,address,length);
     }
-    rd_route_header(dump,base,16);
+    rd_route_header(dump,base,message);
 }
 
 static void
@@ -104,25 +112,21 @@ rd_route_address_bytes(struct sockaddr_storage *storage, sa_family_t family, uin
 }
 
 static int
-rd_route_addr_message(struct rd_route_dump *dump, ifnet_t interface, ifaddr_t addr, const char *name)
+rd_route_addr_message(struct rd_route_dump *dump, uint32_t index, uint16_t flags,
+    const char *name, struct sockaddr_storage *local, const struct sockaddr_storage *mask,
+    struct sockaddr_storage *peer, uint16_t message)
 {
-    sa_family_t family = ifaddr_address_family(addr);
-    size_t length = family == AF_INET ? 4 : 16;
-    struct sockaddr_storage local={}, mask={}, peer={};
-    int error=ifaddr_address(addr,(struct sockaddr *)&local,sizeof(local));
-    if (!error) error=ifaddr_netmask(addr,(struct sockaddr *)&mask,sizeof(mask));
-    if (error) return error;
-
+    sa_family_t family=local->ss_family;
+    size_t length=family==AF_INET?4:16;
     uint8_t address[16]={}, netmask[16]={}, destination[16]={};
-    rd_route_address_bytes(&local,family,address);
-    if (family == AF_INET) memcpy(netmask,&((struct sockaddr_in *)&mask)->sin_addr,4);
-    else memcpy(netmask,&((struct sockaddr_in6 *)&mask)->sin6_addr,16);
+    rd_route_address_bytes(local,family,address);
+    if (family == AF_INET) memcpy(netmask,&((const struct sockaddr_in *)mask)->sin_addr,4);
+    else memcpy(netmask,&((const struct sockaddr_in6 *)mask)->sin6_addr,16);
     memcpy(destination,address,length);
-    uint16_t flags=ifnet_flags(interface);
-    if ((flags & IFF_POINTOPOINT) && !ifaddr_dstaddress(addr,(struct sockaddr *)&peer,sizeof(peer)) && peer.ss_family==family) {
-        rd_route_address_bytes(&peer,family,destination);
+    if ((flags & IFF_POINTOPOINT) && peer->ss_family==family) {
+        rd_route_address_bytes(peer,family,destination);
     }
-    struct rd_route_addr info={.family=(uint8_t)rd_sock_linux_family(family),.index=ifnet_index(interface)};
+    struct rd_route_addr info={.family=(uint8_t)rd_sock_linux_family(family),.index=index};
     bool zero=false;
     for (size_t i=0;i<length;i++) for (unsigned bit=0x80;bit;bit>>=1) {
         if (!(netmask[i] & bit)) zero=true;
@@ -145,7 +149,7 @@ rd_route_addr_message(struct rd_route_dump *dump, ifnet_t interface, ifaddr_t ad
     if (family==AF_INET) rd_route_attr(dump,3,name,(uint16_t)(strlen(name)+1));
     uint32_t address_flags=info.flags;
     rd_route_attr(dump,8,&address_flags,sizeof(address_flags));
-    rd_route_header(dump,base,20);
+    rd_route_header(dump,base,message);
     return dump->error;
 }
 
@@ -161,7 +165,8 @@ rd_route_snapshot(struct rd_route_dump *dump, bool links, uint8_t family)
         char name[IFNAMSIZ];
         if ((error=rd_route_ifname(interface,name))) break;
         if (links) {
-            rd_route_link_message(dump,interface,name);
+            struct rd_route_link link=rd_route_link_info(interface);
+            rd_route_link_message(dump,&link,name,ifnet_mtu(interface),interface,16);
             continue;
         }
         ifaddr_t *addresses=NULL;
@@ -171,7 +176,14 @@ rd_route_snapshot(struct rd_route_dump *dump, bool links, uint8_t family)
         for (unsigned j=0;j<address_count;j++) {
             sa_family_t native=ifaddr_address_family(addresses[j]);
             if ((native!=AF_INET && native!=AF_INET6) || (family && family!=rd_sock_linux_family(native))) continue;
-            if ((error=rd_route_addr_message(dump,interface,addresses[j],name))) break;
+            struct sockaddr_storage local={}, mask={}, peer={};
+            error=ifaddr_address(addresses[j],(struct sockaddr *)&local,sizeof(local));
+            if (!error) error=ifaddr_netmask(addresses[j],(struct sockaddr *)&mask,sizeof(mask));
+            if (error) break;
+            (void)ifaddr_dstaddress(addresses[j],(struct sockaddr *)&peer,sizeof(peer));
+            error=rd_route_addr_message(dump,ifnet_index(interface),ifnet_flags(interface),
+                name,&local,&mask,&peer,20);
+            if (error) break;
         }
         ifnet_free_address_list(addresses);
         if (error) break;
@@ -230,6 +242,43 @@ rd_netlink_route_endpoint(struct socket *so)
     return endpoint;
 }
 
+/* The native datagram queue consumes data on both delivery and rejection. */
+static int
+rd_route_queue(struct rd_uevent *endpoint, struct mbuf *data, uint32_t group)
+{
+    struct rd_sock *owner=endpoint->owner;
+    struct socket *so=owner->socket;
+    struct sockaddr source={.sa_len=2,.sa_family=AF_UNIX};
+    socket_lock(so,1);
+    lck_spin_lock(&rd_sock_lock);
+    bool credentials=owner->passcred;
+    lck_spin_unlock(&rd_sock_lock);
+    struct mbuf *control=sbcreatecontrol((caddr_t)&group,sizeof(group),RD_SCM_ROUTE_GROUP,SOL_SOCKET);
+    struct rd_sock_cred root={};
+    bool complete=control!=NULL;
+    if (complete && credentials) {
+        control->m_next=sbcreatecontrol((caddr_t)&root,sizeof(root),SCM_CREDS,SOL_SOCKET);
+        complete=control->m_next!=NULL;
+    }
+    int error=0;
+    if (!complete) {
+        if (control) m_freem(control);
+        m_freem(data);
+        error=ENOBUFS;
+    } else if (sbappendaddr(&so->so_rcv,&source,data,control,&error)) {
+        sorwakeup(so);
+    } else {
+        if (control) m_freem(control);
+        if (!error) error=ENOBUFS;
+    }
+    if (group && error==ENOBUFS) {
+        so->so_error=ENOBUFS;
+        sorwakeup(so);
+    }
+    socket_unlock(so,1);
+    return error;
+}
+
 static int
 rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     const struct rd_sock_msg *msg, uint64_t address_length, int64_t *result)
@@ -256,7 +305,8 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     error=rd_uevent_bind_address(p,endpoint,&local,true);
     if (error) return error;
 
-    struct rd_route_dump dump={.sequence=sequence,.port=local.port};
+    struct rd_route_dump dump={.sequence=sequence,.port=local.port,
+        .capacity=RD_ROUTE_RESPONSE_MAX,.flags=RD_ROUTE_MULTI};
     dump.bytes=kalloc_data(RD_ROUTE_RESPONSE_MAX,Z_WAITOK|Z_ZERO);
     if (!dump.bytes) return ENOMEM;
     error=rd_route_snapshot(&dump,links,family);
@@ -271,25 +321,148 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
         return error;
     }
 
-    struct rd_sock *owner=endpoint->owner;
-    struct socket *so=owner->socket;
-    struct sockaddr source={.sa_len=2,.sa_family=AF_UNIX};
-    socket_lock(so,1);
-    lck_spin_lock(&rd_sock_lock);
-    bool credentials=owner->passcred;
-    lck_spin_unlock(&rd_sock_lock);
-    struct rd_sock_cred root={};
-    struct mbuf *control=credentials?sbcreatecontrol((caddr_t)&root,sizeof(root),SCM_CREDS,SOL_SOCKET):NULL;
-    if (credentials&&!control) {
-        m_freem(data);
-        error=ENOBUFS;
-    } else if (sbappendaddr(&so->so_rcv,&source,data,control,&error)) {
-        sorwakeup(so);
-        *result=length;
-    } else {
-        if (control) m_freem(control);
-        if (!error) error=ENOBUFS;
-    }
-    socket_unlock(so,1);
+    error=rd_route_queue(endpoint,data,0);
+    if (!error) *result=length;
     return error;
+}
+
+/* Routing callbacks can hold XNU network locks. Copy event state into a
+ * bounded queue and leave socket delivery to a kernel worker. */
+struct rd_route_event {
+    struct rd_route_link link;
+    uint32_t mtu, group;
+    uint16_t message, interface_flags;
+    char name[IFNAMSIZ];
+    struct sockaddr_storage local, mask, peer;
+};
+
+static LCK_SPIN_DECLARE(rd_route_event_lock,&rd_sock_group);
+enum { RD_ROUTE_EVENT_LIMIT=64 };
+static struct rd_route_event rd_route_events[RD_ROUTE_EVENT_LIMIT];
+static unsigned rd_route_first, rd_route_count;
+static uint32_t rd_route_overflow;
+static thread_call_t rd_route_worker;
+
+static bool
+rd_route_subscribed(struct rd_uevent *endpoint, uint32_t groups)
+{
+    return endpoint->protocol==RD_NETLINK_ROUTE && (endpoint->groups&groups);
+}
+
+static void
+rd_route_deliver(thread_call_param_t arg0 __unused, thread_call_param_t arg1 __unused)
+{
+    for (;;) {
+        struct rd_route_event event;
+        lck_spin_lock(&rd_route_event_lock);
+        uint32_t overflow=rd_route_overflow;
+        rd_route_overflow=0;
+        bool queued=rd_route_count!=0;
+        if (queued) {
+            event=rd_route_events[rd_route_first];
+            rd_route_first=(rd_route_first+1)%RD_ROUTE_EVENT_LIMIT;
+            rd_route_count--;
+        }
+        lck_spin_unlock(&rd_route_event_lock);
+        if (!queued && !overflow) return;
+
+        uint8_t bytes[256]={};
+        struct rd_route_dump dump={.bytes=bytes,.capacity=sizeof(bytes)};
+        if (queued) {
+            if (event.group==RD_ROUTE_LINK_GROUP) {
+                rd_route_link_message(&dump,&event.link,event.name,event.mtu,NULL,event.message);
+            } else {
+                int error=rd_route_addr_message(&dump,event.link.index,event.interface_flags,
+                    event.name,&event.local,&event.mask,&event.peer,event.message);
+                if (error) dump.used=0;
+            }
+        }
+
+        lck_mtx_lock(&rd_uevent_lock);
+        for (struct rd_uevent *endpoint=rd_uevents;endpoint;endpoint=endpoint->next) {
+            uint32_t lost=overflow;
+            if (queued && dump.used && rd_route_subscribed(endpoint,1U<<(event.group-1))) {
+                struct mbuf *data=m_gethdr(M_DONTWAIT,MT_DATA);
+                if (data && !mbuf_copyback(data,0,dump.used,dump.bytes,MBUF_DONTWAIT)) {
+                    (void)rd_route_queue(endpoint,data,event.group);
+                } else {
+                    if (data) m_freem(data);
+                    lost|=1U<<(event.group-1);
+                }
+            }
+            if (rd_route_subscribed(endpoint,lost)) {
+                struct socket *so=endpoint->owner->socket;
+                socket_lock(so,1);
+                so->so_error=ENOBUFS;
+                sorwakeup(so);
+                socket_unlock(so,1);
+            }
+        }
+        lck_mtx_unlock(&rd_uevent_lock);
+    }
+}
+
+static int
+rd_route_events_init(void)
+{
+    lck_mtx_lock(&rd_uevent_lock);
+    thread_call_t worker=rd_route_worker;
+    if (!worker) {
+        worker=thread_call_allocate_with_options(rd_route_deliver,NULL,
+            THREAD_CALL_PRIORITY_KERNEL,THREAD_CALL_OPTIONS_ONCE);
+        os_atomic_store(&rd_route_worker,worker,release);
+    }
+    lck_mtx_unlock(&rd_uevent_lock);
+    return worker?0:ENOMEM;
+}
+
+bool
+rd_linux_rtnl_watching(void)
+{
+    return os_atomic_load(&rd_route_ports,relaxed)!=0;
+}
+
+static void
+rd_route_post(const struct rd_route_event *event)
+{
+    thread_call_t worker=os_atomic_load(&rd_route_worker,acquire);
+    if (!worker) return;
+    lck_spin_lock(&rd_route_event_lock);
+    if (rd_route_count==RD_ROUTE_EVENT_LIMIT) {
+        rd_route_overflow|=1U<<(event->group-1);
+    } else {
+        unsigned next=(rd_route_first+rd_route_count)%RD_ROUTE_EVENT_LIMIT;
+        rd_route_events[next]=*event;
+        rd_route_count++;
+    }
+    lck_spin_unlock(&rd_route_event_lock);
+    thread_call_enter(worker);
+}
+
+void
+rd_linux_rtnl_link(ifnet_t interface, bool removed)
+{
+    if (!rd_linux_rtnl_watching()) return;
+    struct rd_route_event event={
+        .link=rd_route_link_info(interface),.mtu=ifnet_mtu(interface),
+        .group=RD_ROUTE_LINK_GROUP,.message=removed?17:16,
+    };
+    if (event.link.index && !rd_route_ifname(interface,event.name)) rd_route_post(&event);
+}
+
+void
+rd_linux_rtnl_address(ifnet_t interface, bool removed, const struct sockaddr *local,
+    const struct sockaddr *mask, const struct sockaddr *peer)
+{
+    if (!local || !mask || (local->sa_family!=AF_INET && local->sa_family!=AF_INET6)) return;
+    struct rd_route_event event={
+        .link.index=ifnet_index(interface),.interface_flags=ifnet_flags(interface),
+        .group=local->sa_family==AF_INET?RD_ROUTE_IPV4_ADDR_GROUP:RD_ROUTE_IPV6_ADDR_GROUP,
+        .message=removed?21:20,
+    };
+    if (!event.link.index || rd_route_ifname(interface,event.name)) return;
+    memcpy(&event.local,local,MIN(local->sa_len,sizeof(event.local)));
+    memcpy(&event.mask,mask,MIN(mask->sa_len,sizeof(event.mask)));
+    if (peer) memcpy(&event.peer,peer,MIN(peer->sa_len,sizeof(event.peer)));
+    rd_route_post(&event);
 }

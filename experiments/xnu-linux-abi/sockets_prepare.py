@@ -125,4 +125,36 @@ rd_soreceive_record(struct socket *so, struct sockaddr **psa, struct uio *uio,
  p,before,s=read('bsd/kern/kern_event.c')
  s=replace_once(s,'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY)error=ENOTSUP;', 'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_SOCKET)error=ENOTSUP;')
  edits[p]=(before,s.encode())
+ p,before,s=read('bsd/net/rtsock.c')
+ s=replace_once(s,'void\nrt_ifmsg(struct ifnet *ifp)', '''bool rd_linux_rtnl_watching(void);
+void rd_linux_rtnl_link(struct ifnet *,bool);
+void rd_linux_rtnl_address(struct ifnet *,bool,const struct sockaddr *,
+    const struct sockaddr *,const struct sockaddr *);
+
+void
+rt_ifmsg(struct ifnet *ifp)''')
+ start=s.index('\nrt_ifmsg(struct ifnet *ifp)')
+ end=s.index('\nrt_newmaddrmsg(',start)
+ routing=s[start:end]
+ routing=replace_once(routing,'\tstruct if_msghdr *ifm;', '''    rd_linux_rtnl_link(ifp,false);
+\tstruct if_msghdr *ifm;''')
+ routing=replace_once(routing,'\tRT_LOCK_ASSERT_HELD(rt);', '''\tRT_LOCK_ASSERT_HELD(rt);
+
+    if (!error && rd_linux_rtnl_watching() && (cmd == RTM_ADD || cmd == RTM_DELETE)) {
+        IFA_LOCK_SPIN(ifa);
+        rd_linux_rtnl_address(ifp,cmd==RTM_DELETE,ifa->ifa_addr,ifa->ifa_netmask,ifa->ifa_dstaddr);
+        IFA_UNLOCK(ifa);
+    }''')
+ edits[p]=(before,(s[:start]+routing+s[end:]).encode())
+ p,before,s=read('bsd/net/dlil.c')
+ s=replace_once(s,'__private_extern__ int\ndlil_post_msg(', '''void rd_linux_rtnl_link(struct ifnet *,bool);
+__private_extern__ int
+dlil_post_msg(''')
+ s=replace_once(s,'\tstruct net_event_data ev_data;\n\tstruct kev_msg ev_msg;', '''    if (event_subclass==KEV_DL_SUBCLASS &&
+        (event_code==KEV_DL_IF_ATTACHED || event_code==KEV_DL_IF_DETACHING)) {
+        rd_linux_rtnl_link(ifp,event_code==KEV_DL_IF_DETACHING);
+    }
+\tstruct net_event_data ev_data;
+\tstruct kev_msg ev_msg;''')
+ edits[p]=(before,s.encode())
  return socket_caps_prepare.overlay(root,udp_error_prepare.overlay(root,edits))
