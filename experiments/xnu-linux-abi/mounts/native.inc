@@ -112,22 +112,33 @@ int rd_linux_mount_tmpfs(proc_t p,user_addr_t path,user_addr_t data,uint64_t fla
 {return rd_linux_mount_memory(p,path,data,flags,false);}
 int rd_linux_mount_devices(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags)
 {return rd_linux_mount_memory(p,path,data,flags,true);}
+static const struct rd_pts_args rd_pts_defaults={256,UINT32_MAX,0600,0000};
+static int
+rd_pts_option(struct rd_pts_args *args, const char *key, const char *value)
+{
+    if(!strcmp(key,"newinstance"))return value?EINVAL:0;
+    if(!value)return EINVAL;
+    uint64_t n;
+    int error=rd_tmpfs_number(value,&n,(!strcmp(key,"mode")||!strcmp(key,"ptmxmode"))?8:10,false);
+    if(error)return error;
+    if(!strcmp(key,"gid")){if(n>=UINT32_MAX)return EINVAL;args->gid=(uint32_t)n;}
+    else if(!strcmp(key,"mode")){if(n>0777)return EINVAL;args->mode=(uint32_t)n;}
+    else if(!strcmp(key,"ptmxmode")){if(n>0777)return EINVAL;args->ptmxmode=(uint32_t)n;}
+    else if(!strcmp(key,"max")){if(!n||n>1024)return ENOTSUP;args->maximum=(uint32_t)n;}
+    else return EINVAL;
+    return 0;
+}
 int rd_linux_mount_pts(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags)
 {
     int error=rd_linux_mount_authorize(p);if(error)return error;
     if(flags&~(1ULL|2|4|8|1024|0x1000000))return ENOTSUP;
     if((flags&1024)&&(flags&0x1000000))return EINVAL;
-    struct rd_pts_args args={256,UINT32_MAX,0600,0000};char options[512]={};size_t copied=0;
+    struct rd_pts_args args=rd_pts_defaults;char options[512]={};size_t copied=0;
     if(data&&(error=copyinstr(data,options,sizeof(options),&copied)))return error;
     for(char *item=options;*item;){char *next=strchr(item,',');if(next)*next++=0;
-        if(strcmp(item,"newinstance")){char *value=strchr(item,'=');if(!value)return EINVAL;*value++=0;uint64_t n=0;
-            error=rd_tmpfs_number(value,&n,(!strcmp(item,"mode")||!strcmp(item,"ptmxmode"))?8:10,false);if(error)return error;
-            if(!strcmp(item,"gid")){if(n>=UINT32_MAX)return EINVAL;args.gid=(uint32_t)n;}
-            else if(!strcmp(item,"mode")){if(n>0777)return EINVAL;args.mode=(uint32_t)n;}
-            else if(!strcmp(item,"ptmxmode")){if(n>0777)return EINVAL;args.ptmxmode=(uint32_t)n;}
-            else if(!strcmp(item,"max")){if(!n||n>1024)return ENOTSUP;args.maximum=(uint32_t)n;}
-            else return EINVAL;
-        }if(!next)break;item=next;
+        char *value=strchr(item,'=');if(value)*value++=0;
+        error=rd_pts_option(&args,item,value);if(error)return error;
+        if(!next)break;item=next;
     }
     error=rd_dev_register(true);if(error)return error;
     int native=0;if(flags&1)native|=MNT_RDONLY;if(flags&2)native|=MNT_NOSUID;

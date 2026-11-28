@@ -1,4 +1,4 @@
-"""Descriptor-based Linux mount contexts backed by native detached tmpfs."""
+"""Descriptor-based Linux mount contexts backed by detached native mounts."""
 from pathlib import Path
 from elf_prepare import replace_once
 HERE = Path(__file__).resolve().parent
@@ -14,7 +14,7 @@ def overlay(root, edits):
     text = replace_once(text, 'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
         (HERE/'mountapi/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     text = replace_once(text, '    else if(nr==158||nr==159)',
-        '    else if(nr==429||nr==430||nr==431||nr==432)value=rd_linux_mountapi_dispatch(p,state,nr);\n    else if(nr==158||nr==159)')
+        '    else if(nr==429||nr==430||nr==431||nr==432||nr==442)value=rd_linux_mountapi_dispatch(p,state,nr);\n    else if(nr==158||nr==159)')
     edits[path] = before, text.encode()
     path, before, text = read('bsd/sys/file_internal.h')
     text = replace_once(text, 'DTYPE_RDXNU_PIDFD = 17', 'DTYPE_RDXNU_PIDFD = 17,\n\tDTYPE_RDXNU_FSOPEN = 18')
