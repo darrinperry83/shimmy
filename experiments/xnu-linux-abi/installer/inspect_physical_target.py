@@ -29,9 +29,6 @@ def inspect(record_path):
         raise ValueError('machine does not match the physical kernel bundle')
 
     path = Path(record['installation_target'])
-    volume = diskutil('info', '-plist', str(path))
-    if volume.get('MountPoint') != str(path) or volume.get('FilesystemName') != 'APFS':
-        raise ValueError('installation target is not the recorded APFS mount')
     containers = diskutil('apfs', 'listVolumeGroups', '-plist')['Containers']
     container, = (item for item in containers
                   if item['APFSContainerUUID'] == record['apfs_container_uuid'])
@@ -40,35 +37,49 @@ def inspect(record_path):
     if {member['Role'] for member in groups.get(primary, [])} != {'System', 'Data'}:
         raise ValueError('primary macOS volume group is missing')
 
-    identifier = volume['DeviceIdentifier']
+    result = dict(installation_target=str(path), primary_volume_group=primary,
+                  candidate_kernel_uuid=manifest['kernel_uuid'], required_build=manifest['build'])
+    initial_uuid = record['initial_volume_uuid']
     target_groups = [uuid for uuid, members in groups.items()
-                     if any(member['DeviceIdentifier'] == identifier for member in members)]
-    if primary in target_groups or volume.get('APFSVolumeGroupID') == primary:
-        raise ValueError('target resolves to the primary macOS group')
-
-    result = dict(installation_target=str(path), device=identifier, volume_uuid=volume['VolumeUUID'],
-                  primary_volume_group=primary, candidate_kernel_uuid=manifest['kernel_uuid'],
-                  required_build=manifest['build'])
+                     if any(member['DiskUUID'] == initial_uuid for member in members)]
     if not target_groups:
+        volume = diskutil('info', '-plist', str(path))
         volumes = diskutil('apfs', 'list', '-plist')['Containers']
         members, = (item['Volumes'] for item in volumes
                     if item['APFSContainerUUID'] == record['apfs_container_uuid'])
-        if (volume['VolumeUUID'] != record['initial_volume_uuid'] or
-                not any(item['DeviceIdentifier'] == identifier and not item['Roles'] for item in members)):
+        if (volume.get('MountPoint') != str(path) or volume.get('FilesystemName') != 'APFS' or
+                volume.get('APFSVolumeGroupID') or volume['VolumeUUID'] != initial_uuid or
+                not any(item['DeviceIdentifier'] == volume['DeviceIdentifier'] and
+                        item['APFSVolumeUUID'] == initial_uuid and not item['Roles'] for item in members)):
             raise ValueError('unassigned target does not match the prepared volume')
-        return dict(result, state='prepared_volume', installed_build=None)
+        return dict(result, device=volume['DeviceIdentifier'], volume_uuid=initial_uuid,
+                    state='prepared_volume', installed_build=None)
 
     group, = target_groups
+    if group == primary:
+        raise ValueError('target resolves to the primary macOS group')
     members = groups[group]
-    if ({member['Role'] for member in members} != {'System', 'Data'} or
-            not any(member['DiskUUID'] == record['initial_volume_uuid'] for member in members) or
-            not any(member['DeviceIdentifier'] == identifier and member['Role'] == 'System'
-                    for member in members)):
-        raise ValueError('target is not the installed System volume paired with the prepared volume')
-    system_version = path / 'System/Library/CoreServices/SystemVersion.plist'
+    if len(members) != 2 or {member['Role'] for member in members} != {'System', 'Data'}:
+        raise ValueError('target group does not contain exactly one System and Data volume')
+    system, = (member for member in members if member['Role'] == 'System')
+    running = diskutil('info', '-plist', '/')
+    booted_target = running.get('APFSVolumeGroupID') == group
+    mountpoint = Path('/') if booted_target else path
+    volume = running if booted_target else diskutil('info', '-plist', str(path))
+    # A booted sealed System snapshot has its own disk identifier and UUID.
+    system_match = (volume['DeviceIdentifier'] == system['DeviceIdentifier'] and
+                    volume['VolumeUUID'] == system['DiskUUID'])
+    snapshot_match = (booted_target and volume.get('APFSSnapshot') is True and
+                      volume['DeviceIdentifier'].startswith(system['DeviceIdentifier'] + 's'))
+    if (volume.get('FilesystemName') != 'APFS' or volume.get('MountPoint') != str(mountpoint) or
+            volume.get('APFSVolumeGroupID') != group or not (system_match or snapshot_match)):
+        raise ValueError('target mount is not the installed System volume or its booted snapshot')
+    system_version = mountpoint / 'System/Library/CoreServices/SystemVersion.plist'
     installed_build = plistlib.loads(system_version.read_bytes())['ProductBuildVersion']
     state = 'matching_system' if installed_build == manifest['build'] else 'different_build'
-    return dict(result, state=state, installed_build=installed_build, target_volume_group=group)
+    return dict(result, device=system['DeviceIdentifier'], volume_uuid=system['DiskUUID'],
+                state=state, installed_build=installed_build, target_volume_group=group,
+                inspected_mountpoint=str(mountpoint), booted_target=booted_target)
 
 
 def main():
