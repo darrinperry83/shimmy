@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #define CHECK(e) do{if(!(e)){fprintf(stderr,"INOTIFY_CLOSE_CHECK line=%d errno=%d: %s\n",__LINE__,errno,#e);return 201;}}while(0)
 static int empty(int fd){char buffer[64];errno=0;return read(fd,buffer,sizeof(buffer))==-1&&errno==EAGAIN;}
@@ -16,6 +17,13 @@ static int event(int fd,int wd,uint32_t mask){
  struct inotify_event e;ssize_t n=read(fd,&e,sizeof(e));
  if(n!=sizeof(e)||e.wd!=wd||e.mask!=mask||e.cookie||e.len){fprintf(stderr,"EVENT n=%ld wd=%d mask=%x expected=%d:%x\n",(long)n,e.wd,e.mask,wd,mask);return 0;}
  return 1;
+}
+static int named_close(int fd,int wd,const char *name){
+ union { struct inotify_event event; char bytes[256]; } data={0};
+ ssize_t n=read(fd,data.bytes,sizeof(data.bytes));
+ const struct inotify_event *e=&data.event;
+ return n>=(ssize_t)sizeof(*e)&&n==(ssize_t)(sizeof(*e)+e->len)&&e->wd==wd&&
+        e->mask==IN_CLOSE_WRITE&&!e->cookie&&e->len>strlen(name)&&!strcmp(e->name,name);
 }
 int main(void){
  CHECK(mount("tmpfs","/tmp","tmpfs",MS_NOSUID|MS_NODEV,"mode=1777,size=4m")==0);
@@ -30,6 +38,15 @@ int main(void){
  char small[15];errno=0;CHECK(read(ino,small,sizeof(small))==-1&&errno==EINVAL);
  CHECK(event(ino,wd,IN_CLOSE_NOWRITE)&&empty(ino));
  fd=open(path,O_WRONLY);CHECK(fd>=0&&close(fd)==0&&event(ino,wd,IN_CLOSE_WRITE));
+ int broker=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);CHECK(broker>=0);
+ int directory=inotify_add_watch(broker,"/tmp",IN_CLOSE_WRITE|IN_DELETE|IN_MOVED_TO|IN_MOVED_FROM);
+ CHECK(directory>0&&empty(broker));
+ fd=open(path,O_RDONLY);CHECK(fd>=0&&close(fd)==0&&event(ino,wd,IN_CLOSE_NOWRITE)&&empty(broker));
+ fd=open(path,O_WRONLY);CHECK(fd>=0);
+ copy=dup(fd);CHECK(copy>=0&&close(fd)==0&&empty(broker));
+ CHECK(write(copy,"x",1)==1&&empty(broker));
+ CHECK(close(copy)==0&&event(ino,wd,IN_CLOSE_WRITE)&&named_close(broker,directory,"close-file"));
+ CHECK(empty(broker)&&close(broker)==0);
  CHECK(inotify_add_watch(ino,path,IN_CLOSE_NOWRITE)==wd);
  fd=open(path,O_WRONLY);CHECK(fd>=0&&close(fd)==0&&empty(ino));
  errno=0;CHECK(inotify_add_watch(ino,path,IN_CLOSE|IN_MASK_CREATE)==-1&&errno==EEXIST);

@@ -311,3 +311,10 @@ with failed units still present. The D-Bus broker failed to register its
 directory watch. Original logind and udevd failed to open a udev monitor.
 See `out/qualification/1795848257637192000` and
 `out/checkpoints/1f8f8565-910e-327d-81e3-7c54e05c847d`.
+
+On 8BF16AAF, the original D-Bus launcher accepted its directory watch
+and sent `READY=1`. It subsequently failed the controller's `AddName` call
+with `ENOTCONN`; `busctl --system list` then failed to connect. Journald
+stayed active. All 49 qualification groups passed under
+`out/qualification/1795849208702727000`. The service journal and inotify
+test receipt are in `out/checkpoints/8bf16aaf-451d-36c9-99d0-3c6569c683ef`.

@@ -1,5 +1,15 @@
 # Native close notifications
 
+On 8BF16AAF, directory inotify watches deliver named child close events.
+The VFS close hook reads the parent and component name together from the
+native vnode identity before acquiring the watch registry lock. The broker's
+original mask (`IN_CLOSE_WRITE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM`)
+passed on both Linux and XNU. The fixture also verifies that a read-only close
+does not wake this watch, that a write does not notify before close, and that
+a duplicated descriptor delays the event until final close.
+
+## Earlier file and TTY checkpoint
+
 Original systemd acquire_terminal requests IN_CLOSE before trying to acquire its
 TTY. The previous backend supported only owned cgroup.events IN_MODIFY.
 The new backend supports IN_CLOSE_WRITE and IN_CLOSE_NOWRITE for regular and
@@ -26,10 +36,8 @@ python3 experiments/xnu-linux-abi/inotify/verify_close.py
 python3 experiments/xnu-linux-abi/inotify/diagnose_close_vm.py
 ```
 
-This is partial inotify support. Directory watches, child names, general
-modification/move/delete notification, and full last-unlink semantics are not
-implemented by this close backend; unsupported requested masks reject. The
-existing bounded event queue and cgroup backend remain in use.
+C6D12A32 covered file and TTY close notifications. Later VFS hooks added
+named directory events. Unsupported requested masks still return an error.
 
 The bounded original-systemd attempt still fails getty setup. Its last failure
 now includes ppoll with a temporary signal mask returning EOPNOTSUPP; the

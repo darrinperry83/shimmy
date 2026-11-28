@@ -12,6 +12,30 @@ static void rd_ino_emit_vnode_locked(vnode_t vp,uint32_t event,uint32_t cookie,
         if(watch->mask&0x80000000U)rd_ino_retire(watch,0,true,retired);
     }
 }
+
+/* vn_close holds the child iocount. Take the parent and component name
+ * together through XNU before taking the watch registry lock. */
+void rd_linux_inotify_vnode_close(vnode_t vp, int flags)
+{
+    if (!(flags & (FREAD | FWRITE)) || (flags & O_EVTONLY) ||
+        !os_atomic_load(&rd_ino_vnode_watches, relaxed)) return;
+
+    uint32_t event = (flags & FWRITE) ? 8U : 16U;
+    if (vnode_isdir(vp)) event |= 0x40000000U;
+    vnode_t parent = NULLVP;
+    const char *name = NULL;
+    if (!vnode_isvroot(vp)) vnode_getparent_and_name(vp, &parent, &name);
+    struct rd_ino_watch *retired = NULL;
+    lck_mtx_lock(&rd_ino_registry_lock);
+    rd_ino_emit_vnode_locked(vp, event, 0, NULL, 0, &retired);
+    if (parent && name) {
+        rd_ino_emit_vnode_locked(parent, event, 0, name, (unsigned)strlen(name), &retired);
+    }
+    lck_mtx_unlock(&rd_ino_registry_lock);
+    rd_ino_free_retired(retired);
+    if (name) vnode_putname(name);
+    if (parent) vnode_put(parent);
+}
 void rd_linux_inotify_vfs_create(vnode_t parent,vnode_t vp,struct componentname *cnp)
 {
     if(!vp||!os_atomic_load(&rd_ino_vnode_watches,relaxed))return;

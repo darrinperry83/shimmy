@@ -1,5 +1,5 @@
 /* Bounded inotify objects with native descriptors, wait queues and knotes.
- * Owned cgroup.events IN_MODIFY and native non-directory IN_CLOSE watches. */
+ * Owned cgroup.events IN_MODIFY and native vnode watches. */
 #include <sys/select.h>
 #include <sys/namei.h>
 #include <sys/eventvar.h>
@@ -66,21 +66,8 @@ static void rd_ino_free_retired(struct rd_ino_watch *watch)
         if(watch->vnode)vnode_rele_ext(watch->vnode,O_EVTONLY,0);
         rd_linux_domain_release(watch->domain);kfree_type(struct rd_ino_watch,watch);watch=next;}
 }
-/* vn_close holds an iocount. Watch references use O_EVTONLY: they preserve
- * identity without keeping a mount busy or counting as a terminal opener.
- * Reclaim runs with the vnode unlocked, before its identity is destroyed. */
-void rd_linux_inotify_vnode_close(vnode_t vp,int flags)
-{
-    if(!os_atomic_load(&rd_ino_vnode_watches,relaxed))return;
-    uint32_t event=(flags&FWRITE)?8:16;
-    struct rd_ino_watch *watch,*next,*retired=NULL;
-    lck_mtx_lock(&rd_ino_registry_lock);
-    LIST_FOREACH_SAFE(watch,&rd_ino_watches,link,next)if(watch->vnode==vp&&(watch->mask&event)){
-        lck_mtx_lock(&watch->owner->lock);rd_ino_push(watch->owner,watch->wd,event);lck_mtx_unlock(&watch->owner->lock);
-        if(watch->mask&0x80000000U)rd_ino_retire(watch,0,true,&retired);
-    }
-    lck_mtx_unlock(&rd_ino_registry_lock);rd_ino_free_retired(retired);
-}
+/* Watch references use O_EVTONLY so a watch can survive until reclaim
+ * without keeping an idle mount busy or counting as a terminal opener. */
 void rd_linux_inotify_vnode_reclaim(vnode_t vp)
 {
     if(!os_atomic_load(&rd_ino_vnode_watches,relaxed))return;
@@ -201,7 +188,7 @@ int rd_linux_inotify_watch(proc_t p,int fd,user_addr_t path,uint32_t mask,int32_
     bool native=strcmp(vnode_mount(vp)->mnt_vfsstat.f_fstypename,"rdcgroup")!=0;
     if(native){
         if(!vnode_isreg(vp)&&!vnode_ischr(vp)&&!vnode_isdir(vp))error=ENOTSUP;
-        else if(vnode_isdir(vp)&&((mask&0xfff)&~0xfc0U))error=ENOTSUP;
+        else if(vnode_isdir(vp)&&((mask&0xfff)&~0xfd8U))error=ENOTSUP;
         else if(!vnode_isdir(vp)&&((mask&0xfff)&~0xc1aU))error=ENOTSUP;
         else{
             domain=rd_linux_domain_hold(p);error=domain?vnode_ref_ext(vp,O_EVTONLY,0):EPERM;
