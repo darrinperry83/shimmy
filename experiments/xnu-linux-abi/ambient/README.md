@@ -8,22 +8,25 @@ operations, capability numbers above the pinned 0–40 namespace, and nonzero
 reserved arguments fail EINVAL.
 
 The versioned `capget` and `capset` headers support Linux v1, v2, and v3.
-A task whose native real, effective, and saved UIDs are all nonzero has
-empty effective, permitted, and inheritable sets. It can query that state
-and reapply it, and valid-bit privilege grants return `EPERM`. A task with
-any root UID returns `EOPNOTSUPP` for capability data reads and changes.
-Version negotiation still works for that task. Linux PID lookups use the
-owned domain's existing PID view. Native credentials remain authoritative.
-Bounding-set changes, file capabilities, and root capability enforcement
-are pending.
+The supported native root view exposes `CAP_CHOWN`, `CAP_SETUID`, and
+`CAP_SETGID`. The mutable transition accepts effective and permitted
+subsets of the two set-ID capabilities. Linux PID lookups reuse the owned
+domain's PID view.
 
-The immutable native default policy is now queryable: `PR_GET_SECUREBITS` and
-`PR_GET_KEEPCAPS` return zero. Setting securebits to the same zero policy requires
-native root authority; clearing already-clear keepcaps is idempotent. Nonzero
-policy changes return `EOPNOTSUPP`. This avoids systemd attempting to change a
-policy already in effect, without claiming capability grants, retention or
-unenforced privilege drops. Fork/exec and unprivileged queries are covered by
-the service identity fixture.
+The transition uses flags in XNU's immutable POSIX credential. While a
+restricted credential still carries a real, effective, or saved UID of 0,
+the Linux syscall entry admits capability queries, identity operations,
+and exit. Other operations, including fork, exec, and file ownership
+changes, fail with `EPERM`. Native VFS ownership authorization also
+rejects the restricted credential. This profile is limited to single-threaded
+callers. The parent's credential stays independent.
+
+`PR_SET_KEEPCAPS` can preserve the permitted set across the final UID
+change. The effective set drops to zero, and the now-unprivileged task
+can clear the retained set. Activating retained set-ID capabilities as a
+non-root process is unsupported. Exec clears the transition flags. Bounding
+set mutation, file capabilities, retaining audit authority, and arbitrary
+root capability profiles remain pending.
 
 ```
 python3 experiments/xnu-linux-abi/ambient/verify.py --linux-reference
@@ -34,11 +37,13 @@ The same raw ELF runs with root and native UID/GID 65534, checks all 41 valid
 ambient queries/lower operations, denied raises, idempotent clearing, malformed
 arguments and unchanged real/effective IDs. It also checks version negotiation,
 legacy output size, invalid pointers, and empty-set behavior. A separate
-native-only ELF checks the unsupported root operations, including after a
-temporary effective UID drop that leaves a saved UID of 0. Dropping the saved
-UID as well makes the empty capability query available. Runtime qualification
-requires the matching live kernel, source audit and fixture hashes. Full
-capability and init ABI flags remain false.
+native-only ELF also checks that the restricted child cannot open a file or
+fork during the UID-0 portion of the credential transition. The shared ELF
+checks denied file ownership changes, UID/GID and group updates, permitted
+retention across the UID change, the final capability drop and denied UID-0
+restoration. The parent can still change the same file's ownership. Runtime
+qualification requires the matching live kernel, source audit and fixture
+hashes. Full capability and init ABI flags remain false.
 
 Candidate 700C5DB1 passed these capability checks and all 49 VM
 qualification groups, including original systemd getty/login and TTY

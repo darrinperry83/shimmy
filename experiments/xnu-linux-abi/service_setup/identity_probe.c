@@ -149,8 +149,9 @@ int main(int argc,char **argv)
     CHECK(prctl(PR_GET_KEEPCAPS)==0&&prctl(PR_SET_KEEPCAPS,0)==0);
     if(native){
         errno=0;CHECK(prctl(PR_SET_SECUREBITS,1)==-1&&errno==EOPNOTSUPP&&prctl(PR_GET_SECUREBITS)==0);
-        errno=0;CHECK(prctl(PR_SET_KEEPCAPS,1)==-1&&errno==EOPNOTSUPP&&prctl(PR_GET_KEEPCAPS)==0);
     }
+    CHECK(prctl(PR_SET_KEEPCAPS,1)==0&&prctl(PR_GET_KEEPCAPS)==1&&prctl(PR_GET_SECUREBITS)==16);
+    CHECK(prctl(PR_SET_KEEPCAPS,0)==0&&prctl(PR_GET_KEEPCAPS)==0);
     errno=0;CHECK(setgid((gid_t)-1)==-1&&errno==EINVAL);
     int nice=getpriority(PRIO_PROCESS,0);pid_t priority=fork();CHECK(priority>=0);
     if(!priority)_exit(priority_child());

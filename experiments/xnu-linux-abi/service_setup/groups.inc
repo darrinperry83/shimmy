@@ -29,7 +29,7 @@ int rd_linux_groups(proc_t p,bool setting,int count,user_addr_t address,int32_t 
     if(!s)return ENOTSUP;
     gid_t groups[NGROUPS]={};unsigned n=0;int error=0;
     if(setting){
-        if((error=proc_suser(p)))return error;
+        if(!rd_linux_cap_authorize(kauth_cred_get(),0x40U))return EPERM;
         if(count<0||count>65536)return EINVAL;
         /* Reserve one native slot for the effective gid. Larger Linux group
          * lists need a native authorization backend that can represent them. */

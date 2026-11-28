@@ -1,11 +1,39 @@
-/* Linux's versioned wire layout. A task whose real, effective and saved UIDs
- * are all nonzero has no Linux capabilities in this credential backend. */
+/* Linux's versioned wire layout and the supported set-ID transition. */
 struct rd_linux_cap_word {
  uint32_t effective,permitted,inheritable;
 };
 _Static_assert(sizeof(struct rd_linux_cap_word)==12,"Linux capability ABI");
 pid_t rd_linux_pid_public(struct proc *,pid_t);
 proc_t rd_linux_pid_resolve(struct proc *,pid_t);
+int rd_linux_cap_keep(proc_t,bool);
+int rd_linux_cap_restrict(proc_t,unsigned,unsigned);
+void rd_linux_cap_on_exec(proc_t);
+
+static bool rd_linux_cap_root_identity(kauth_cred_t cred)
+{
+ return kauth_cred_getuid(cred)==0||kauth_cred_getruid(cred)==0||kauth_cred_getsvuid(cred)==0;
+}
+
+/* Authorization for the temporary, still-UID-0 set-ID credential. This
+ * precedes every Linux syscall, including paths that delegate to native root
+ * checks. Linux ELFs reach it before any Darwin or Mach trap interpretation. */
+static bool rd_linux_cap_dispatch_allowed(uint64_t nr,uint64_t first)
+{
+ kauth_cred_t cred=kauth_cred_get();
+ if(!(posix_cred_get(cred)->cr_flags&CRF_RDXNU_ID_RESTRICTED)||!rd_linux_cap_root_identity(cred))
+  return true;
+ switch(nr){
+ case 90: case 91: case 93: case 94:
+ case 143: case 144: case 145: case 146: case 147: case 148: case 149: case 150:
+ case 158: case 159:
+ case 172: case 173: case 174: case 175: case 176: case 177: case 178:
+  return true;
+ case 167:
+  return first==7||first==8||first==23||first==27||first==47;
+ default:
+  return false;
+ }
+}
 
 static int64_t rd_linux_caps(proc_t p,arm_saved_state_t *state,bool setting)
 {
@@ -39,18 +67,28 @@ static int64_t rd_linux_caps(proc_t p,arm_saved_state_t *state,bool setting)
   return -3;
  }
  kauth_cred_t cred=kauth_cred_proc_ref(target);
- bool root_identity=kauth_cred_getuid(cred)==0||kauth_cred_getruid(cred)==0||
-    kauth_cred_getsvuid(cred)==0;
+ bool root=kauth_cred_getuid(cred)==0;
+ bool root_identity=rd_linux_cap_root_identity(cred);
+ unsigned flags=posix_cred_get(cred)->cr_flags;
  kauth_cred_unref(&cred);
  if(!self)proc_rele(target);
- if(root_identity)return -95;
- if(!setting)return copyout(words,data,size)?-14:0;
-
- /* An empty update to an empty set is idempotent. An empty permitted set
-  * cannot supply effective or inheritable authority. Ignore bits above 40. */
- uint32_t low=words[0].effective|words[0].permitted|words[0].inheritable;
- uint32_t high=words[1].effective|words[1].permitted|words[1].inheritable;
- return low||(high&0x1ffU)?-1:0;
+ if(!setting){
+  if(flags&CRF_RDXNU_ID_RESTRICTED){
+   words[0].effective=(flags&CRF_RDXNU_CAP_EFFECTIVE)>>4;
+   words[0].permitted=(flags&CRF_RDXNU_CAP_PERMITTED)>>6;
+  }else if(root_identity){
+   /* Only authorities with supported transitions are visible to Linux. */
+   words[0].permitted=0xc1U;
+   words[0].effective=root?words[0].permitted:0;
+  }
+  return copyout(words,data,size)?-14:0;
+ }
+ uint32_t requested=words[0].effective|words[0].permitted|words[0].inheritable;
+ uint32_t high=(words[1].effective|words[1].permitted|words[1].inheritable)&0x1ffU;
+ if(words[0].inheritable||high||(requested&~0xc0U))return root_identity?-95:-1;
+ if(!requested&&!root_identity&&!(flags&CRF_RDXNU_ID_RESTRICTED))return 0;
+ int error=rd_linux_cap_restrict(p,words[0].effective,words[0].permitted);
+ return error?-rd_linux_errno(error):0;
 }
 
 /* This personality has no grantable ambient/inheritable capability state.
@@ -66,15 +104,19 @@ static int64_t rd_linux_empty_ambient(arm_saved_state_t *state)
  if(operation==2)return -1; /* No inheritable capability can authorize a raise. */
  return -22;
 }
-/* The only supported securebits/keepcaps policy is the native default:
- * root-based authorization and no privilege retention after an irreversible
- * uid drop. Refuse policy changes until every corresponding check exists. */
-static int64_t rd_linux_default_securebits(proc_t p,arm_saved_state_t *state)
+static int64_t rd_linux_cap_prctl(proc_t p,arm_saved_state_t *state)
 {
  uint64_t option=get_saved_state_reg(state,0),value=get_saved_state_reg(state,1);
- if(option==7||option==27)return 0;
- if(option==8)return value>1?-22:(value?-95:0);
- kauth_cred_t cred=kauth_cred_proc_ref(p);bool root=kauth_cred_getuid(cred)==0;kauth_cred_unref(&cred);
- if(!root)return -1;
- return value?-95:0;
+ kauth_cred_t cred=kauth_cred_get();
+ unsigned flags=posix_cred_get(cred)->cr_flags;
+ if(option==7)return (flags&CRF_RDXNU_KEEP_CAPS)!=0;
+ if(option==27)return (flags&CRF_RDXNU_KEEP_CAPS)?16:0;
+ if(option==23)return value>40?-22:(value==0||value==6||value==7);
+ if(option==8){
+  if(value>1)return -22;
+  int error=rd_linux_cap_keep(p,value!=0);
+  return error?-rd_linux_errno(error):0;
+ }
+ if(kauth_cred_getuid(cred)!=0||(flags&CRF_RDXNU_ID_RESTRICTED))return -1;
+ return value?-95:rd_linux_cap_keep(p,false);
 }

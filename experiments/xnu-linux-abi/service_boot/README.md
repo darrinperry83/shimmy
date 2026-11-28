@@ -371,3 +371,14 @@ changing a file owner is denied. Its parent can change the same file owner.
 After the irreversible ID change and final capability drop, the child cannot
 restore either the previous capabilities or UID 0. The fixture passed on
 Linux. XNU candidate 9E47F0DA still returns `ENOSYS` from `capget`.
+
+On 92F5793F, XNU passed the set-ID transition fixture, including denied
+`fchown` with effective UID 0, the native UID/GID and group updates,
+retention of permitted capabilities across the UID change, and final
+removal of those capabilities. The original launcher got far enough to
+exec the broker. The broker then asserted on its CPU-time clock and the
+launcher logged an unsupported journal memory mapping. The system bus
+reached its start limit and both `busctl` requests failed. The service
+journal and kernel error ring are under
+`out/checkpoints/92f5793f-3ab0-3eba-809c-08c2277786d4`. All 49 VM
+qualification groups passed under `out/qualification/1795853086572489000`.

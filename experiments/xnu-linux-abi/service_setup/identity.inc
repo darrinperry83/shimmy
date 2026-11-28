@@ -57,7 +57,7 @@ int rd_linux_setidentity(proc_t p,uint64_t nr,uint32_t a,uint32_t b,uint32_t c)
             if(user){old[0]=pc->cr_ruid;old[1]=pc->cr_uid;old[2]=pc->cr_svuid;}
             else{old[0]=pc->cr_rgid;old[1]=pc->cr_gid;old[2]=pc->cr_svgid;}
             old_real=pc->cr_ruid;new_real=old_real;
-            error=rd_identity_next(old,next,request,kind,kauth_cred_getuid(parent)==0);
+            error=rd_identity_next(old,next,request,kind,rd_linux_cap_authorize(parent,user?0x80U:0x40U));
             if(error||!memcmp(old,next,sizeof(old)))return false;
             /* Reserve one native group slot for effective gid. Never silently
              * lose a supplementary membership when the primary gid changes. */
@@ -73,7 +73,8 @@ int rd_linux_setidentity(proc_t p,uint64_t nr,uint32_t a,uint32_t b,uint32_t c)
             if(error)return false;
 #endif
             bool updated;
-            if(user){new_real=next[0];updated=kauth_cred_model_setresuid(model,next[0],next[1],next[2],KAUTH_UID_NONE);}
+            if(user){new_real=next[0];updated=kauth_cred_model_setresuid(model,next[0],next[1],next[2],KAUTH_UID_NONE);
+                if(updated)rd_linux_cap_change_uid(model,old,next);}
             else updated=kauth_cred_model_setresgid(model,next[0],next[1],next[2]);
             gid_t native[NGROUPS]={};native[0]=user?pc->cr_gid:next[1];memcpy(native+1,supplementary,count*sizeof(gid_t));
             updated|=kauth_cred_model_setgroups(model,native,count+1,KAUTH_UID_NONE);

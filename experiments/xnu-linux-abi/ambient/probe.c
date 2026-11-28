@@ -38,26 +38,36 @@ static int capability_abi(long uid,long euid)
   CHECK(S(91,&header,words,0,0,0,0)==-1);
   CHECK(S(90,&header,words,0,0,0,0)==0&&!words[0].effective&&!words[0].permitted);
  }
-#ifdef RD_AMBIENT_CONSTRAINTS
- if(!uid||!euid){
-  CHECK(S(90,&header,words,0,0,0,0)==-95&&S(91,&header,words,0,0,0,0)==-95);
+ if(!uid&&!euid){
+  CHECK(S(90,&header,words,0,0,0,0)==0&&(words[0].effective&0xc1)==0xc1);
+  long fd=S(56,-100,"/probe",0,0,0,0);CHECK(fd>=0);
   long child=S(220,17,0,0,0,0,0);
   CHECK(child>=0);
   if(!child){
-   CHECK(S(147,65534,65534,0,0,0,0)==0);
-   CHECK(S(175,0,0,0,0,0,0)==65534);
    header.pid=0;
-   CHECK(S(90,&header,words,0,0,0,0)==-95);
-   CHECK(S(147,65534,65534,65534,0,0,0)==0);
-   CHECK(S(90,&header,words,0,0,0,0)==0);
-   CHECK(!words[0].effective&&!words[0].permitted&&!words[0].inheritable);
+   CHECK(S(167,8,1,0,0,0,0)==0&&S(167,7,0,0,0,0,0)==1);
+   words[0]=(struct cap_word){0xc0,0xc0,0};words[1]=(struct cap_word){0,0,0};
+   CHECK(S(91,&header,words,0,0,0,0)==0);
+   CHECK(S(175,0,0,0,0,0,0)==0&&S(55,fd,65534,-1,0,0,0)==-1);
+#ifdef RD_AMBIENT_CONSTRAINTS
+   CHECK(S(56,-100,"/probe",0,0,0,0)==-1&&S(220,17,0,0,0,0,0)==-1);
+#endif
+   CHECK(S(149,81,81,81,0,0,0)==0&&S(159,0,0,0,0,0,0)==0);
+   CHECK(S(147,81,81,81,0,0,0)==0&&S(175,0,0,0,0,0,0)==81);
+   CHECK(S(90,&header,words,0,0,0,0)==0&&!words[0].effective&&words[0].permitted==0xc0);
+   CHECK(S(167,8,0,0,0,0,0)==0);
+   words[0]=(struct cap_word){0,0,0};
+   CHECK(S(91,&header,words,0,0,0,0)==0);
+   CHECK(S(90,&header,words,0,0,0,0)==0&&!words[0].effective&&!words[0].permitted);
+   CHECK(S(147,0,0,0,0,0,0)==-1);
    S(94,0,0,0,0,0,0);
    return 201;
   }
   int status=0;
   CHECK(S(260,child,&status,0,0,0,0)==child&&status==0);
+  CHECK(S(90,&header,words,0,0,0,0)==0&&(words[0].effective&0xc1)==0xc1);
+  CHECK(S(55,fd,65534,-1,0,0,0)==0&&S(57,fd,0,0,0,0,0)==0);
  }
-#endif
  return 0;
 }
 static int probe(void)
