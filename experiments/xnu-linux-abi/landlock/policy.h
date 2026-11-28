@@ -24,6 +24,7 @@ enum {
  * alone is insufficient for an object that has more than one name. */
 bool rd_landlock_active(void);
 int rd_landlock_check(vnode_t, vnode_t, uint32_t, vfs_context_t);
+int rd_landlock_lookup_exec(const char *, vnode_t *, vfs_context_t);
 uint32_t rd_landlock_create_right(enum vtype);
 uint32_t rd_landlock_remove_right(enum vtype);
 void rd_landlock_inherit(struct uthread *, struct uthread *);

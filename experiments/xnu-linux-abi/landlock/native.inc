@@ -92,6 +92,22 @@ rd_landlock_check(vnode_t object, vnode_t directory, uint32_t access, vfs_contex
     return 0;
 }
 
+int
+rd_landlock_lookup_exec(const char *path, vnode_t *result, vfs_context_t ctx)
+{
+    if (!rd_landlock_active()) return vnode_lookup(path,0,result,ctx);
+    struct nameidata nd;
+    NDINIT(&nd,LOOKUP,OP_LOOKUP,FOLLOW|WANTPARENT,UIO_SYSSPACE,CAST_USER_ADDR_T(path),ctx);
+    int error=namei(&nd);
+    if (error) return error;
+    error=rd_landlock_check(nd.ni_vp,nd.ni_dvp,RD_LL_EXECUTE,ctx);
+    nameidone(&nd);
+    if (nd.ni_dvp) vnode_put(nd.ni_dvp);
+    if (error) vnode_put(nd.ni_vp);
+    else *result=nd.ni_vp;
+    return error;
+}
+
 uint32_t
 rd_landlock_create_right(enum vtype type)
 {

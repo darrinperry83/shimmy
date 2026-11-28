@@ -9,6 +9,7 @@ import tempfile
 
 LIBC = ctypes.CDLL(None, use_errno=True)
 LIBC.syscall.restype = ctypes.c_long
+EXECUTE = 1
 WRITE_FILE = 1 << 1
 READ_FILE = 1 << 2
 READ_DIR = 1 << 3
@@ -48,7 +49,7 @@ def check(cache, outside):
     assert LIBC.prctl(38, 1, 0, 0, 0) == 0
     read = READ_FILE | READ_DIR
     write = WRITE_FILE | REMOVE_FILE | MAKE_REG
-    attr = ctypes.c_uint64(read | write)
+    attr = ctypes.c_uint64(EXECUTE | read | write)
     ruleset = syscall(444, ctypes.byref(attr), ctypes.sizeof(attr), 0)
     add_rule(ruleset, "/", read)
     add_rule(ruleset, cache, read | write)
@@ -68,6 +69,7 @@ def check(cache, outside):
     denied(errno.EACCES, (outside / "hardlink").write_bytes, b"forbidden")
     denied(errno.EACCES, package.rename, outside / "moved-package")
     denied(errno.EXDEV, package.rename, cache / "other" / "moved-package")
+    denied(errno.EACCES, os.execve, "/usr/bin/true", ("true",), {})
     package.unlink()
     child = os.fork()
     if child == 0:
@@ -77,6 +79,19 @@ def check(cache, outside):
             os._exit(1)
         os._exit(0)
     assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+
+
+def check_after_exec(cache, outside):
+    assert LIBC.prctl(38, 1, 0, 0, 0) == 0
+    attr = ctypes.c_uint64(EXECUTE | WRITE_FILE | MAKE_REG)
+    ruleset = syscall(444, ctypes.byref(attr), ctypes.sizeof(attr), 0)
+    add_rule(ruleset, "/", EXECUTE)
+    add_rule(ruleset, cache, WRITE_FILE | MAKE_REG)
+    syscall(446, ruleset, 0)
+    os.close(ruleset)
+    script = 'printf allowed > "$1" || exit 1; if printf denied > "$2"; then exit 2; fi'
+    os.execve("/usr/bin/bash", ("bash", "-c", script, "probe",
+                              str(cache / "after-exec"), str(outside / "after-exec")), {})
 
 
 if __name__ == "__main__":
@@ -99,4 +114,16 @@ if __name__ == "__main__":
                 os._exit(1)
             os._exit(0)
         assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+        child = os.fork()
+        if child == 0:
+            try:
+                check_after_exec(cache, outside)
+            except BaseException:
+                import traceback
+
+                traceback.print_exc()
+                os._exit(1)
+        assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+        assert (cache / "after-exec").read_bytes() == b"allowed"
+        assert not (outside / "after-exec").exists()
     print("RDXNU_LANDLOCK_POLICY_PASS")

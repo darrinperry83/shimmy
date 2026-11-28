@@ -32,6 +32,7 @@ def overlay(root, edits):
         ("bsd/vfs/kpi_vfs.c", "int\nvnode_compound_open_available("),
         ("bsd/vfs/vfs_syscalls.c", "int\nopen1("),
         ("bsd/kern/kern_fork.c", "void\nuthread_destroy("),
+        ("bsd/kern/kern_exec.c", '#include "rdxnu_linux_exec.h"'),
     ]:
         edit(relative, anchor, HEADER + anchor)
 
@@ -52,9 +53,46 @@ def overlay(root, edits):
         text = replace_once(text, f"rd_seccomp_inherit({source}, {target});",
                             f"rd_seccomp_inherit({source}, {target});\n"
                             f"    rd_landlock_inherit({source}, {target});")
-    # The version probe stays unavailable while exec and namespace paths
-    # are being audited. All hooks use the same per-thread policy layer.
+    text = replace_once(text, "if (current_uthread()->rd_linux_seccomp && (get_saved_state_esr(state) & 0xffff))",
+                        "if ((current_uthread()->rd_linux_seccomp || rd_landlock_active()) &&\n"
+                        "        (get_saved_state_esr(state) & 0xffff))")
+    text = replace_once(text, "    else if (nr == 277) value = rd_seccomp_syscall(p, state);", """
+    else if (nr >= 444 && nr <= 446) {
+        int32_t result=0;
+        int error=rd_landlock_call(p,(unsigned)nr,get_saved_state_reg(state,0),
+            get_saved_state_reg(state,1),get_saved_state_reg(state,2),
+            get_saved_state_reg(state,3),&result);
+        if (error==ENOTTY) value=-77; /* EBADFD for an incompatible file description. */
+        else if (error==ENOMSG) value=-42;
+        else value=error?-rd_linux_errno(error):result;
+    }
+    else if (nr == 277) value = rd_seccomp_syscall(p, state);""")
+    text = replace_once(text, "case 439: case 441: case 452:",
+                        "case 439: case 441: case 444: case 445: case 446: case 452:")
     edits[path] = before, text.encode()
+
+    edit("bsd/vfs/vfs_syscalls.c", "int rd_linux_mount_authorize(proc_t p)\n{",
+         "int rd_linux_mount_authorize(proc_t p)\n{\n    if (rd_landlock_active()) return EPERM;")
+    edit("bsd/kern/rdxnu_interp_image.h",
+         "vnode_lookup(main->interpreter,0,&vp,imgp->ip_vfs_context)",
+         "rd_landlock_lookup_exec(main->interpreter,&vp,imgp->ip_vfs_context)")
+    edit("bsd/kern/kern_exec.c", '\tbool rd_linux = !memcmp(imgp->ip_vdata, "\\177ELF", 4);',
+         '\tbool rd_linux = !memcmp(imgp->ip_vdata, "\\177ELF", 4);\n'
+         '\tif (!rd_linux && rd_landlock_active()) return EACCES;')
+    edit("bsd/kern/kern_exec.c", "again:\n\terror = namei(ndp);",
+         """again:
+    if (rd_landlock_active()) ndp->ni_cnd.cn_flags|=WANTPARENT;
+\terror = namei(ndp);""")
+    edit("bsd/kern/kern_exec.c", "\timgp->ip_vp = ndp->ni_vp;       /* if set, need to vnode_put() at some point */",
+         """\timgp->ip_vp = ndp->ni_vp;       /* if set, need to vnode_put() at some point */
+    if (rd_landlock_active()) {
+        error=rd_landlock_check(ndp->ni_vp,ndp->ni_dvp,RD_LL_EXECUTE,imgp->ip_vfs_context);
+        if (ndp->ni_dvp) {
+            vnode_put(ndp->ni_dvp);
+            ndp->ni_dvp=NULLVP;
+        }
+        if (error) goto bad_notrans;
+    }""")
 
     edit("bsd/vfs/kpi_vfs.c", "\treturn (vp->v_mount->mnt_compound_ops & opid) != 0;",
          """    /* Landlock needs the resolved operands before a compound operation
