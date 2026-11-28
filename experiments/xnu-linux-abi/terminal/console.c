@@ -18,6 +18,7 @@
 #include <sys/mount.h>
 #include <limits.h>
 #include <sys/attr.h>
+#include <sys/ioctl.h>
 #include <uuid/uuid.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -81,7 +82,7 @@ static int cleanup_mounts(const char *root){
  for(size_t i=0;i<sizeof(targets)/sizeof(targets[0]);i++){
   char path[PATH_MAX];if(snprintf(path,sizeof(path),"%s%s",root,targets[i])>=(int)sizeof(path))return -1;
   struct statfs fs;if(statfs(path,&fs)){if(errno==ENOENT)continue;perror("TTY_CONSOLE_STATFS_ERROR");return -1;}
-  if(strcmp(fs.f_fstypename,"rdprocfs")&&strcmp(fs.f_fstypename,"tmpfs")&&strcmp(fs.f_fstypename,"rdsysfs")&&strcmp(fs.f_fstypename,"rddevfs")&&strcmp(fs.f_fstypename,"rddevpts"))continue;
+  if(strcmp(fs.f_fstypename,"rdprocfs")&&strcmp(fs.f_fstypename,"tmpfs")&&strcmp(fs.f_fstypename,"rdsysfs")&&strcmp(fs.f_fstypename,"rddevfs")&&strcmp(fs.f_fstypename,"rddevpts")&&strcmp(fs.f_fstypename,"rdcgroup"))continue;
   char parent[PATH_MAX];strlcpy(parent,path,sizeof(parent));char *slash=strrchr(parent,'/');if(!slash)return -1;*slash=0;
   struct statfs above;if(statfs(parent,&above)){perror("TTY_CONSOLE_PARENT_STATFS_ERROR");return -1;}
   /* /sys/fs/cgroup can be an ordinary directory on sysfs. Only unmount
@@ -95,9 +96,12 @@ static int cleanup_mounts(const char *root){
 int main(int argc,char **argv)
 {
     setbuf(stdout,NULL);
+    bool systemd=argc==4&&!strcmp(argv[3],"--systemd");
     int hv=0;size_t n=sizeof(hv);struct utsname u;
-    if(argc!=3 || strcmp(argv[1],"/Library/RDXNU/arch-root") || geteuid() || sysctlbyname("kern.hv_vmm_present",&hv,&n,NULL,0) || hv!=1 ||
+    if((argc!=3&&!systemd) || strcmp(argv[1],"/Library/RDXNU/arch-root") || geteuid() || sysctlbyname("kern.hv_vmm_present",&hv,&n,NULL,0) || hv!=1 ||
        uname(&u) || !strstr(u.version,"ARM64_VMAPPLE")) return 1;
+    if(systemd){int gate=0;size_t bytes=sizeof(gate);if(sysctlbyname("kern.rdxnu_linux_vfork",&gate,&bytes,NULL,0)||gate!=1){fputs("TTY_SYSTEMD_SPAWN_GATE_REQUIRED\n",stderr);return 1;}}
+    if(systemd){int gate=0;size_t size=sizeof(gate);if(sysctlbyname("kern.rdxnu_linux_vfork",&gate,&size,NULL,0)||gate!=1){fputs("TTY_SYSTEMD_SPAWN_GATE_REQUIRED\n",stderr);return 1;}}
     uuid_t expected;struct attrlist request={.bitmapcount=ATTR_BIT_MAP_COUNT,.volattr=ATTR_VOL_INFO|ATTR_VOL_UUID};
     struct {uint32_t bytes;uuid_t value;} volume={0};struct statfs rootfs;
     if(uuid_parse(argv[2],expected)||getattrlist(argv[1],&request,&volume,sizeof(volume),0)||volume.bytes!=sizeof(volume)||
@@ -128,21 +132,34 @@ int main(int argc,char **argv)
     rd_screen_init(&screen,(unsigned)((width-48)/16),(unsigned)((height-48)/28));
     const char banner[]="RDXNU / Arch Linux on XNU\r\n\r\n";rd_screen_write(&screen,banner,sizeof(banner)-1);
     int lock=open("/Library/RDXNU/tty-session.lock",O_RDWR|O_CREAT|O_CLOEXEC,0600);if(lock<0||flock(lock,LOCK_EX|LOCK_NB))return 9;
-    int input[2],output[2],config[2];if(pipe(input)||pipe(output)||pipe(config))return 10;
+    int input[2],output[2],config[2]={-1,-1};
+    if(systemd){
+        int master=posix_openpt(O_RDWR|O_NOCTTY|O_CLOEXEC);
+        if(master<0||grantpt(master)||unlockpt(master))return 10;
+        char *name=ptsname(master);int slave=name?open(name,O_RDWR|O_NOCTTY|O_CLOEXEC):-1;
+        if(slave<0)return 10;
+        struct winsize size={.ws_row=(unsigned short)screen.rows,.ws_col=(unsigned short)screen.cols};
+        if(ioctl(slave,TIOCSWINSZ,&size))return 10;
+        input[0]=dup(slave);input[1]=master;output[0]=dup(master);output[1]=slave;
+        if(input[0]<0||output[0]<0)return 10;
+    }else if(pipe(input)||pipe(output)||pipe(config))return 10;
     signal(SIGPIPE,SIG_IGN);signal(SIGTERM,stop_console);signal(SIGINT,stop_console);
     pid_t child=fork();if(child<0)return 11;
     if(!child){
         close(input[1]);close(output[0]);close(config[1]);
         /* Move all sources above the destination range before remapping. */
-        int in=fcntl(input[0],F_DUPFD_CLOEXEC,10),out=fcntl(output[1],F_DUPFD_CLOEXEC,10),cfg=fcntl(config[0],F_DUPFD_CLOEXEC,10);
-        if(in<0||out<0||cfg<0||dup2(in,0)<0||dup2(out,1)<0||dup2(out,2)<0||dup2(cfg,3)<0)_exit(120);
+        int in=fcntl(input[0],F_DUPFD_CLOEXEC,10),out=fcntl(output[1],F_DUPFD_CLOEXEC,10),cfg=systemd?-1:fcntl(config[0],F_DUPFD_CLOEXEC,10);
+        if(in<0||out<0||(!systemd&&cfg<0)||dup2(in,0)<0||dup2(out,1)<0||dup2(out,2)<0||(!systemd&&dup2(cfg,3)<0))_exit(120);
+        if(systemd)close(3);
         for(int fd=4;fd<256;fd++)close(fd);
-        struct rlimit core={0,0};uint32_t command=1;uint64_t domain=0;size_t size=sizeof(domain);
+        struct rlimit core={0,0};uint32_t command=systemd?2:1;uint64_t domain=0;size_t size=sizeof(domain);
         if(setrlimit(RLIMIT_CORE,&core)||setsid()<0||chroot(argv[1])||chdir("/")||sysctlbyname("kern.rdxnu_linux_domain",&domain,&size,&command,sizeof(command)))_exit(121);
-        char *args[]={"/usr/bin/rdxnu-tty-live",NULL},*env[]={NULL};execve(args[0],args,env);_exit(122);
+        char *shell_args[]={"/usr/bin/rdxnu-tty-live",NULL};
+        char *init_args[]={"/usr/lib/systemd/systemd","--system","--unit=rdxnu-installer.target","--log-target=console","--log-level=info","--log-color=no",NULL};
+        char **args=systemd?init_args:shell_args,*env[]={NULL};execve(args[0],args,env);perror("TTY_SESSION_EXEC_ERROR");_exit(122);
     }
     close(input[0]);close(output[1]);close(config[0]);unsigned short size[4]={(unsigned short)screen.rows,(unsigned short)screen.cols,0,0};
-    if(write(config[1],size,sizeof(size))!=sizeof(size)){kill(child,SIGKILL);waitpid(child,NULL,0);cleanup_mounts(argv[1]);return 12;}close(config[1]);
+    if(!systemd){if(write(config[1],size,sizeof(size))!=sizeof(size)){kill(child,SIGKILL);waitpid(child,NULL,0);cleanup_mounts(argv[1]);return 12;}close(config[1]);}
     fcntl(input[1],F_SETFL,O_NONBLOCK);fcntl(output[0],F_SETFL,O_NONBLOCK);
     IOHIDManagerRef hid=IOHIDManagerCreate(kCFAllocatorDefault,kIOHIDOptionsTypeNone);if(!hid){kill(child,SIGKILL);waitpid(child,NULL,0);cleanup_mounts(argv[1]);return 13;}
     CFMutableDictionaryRef match=CFDictionaryCreateMutable(NULL,0,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
@@ -154,7 +171,7 @@ int main(int argc,char **argv)
         IOHIDManagerUnscheduleFromRunLoop(hid,CFRunLoopGetCurrent(),kCFRunLoopDefaultMode);IOHIDManagerClose(hid,kIOHIDOptionsTypeNone);CFRelease(hid);hid=NULL;
         if(rd_hid_event_start(deliver_key))stop=1;
     }bool dirty=true,reaped=false;int status=0;IOSurfaceRef presented=NULL;
-    printf("TTY_CONSOLE_SESSION pid=%d rows=%u cols=%u\n",child,screen.rows,screen.cols);
+    printf("TTY_CONSOLE_SESSION pid=%d rows=%u cols=%u mode=%s\n",child,screen.rows,screen.cols,systemd?"systemd":"shell");
     while(!stop){
         CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.016,true);
         pthread_mutex_lock(&input_mutex);

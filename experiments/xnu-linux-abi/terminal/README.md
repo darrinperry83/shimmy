@@ -1,5 +1,37 @@
 # Interactive Linux shell bring-up
 
+## Systemd login on the Apple display
+
+The E5541D2B checkpoint connects the existing native Apple display/HID frontend
+to original Arch systemd, agetty, login/PAM and Bash using a native PTY created
+before Linux-domain admission. Systemd is the domain owner and PID 1. The
+frontend relays bytes and renders terminal output; it does not launch a second
+shell supervisor. Root autologin and an external Arch `id` command were observed
+through HID input on the display. The earlier manual shell mode also starts.
+Exact artifacts and post-stop cleanup are in
+[systemd-display-evidence.json](systemd-display-evidence.json).
+
+```sh
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --start --systemd
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --stop
+```
+
+This explicit VM development session enables experimental shared-map spawn
+while running. The starter saves its previous value and restores it on stop;
+after an unexpected frontend exit, run `--stop` to restore the saved policy.
+It refuses restoration while a Linux domain remains live. It requires the
+existing VM-only HID signing policy and verified case-sensitive APFS root.
+No persistent boot profile is installed. Default `--start` retains the manual
+shell fixture without enabling experimental spawn.
+
+Several units still fail, including D-Bus sockets, logind and runtime-directory
+setup. This is not full init boot, networking or installer qualification.
+Password authentication and physical hardware are unqualified. Automated
+Ctrl-C emitted a plain `c` through the current computer-use input path; this
+display checkpoint does not promote control-modifier input or full job control.
+The separate scripted PTY job-control and systemd login/restart gates remain
+recorded in the service-setup checkpoint.
+
 Architecture steering: [XNU serves the Linux ABI](../LINUX-PERSONALITY.md).
 XNU owns memory, task/thread execution and Apple devices, reusing the shim's
 compatibility contracts inside the kernel personality. The hosted Linux-core

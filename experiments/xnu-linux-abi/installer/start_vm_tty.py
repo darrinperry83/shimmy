@@ -5,9 +5,16 @@ The launch job lives outside LaunchDaemons: this is an explicit development
 session, not an unverified persistent boot profile or a full init boot claim.
 """
 import argparse,hashlib,json,os,plistlib,shutil,subprocess,time
-from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock
+from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock,ensure_root_idle
 LABEL='org.rdxnu.tty-console'
 OUT=ABI/'out/terminal'
+GATE=OUT/'console-spawn-gate.json'
+def restore_gate():
+    if not GATE.exists():return
+    record=json.loads(GATE.read_text())
+    if rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()!=record['kernel_uuid']:raise ValueError('console gate belongs to another kernel boot; inspect before restoring')
+    if int(rpc('/usr/sbin/sysctl','-n','kern.rdxnu_linux_domains_live')):raise ValueError('Linux domain still active; refusing to change spawn policy')
+    rpc('/usr/sbin/sysctl','kern.rdxnu_linux_vfork='+str(record['previous_value']));GATE.unlink()
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def call(*args):
     env=os.environ.copy();env['TART_HOME']=str(ABI/'out/vm')
@@ -22,12 +29,17 @@ def deploy(source,remote):
     rpc('/bin/cp',path,remote);rpc('/usr/sbin/chown','root:wheel',remote);return expected
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--start',action='store_true');group.add_argument('--stop',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--start',action='store_true');group.add_argument('--stop',action='store_true');parser.add_argument('--systemd',action='store_true',help='use original systemd/getty/login over a native PTY (experimental spawn)');args=parser.parse_args()
     if args.stop:
         if status():rpc('/bin/launchctl','bootout','system/'+LABEL)
+        for attempt in range(30):
+            if not int(rpc('/usr/sbin/sysctl','-n','kern.rdxnu_linux_domains_live')):break
+            time.sleep(.1)
+        restore_gate()
         print('VM console stopped');return
     if not args.start:print(status() or 'VM console is not loaded');return
     if 'state = running' in status():raise ValueError('console is already running; stop it before replacing artifacts')
+    ensure_root_idle();restore_gate()
     bootargs=rpc('/usr/sbin/sysctl','-n','kern.bootargs').decode()
     if 'amfi_get_out_of_my_way=1' not in bootargs:raise ValueError('the entitled VM-only HID prototype requires the explicit --with-vm-hid-server development boot profile')
     volume=json.loads(MANIFEST.read_text());verify(volume,container())
@@ -40,7 +52,7 @@ def main():
         if digest(source)!=fixture[key]:raise ValueError('fixture changed: '+str(source))
         hashes[remote]=deploy(source,remote);rpc('/bin/chmod','755',remote)
     uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
-    wrapper=OUT/'tty-console-start.sh';wrapper.write_text('#!/bin/sh\nset -eu\n[ "$(sysctl -n kern.uuid)" = "'+uuid+'" ] || exit 78\nexec /Library/RDXNU-P0/tty-console '+TARGET+' '+volume['volume_uuid']+'\n')
+    wrapper=OUT/'tty-console-start.sh';wrapper.write_text('#!/bin/sh\nset -eu\n[ "$(sysctl -n kern.uuid)" = "'+uuid+'" ] || exit 78\nexec /Library/RDXNU-P0/tty-console '+TARGET+' '+volume['volume_uuid']+(' --systemd' if args.systemd else '')+'\n')
     deploy(wrapper,'/Library/RDXNU-P0/tty-console-start.sh');rpc('/bin/chmod','755','/Library/RDXNU-P0/tty-console-start.sh')
     job=OUT/'tty-console.plist';job.write_bytes(plistlib.dumps(dict(Label=LABEL,MachServices={'com.apple.iohideventsystem':{'ResetAtClose':True}},ProgramArguments=['/bin/sh','/Library/RDXNU-P0/tty-console-start.sh'],RunAtLoad=True,KeepAlive=False,StandardOutPath='/var/tmp/rdxnu-tty-console.log',StandardErrorPath='/var/tmp/rdxnu-tty-console.log')))
     deploy(job,'/Library/RDXNU-P0/tty-console.plist');rpc('/bin/chmod','644','/Library/RDXNU-P0/tty-console.plist')
@@ -49,17 +61,27 @@ def main():
     # The disabled stock job otherwise retains this service name. The console
     # supplies only the HID event server; no WindowServer code is launched.
     call('/bin/launchctl','bootout','system/com.apple.WindowServer')
-    rpc('/bin/launchctl','bootstrap','system','/Library/RDXNU-P0/tty-console.plist')
+    if args.systemd:
+        previous=int(rpc('/usr/sbin/sysctl','-n','kern.rdxnu_linux_vfork'))
+        if previous not in (0,1):raise ValueError('unexpected spawn gate')
+        GATE.write_text(json.dumps(dict(kernel_uuid=uuid,previous_value=previous))+'\n')
+        rpc('/usr/sbin/sysctl','kern.rdxnu_linux_vfork=1')
+    try:rpc('/bin/launchctl','bootstrap','system','/Library/RDXNU-P0/tty-console.plist')
+    except Exception:
+        restore_gate();raise
     log='';state=''
-    for attempt in range(8):
+    prompt='[root@' if args.systemd else 'rdxnu-arch# '
+    for attempt in range(20 if args.systemd else 8):
         log=rpc('/bin/cat','/var/tmp/rdxnu-tty-console.log').decode(errors='replace');state=status()
-        if 'TTY_CONSOLE_DISPLAY_READY' in log and 'rdxnu-arch# ' in log:break
+        if 'TTY_CONSOLE_DISPLAY_READY' in log and prompt in log:break
         if 'state = running' not in state:break
         time.sleep(1)
-    ready='TTY_CONSOLE_DISPLAY_READY' in log and 'rdxnu-arch# ' in log and 'state = running' in state
+    ready='TTY_CONSOLE_DISPLAY_READY' in log and prompt in log and 'state = running' in state
     (OUT/'vm-console.log').write_text(log)
-    report=dict(kernel_uuid=uuid,volume_uuid=volume['volume_uuid'],fixture_sha256=hashes,console_started=ready,amfi_development_policy=True,standalone_hid_service=True,typed_keyboard_input_pass=False,full_job_control_pass=False,full_init_boot_pass=False)
+    report=dict(kernel_uuid=uuid,volume_uuid=volume['volume_uuid'],fixture_sha256=hashes,console_started=ready,session_mode='systemd' if args.systemd else 'shell',experimental_spawn_enabled=args.systemd,amfi_development_policy=True,standalone_hid_service=True,typed_keyboard_input_pass=False,full_job_control_pass=False,full_init_boot_pass=False)
     (OUT/'vm-console-start.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(log)
-    if not ready:raise SystemExit(1)
+    if not ready:
+        if status():rpc('/bin/launchctl','bootout','system/'+LABEL)
+        restore_gate();raise SystemExit(1)
 if __name__=='__main__':
     with volume_lock():main()

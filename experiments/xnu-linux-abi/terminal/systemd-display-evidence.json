@@ -1,0 +1,43 @@
+{
+  "kernel_uuid": "E5541D2B-BC02-39D4-9011-BA66B07921D3",
+  "volume_uuid": "4EC5F282-BDFD-4D58-8F2C-D28C724C6BBD",
+  "fixture_sha256": {
+    "/Library/RDXNU/arch-root/usr/bin/rdxnu-tty-live": "44e74868a7c0623224d276395a7c3c74a71c466c8ed21f82ce2636877ee4bcc4",
+    "/Library/RDXNU-P0/tty-console": "92a7b47d591012216fde50aeeda9c3a84b330bba54534ab079284fe73701405e"
+  },
+  "console_started": true,
+  "session_mode": "systemd",
+  "experimental_spawn_enabled": true,
+  "amfi_development_policy": true,
+  "standalone_hid_service": true,
+  "typed_keyboard_input_pass": true,
+  "full_job_control_pass": false,
+  "full_init_boot_pass": false,
+  "external_arch_id_pass": true,
+  "automated_control_modifier_pass": false,
+  "cleanup_counts": {
+    "rdxnu_linux_domains_live": 0,
+    "rdxnu_memfd_live": 0,
+    "rdxnu_socket_live": 0,
+    "rdxnu_linux_mm_live": 0,
+    "rdxnu_linux_vfork_live": 0,
+    "rdxnu_pidfd_live": 0,
+    "rdxnu_fscontexts_live": 0,
+    "rdxnu_detached_mounts": 0,
+    "rdxnu_mount_cleanup_pending": 0
+  },
+  "experimental_spawn_gate_restored": true,
+  "source_sha256": {
+    "terminal/console.c": "55c883916da8ac53d128e759ced46298785cb9c34d789f0bf0aa60003022a96b",
+    "installer/start_vm_tty.py": "a1f706c616bc0f6a66adb090c5d80628f9ee9da9b094112fb044a3d085529280"
+  },
+  "artifacts": {
+    "out/checkpoints/e5541d2b-bc02-39d4-9011-ba66b07921d3/systemd-display/arch-pty-reference.log": "f180e980cefbbe444712d55680baa01ce37f0ad84776a1936368ccf1b8ccc02f",
+    "out/checkpoints/e5541d2b-bc02-39d4-9011-ba66b07921d3/systemd-display/session-verification.json": "9f649f63e221655f1b0a0f08e8def1d0e3a6b36a5c95512701104b3bf5fca94e",
+    "out/checkpoints/e5541d2b-bc02-39d4-9011-ba66b07921d3/systemd-display/shell-regression-vm-console-start.json": "b911ac089d55b14fc712ee128b40fda2d8696433428c1fd50f7c9ab1d46dca2c",
+    "out/checkpoints/e5541d2b-bc02-39d4-9011-ba66b07921d3/systemd-display/shell-regression-vm-console.log": "0506315f96eeceebe374f2f7bac3b1be50bd500a63a7d300b6d4e60eecce3a6e",
+    "out/checkpoints/e5541d2b-bc02-39d4-9011-ba66b07921d3/systemd-display/systemd-display-input.json": "60e4ba706f98d3f33c0251f6446dd427092fdfa0e19d4f72e7b85a9296c90a8c",
+    "out/checkpoints/e5541d2b-bc02-39d4-9011-ba66b07921d3/systemd-display/systemd-display-input.log": "31177954fbb278c12f8e2a44b7a2dbd85c3899035f4d605defff568a9fe64651",
+    "out/checkpoints/e5541d2b-bc02-39d4-9011-ba66b07921d3/systemd-display/tty-console": "92a7b47d591012216fde50aeeda9c3a84b330bba54534ab079284fe73701405e"
+  }
+}
