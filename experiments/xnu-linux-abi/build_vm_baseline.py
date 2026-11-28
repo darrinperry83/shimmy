@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE / 'out'
 XNU = OUT / 'xnu'
 TARGET = OUT / 'vmapple/baseline'
+KERNEL_BUILD_LOCK = OUT / 'kernel-build.lock'
 
 def elf_svc_source(source):
     """Select the Linux ABI before interpreting Darwin's scratch x16 value."""
@@ -224,7 +225,7 @@ def main():
     if args.with_linux_mounts:
         target = target.with_name(target.name + '-mounts')
     target.mkdir(parents=True, exist_ok=True)
-    with (OUT / 'kernel-build.lock').open('a') as lock:
+    with KERNEL_BUILD_LOCK.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         source = XNU / prepare.SLEH
         original = subprocess.check_output(['git', '-C', str(XNU), 'show', f'HEAD:{prepare.SLEH}'])

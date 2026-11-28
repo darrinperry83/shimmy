@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Recompose source overlays without mutation and compare the completed build."""
 import argparse
+import fcntl
 import hashlib
 import json
 import re
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from build_vm_baseline import personality_edits, elf_svc_source
+from build_vm_baseline import KERNEL_BUILD_LOCK, personality_edits, elf_svc_source
 import prepare
 
 HERE=Path(__file__).resolve().parent
@@ -34,6 +35,12 @@ def verify_build_collection(build,collection):
     return compiled,compiled_hash.lower()
 
 def audit(candidate):
+    # The builder temporarily overlays the same source tree this audit reads.
+    with KERNEL_BUILD_LOCK.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        return _audit_locked(candidate)
+
+def _audit_locked(candidate):
     build=json.loads((candidate/'build-result.json').read_text())
     collection=json.loads((candidate/'collection-result.json').read_text())
     if build.get('returncode')!=0 or not build['source_restored']:
