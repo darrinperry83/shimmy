@@ -93,3 +93,30 @@ ordinary unread data, spin on writable sockets, or inherit EVFILT_SOCK's
 single-delivery lifecycle behavior where Linux requires repeated level events.
 RDHUP-only one-shot subscriptions must disable every registered native filter
 and MOD must rearm them. Preserve native socket/fileglob/knote ownership.
+
+## Native event-loop checkpoint
+
+31A69145 passes the prepared zero-interest/one-shot ELF as root and UID 65534,
+and the original-library peer-bus reply fixture. Both full matrices pass:
+35 default groups and 37 experimental groups, with all ten resource counts zero
+before the live console is restored. The native socket observer subscribes to
+the socket's own knote list, retains native fd-close teardown and reads actual
+socket state. It does not inherit Darwin's single-delivery lifecycle behavior
+or register ordinary read/write filters for zero-interest sockets. One-shot
+delivery disables every registered filter; MOD rearms them.
+
+Original systemctl now receives status/property and ListUnits replies from the
+live PID 1 private bus. `failed-units-31a.json` records the 27 remaining failed
+units from that reply. dbus-broker still fails at 206/OOM_ADJUST; the private
+manager connection does not establish a healthy external broker or full init.
+The original getty/login/Bash console accepts commands with WindowServer absent.
+[Event evidence](event-evidence.json) binds these claims to the exact candidate,
+source audit, original library, regression matrices and console log digest.
+
+The source audit now also binds the raw-kernel UUID and SHA256 in the completed
+build and linked collection. A previous collection left behind after rebuilding
+cannot qualify based on matching source hashes alone. Six regression tests
+cover matching identity, stale UUIDs, altered binaries and invalid/missing
+metadata. The socket-only guard is assembled by the mounts overlay; the earlier
+reactor source profile composes without that backend (a separate reactor-only
+binary rebuild is not claimed by this checkpoint).

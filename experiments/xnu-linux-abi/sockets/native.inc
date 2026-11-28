@@ -22,6 +22,7 @@ bool rd_linux_socket_domain(struct socket *so,uint64_t *domain)
  lck_spin_lock(&rd_sock_lock);struct rd_sock *s=rd_sock_find_locked(so);
  bool owned=s!=NULL;if(owned)*domain=s->domain;lck_spin_unlock(&rd_sock_lock);return owned;
 }
+int rd_linux_socket_state_kqfilter(struct fileproc *,struct knote *,struct kevent_qos_s *);
 static int rd_sock_ioctl(struct fileproc *,u_long,caddr_t,vfs_context_t);
 static void rd_sock_register(struct rd_sock *);
 static int rd_sock_close(struct fileglob *fg,vfs_context_t ctx)
@@ -79,7 +80,7 @@ static int rd_sock_prepare(proc_t p,int family,uint32_t type,int protocol,struct
  if(error){kfree_type(struct rd_sock,s);return error;}
  error=socreate(AF_UNIX,&so,native_type,0);
  if(error){fp_free(p,fd,fp);kfree_type(struct rd_sock,s);return error;}
- s->ops=socketops;s->ops.fo_close=rd_sock_close;s->ops.fo_ioctl=rd_sock_ioctl;s->socket=so;s->domain=rd_linux_domain_id(p);s->file_owned=true;s->own=rd_sock_current_cred(p);
+ s->ops=socketops;s->ops.fo_close=rd_sock_close;s->ops.fo_ioctl=rd_sock_ioctl;s->ops.fo_kqfilter=rd_linux_socket_state_kqfilter;s->socket=so;s->domain=rd_linux_domain_id(p);s->file_owned=true;s->own=rd_sock_current_cred(p);
  fp->fp_glob->fg_ops=&s->ops;fp->fp_glob->fg_flag=FREAD|FWRITE;fp_set_data(fp,so);
  if(type&0x80000)fp->fp_flags|=FP_CLOEXEC;
  if(type&0x800){fp->fp_glob->fg_flag|=FNONBLOCK;socket_lock(so,1);so->so_state|=SS_NBIO;socket_unlock(so,1);}

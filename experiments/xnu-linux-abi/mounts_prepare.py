@@ -158,5 +158,6 @@ def overlay(root,edits):
     import pidfd_prepare
     import fdcleanup_prepare
     import service_setup_prepare
+    import service_events_prepare
     import mountapi_prepare
-    return mountapi_prepare.overlay(root,service_setup_prepare.overlay(root,fdcleanup_prepare.overlay(root,pidfd_prepare.overlay(root,vfork_prepare.overlay(root,selfsignal_prepare.overlay(root,ambient_prepare.overlay(root,sockets_prepare.overlay(root,lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits)))))))))))
+    return service_events_prepare.overlay(root,mountapi_prepare.overlay(root,service_setup_prepare.overlay(root,fdcleanup_prepare.overlay(root,pidfd_prepare.overlay(root,vfork_prepare.overlay(root,selfsignal_prepare.overlay(root,ambient_prepare.overlay(root,sockets_prepare.overlay(root,lifecycle_prepare.overlay(root,memfd_prepare.overlay(root,inotify_prepare.overlay(root,edits))))))))))))

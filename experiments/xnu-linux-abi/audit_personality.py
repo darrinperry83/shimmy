@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import re
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from build_vm_baseline import personality_edits, elf_svc_source
@@ -10,11 +12,25 @@ import prepare
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE/'out/xnu'
+def verify_build_collection(build,collection):
+    # A successful rebuild can leave the previous collection-result.json in
+    # place until linking completes. Matching source hashes alone cannot bind
+    # that older collection to the newly compiled kernel.
+    matches=re.findall(r'\bUUID:\s+([0-9a-fA-F-]{36})\b',str(build.get('uuid_output','')))
+    if len(matches)!=1:raise ValueError('compiled kernel UUID missing or ambiguous')
+    try:compiled=str(uuid.UUID(matches[0])).upper();linked=str(uuid.UUID(collection.get('kernel_uuid',''))).upper()
+    except (ValueError,AttributeError,TypeError) as error:raise ValueError('invalid compiled/linked kernel UUID') from error
+    compiled_hash=build.get('kernel_sha256','');linked_hash=collection.get('kernel_sha256','')
+    if not isinstance(compiled_hash,str) or not isinstance(linked_hash,str) or not re.fullmatch(r'[0-9a-fA-F]{64}',compiled_hash) or not re.fullmatch(r'[0-9a-fA-F]{64}',linked_hash):raise ValueError('compiled/linked kernel digest missing or invalid')
+    if compiled!=linked or compiled_hash.lower()!=linked_hash.lower():raise ValueError('linked collection does not match compiled kernel identity')
+    return compiled,compiled_hash.lower()
+
 def audit(candidate):
     build=json.loads((candidate/'build-result.json').read_text())
     collection=json.loads((candidate/'collection-result.json').read_text())
     if build.get('returncode')!=0 or not build['source_restored']:
         raise ValueError('build must succeed and restore its source checkout')
+    compiled_uuid,compiled_hash=verify_build_collection(build,collection)
     # sleh is built separately from the feature overlay map; qualify it too.
     import subprocess
     original=subprocess.check_output(['git','-C',str(ROOT),'show',f'HEAD:{prepare.SLEH}'])
@@ -33,7 +49,7 @@ def audit(candidate):
         raise ValueError('source differs from compiled overlay: '+', '.join(changed))
     restored=all((not path.exists()) if before is None else path.read_bytes()==before for path,(before,_) in edits.items())
     if not restored:raise ValueError('source checkout differs from restored baseline')
-    report=dict(kernel_uuid=collection['kernel_uuid'],source_restored=True,all_compiled_overlays_match=True,
+    report=dict(kernel_uuid=collection['kernel_uuid'],build_collection_identity_matches=True,compiled_kernel_uuid=compiled_uuid,compiled_kernel_sha256=compiled_hash,source_restored=True,all_compiled_overlays_match=True,
         svc_source_sha256=build['svc_source_sha256'],svc_source_matches=True,
         overlay_count=len(sources),startup_assembly_offsets=build['startup_assembly_offsets'],sources=sources)
     return report

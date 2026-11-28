@@ -91,3 +91,13 @@ accept, but PID 1 fails event-loop attachment with EOPNOTSUPP, so its private
 D-Bus exchange remains unqualified. Original dbus-broker now reaches child
 setup and fails OOM_ADJUST. Full init, networking and installation remain
 separate gates.
+
+
+The subsequent 31A69145 event-loop checkpoint implements native socket
+lifecycle subscriptions for zero data interests and RDHUP-only ONESHOT. Its
+prepared original-libsystemd peer request/reply and root/nonroot raw fixtures
+pass, followed by all 35 default and 37 experimental groups. Original systemctl
+also receives real PID 1 status/ListUnits replies in the visible console.
+See [event evidence](../service_boot/event-evidence.json). The earlier A72E176D
+failure remains recorded above; full init and the external broker still fail
+their separate acceptance gates.

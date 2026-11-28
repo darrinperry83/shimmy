@@ -43,6 +43,8 @@ CASES=[
  ('procstat',['procstat/diagnose_vm.py']),
  ('procidentity',['procidentity/diagnose_vm.py']),
  ('service-primitives',['sockets/diagnose_streams_vm.py','--service']),
+ ('service-zero-interest',['sockets/diagnose_streams_vm.py','--event-state']),
+ ('service-peer-bus',['service_boot/diagnose_events_vm.py']),
  ('pidfd',['pidfd/diagnose_vm.py']),
  ('console-bootstrap',['init/diagnose_console_bootstrap_vm.py']),
  ('systemd',['installer/diagnose_vm_root.py','--console']),
