@@ -46,7 +46,8 @@ static bool rd_linux_bounded_allowed(uint64_t nr,uint64_t first,uint64_t second,
  case 54: case 55:
   return can_chown;
  case 29:
-  return second==0x5411||second==0x541b||((second&0xc000ffffU)==0xc000ff0bU); /* socket queue and pidfd identity queries */
+  return second==0x5411||second==0x541b||second==0x8910||second==0x8933||
+      ((second&0xc000ffffU)==0xc000ff0bU); /* socket queue, interface and pidfd queries */
  case 167:
   return first==1||first==2||(first>=7&&first<=8)||first==15||first==16||
       (first>=23&&first<=24)||(first>=27&&first<=28)||(first>=38&&first<=39)||

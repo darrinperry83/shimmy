@@ -150,12 +150,15 @@ rt_ifmsg(struct ifnet *ifp)''')
  s=replace_once(s,'__private_extern__ int\ndlil_post_msg(', '''void rd_linux_rtnl_link(struct ifnet *,bool);
 __private_extern__ int
 dlil_post_msg(''')
- s=replace_once(s,'\tstruct net_event_data ev_data;\n\tstruct kev_msg ev_msg;', '''    if (event_subclass==KEV_DL_SUBCLASS &&
-        (event_code==KEV_DL_IF_ATTACHED || event_code==KEV_DL_IF_DETACHING)) {
-        rd_linux_rtnl_link(ifp,event_code==KEV_DL_IF_DETACHING);
+ s=replace_once(s,'dlil_event_internal(struct ifnet *ifp, struct kev_msg *event, bool update_generation)\n{', '''dlil_event_internal(struct ifnet *ifp, struct kev_msg *event, bool update_generation)
+{
+    if (event->vendor_code==KEV_VENDOR_APPLE && event->kev_class==KEV_NETWORK_CLASS &&
+        event->kev_subclass==KEV_DL_SUBCLASS &&
+        (event->event_code==KEV_DL_IF_ATTACHED || event->event_code==KEV_DL_IF_DETACHING ||
+        event->event_code==KEV_DL_LINK_ON || event->event_code==KEV_DL_LINK_OFF)) {
+        rd_linux_rtnl_link(ifp,event->event_code==KEV_DL_IF_DETACHING);
     }
-\tstruct net_event_data ev_data;
-\tstruct kev_msg ev_msg;''')
+''')
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/netinet/in_pcb.h')
  anchor='#define INP2_CONNECTION_IDLE            0x00800000 /* Connection is idle */'

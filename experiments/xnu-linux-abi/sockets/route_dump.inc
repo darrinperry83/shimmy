@@ -2,9 +2,12 @@
  * Related wire contracts also exist in src/netlink_route_snapshot.c. */
 #include <kern/thread_call.h>
 #include <net/if.h>
+#include <net/if_media.h>
+#include <net/if_private.h>
 #include <net/if_types.h>
 #include <net/kpi_interface.h>
 #include <sys/kpi_mbuf.h>
+#include <sys/sockio_private.h>
 #include <netinet6/scope6_var.h>
 
 struct rd_route_header { uint32_t length; uint16_t type, flags; uint32_t sequence, port; };
@@ -15,6 +18,8 @@ _Static_assert(sizeof(struct rd_route_header)==16 && sizeof(struct rd_route_link
     sizeof(struct rd_route_addr)==8 && sizeof(struct rd_route_attribute)==4,"Linux rtnetlink layout");
 
 enum { RD_ROUTE_REQUEST_MAX=152, RD_ROUTE_RESPONSE_MAX=8192, RD_ROUTE_MULTI=2 };
+enum { RD_LINK_LOWER_UP=0x10000, RD_IFLA_OPERSTATE=16, RD_IFLA_CARRIER=33 };
+enum { RD_OPER_UNKNOWN=0, RD_OPER_DOWN=2, RD_OPER_UP=6 };
 struct rd_route_dump {
     uint8_t *bytes;
     size_t used, capacity;
@@ -62,6 +67,49 @@ rd_route_ifname(ifnet_t interface, char name[IFNAMSIZ])
     return length > 0 && length < IFNAMSIZ ? 0 : ENAMETOOLONG;
 }
 
+int rd_linux_interface_ioctl(proc_t,int,uint32_t,user_addr_t);
+
+int
+rd_linux_interface_ioctl(proc_t p, int fd, uint32_t request, user_addr_t address)
+{
+    struct fileproc *fp=NULL;
+    int error=fp_get_ftype(p,fd,DTYPE_SOCKET,ENOTSOCK,&fp);
+    if (error) return error;
+    bool linux_socket=fp->fp_glob->fg_ops->fo_close==rd_sock_close;
+    fp_drop(p,fd,fp,0);
+    if (!linux_socket) return ENOTTY;
+
+    struct {
+        char name[16];
+        int32_t index;
+        uint8_t padding[20];
+    } ifreq;
+    _Static_assert(sizeof(ifreq)==40 && IFNAMSIZ==16,"Linux arm64 ifreq");
+    error=copyin(address,&ifreq,sizeof(ifreq));
+    if (error) return error;
+    ifnet_t *interfaces=NULL;
+    uint32_t count=0;
+    error=ifnet_list_get(IFNET_FAMILY_ANY,&interfaces,&count);
+    if (error) return error;
+    error=ENODEV;
+    for (uint32_t i=0;i<count;i++) {
+        char name[IFNAMSIZ]={};
+        if (rd_route_ifname(interfaces[i],name)) continue;
+        uint32_t index=ifnet_index(interfaces[i]);
+        if (request==0x8910) { /* SIOCGIFNAME */
+            if (index!=(uint32_t)ifreq.index) continue;
+            memcpy(ifreq.name,name,sizeof(name));
+        } else { /* SIOCGIFINDEX */
+            if (strncmp(name,ifreq.name,sizeof(name))) continue;
+            ifreq.index=index;
+        }
+        error=0;
+        break;
+    }
+    ifnet_list_free(interfaces);
+    return error?error:copyout(&ifreq,address,sizeof(ifreq));
+}
+
 static struct rd_route_link
 rd_route_link_info(ifnet_t interface)
 {
@@ -83,14 +131,31 @@ rd_route_link_info(ifnet_t interface)
 }
 
 static void
-rd_route_link_message(struct rd_route_dump *dump, const struct rd_route_link *link,
+rd_route_link_message(struct rd_route_dump *dump, struct rd_route_link link,
     const char *name, uint32_t mtu, ifnet_t interface, uint16_t message)
 {
+    uint8_t state=RD_OPER_UNKNOWN;
+    if (!(link.flags&IFF_UP) || message==17) {
+        state=RD_OPER_DOWN;
+    } else if (link.flags&IFF_LOOPBACK) {
+        state=RD_OPER_UP;
+    } else if (interface) {
+        struct ifmediareq64 media={};
+        strlcpy(media.ifm_name,name,sizeof(media.ifm_name));
+        if (!ifnet_ioctl(interface,AF_INET,SIOCGIFMEDIA64,&media) &&
+            (media.ifm_status&IFM_AVALID)) {
+            state=(media.ifm_status&IFM_ACTIVE)?RD_OPER_UP:RD_OPER_DOWN;
+        }
+    }
+    uint8_t carrier=state==RD_OPER_UP;
+    if (carrier) link.flags|=RD_LINK_LOWER_UP;
     size_t base = dump->used;
     rd_route_put(dump,NULL,sizeof(struct rd_route_header));
-    rd_route_put(dump,link,sizeof(*link));
+    rd_route_put(dump,&link,sizeof(link));
     rd_route_attr(dump,3,name,(uint16_t)(strlen(name)+1));
     if (mtu) rd_route_attr(dump,4,&mtu,sizeof(mtu));
+    rd_route_attr(dump,RD_IFLA_OPERSTATE,&state,sizeof(state));
+    if (state!=RD_OPER_UNKNOWN) rd_route_attr(dump,RD_IFLA_CARRIER,&carrier,sizeof(carrier));
     uint8_t address[32], length=interface?ifnet_addrlen(interface):0;
     if (length && length<=sizeof(address) && !ifnet_lladdr_copy_bytes(interface,address,length)) {
         rd_route_attr(dump,1,address,length);
@@ -166,7 +231,7 @@ rd_route_snapshot(struct rd_route_dump *dump, bool links, uint8_t family)
         if ((error=rd_route_ifname(interface,name))) break;
         if (links) {
             struct rd_route_link link=rd_route_link_info(interface);
-            rd_route_link_message(dump,&link,name,ifnet_mtu(interface),interface,16);
+            rd_route_link_message(dump,link,name,ifnet_mtu(interface),interface,16);
             continue;
         }
         ifaddr_t *addresses=NULL;
@@ -370,7 +435,14 @@ rd_route_deliver(thread_call_param_t arg0 __unused, thread_call_param_t arg1 __u
         struct rd_route_dump dump={.bytes=bytes,.capacity=sizeof(bytes)};
         if (queued) {
             if (event.group==RD_ROUTE_LINK_GROUP) {
-                rd_route_link_message(&dump,&event.link,event.name,event.mtu,NULL,event.message);
+                ifnet_t interface=NULL;
+                if (event.message==16 && !ifnet_find_by_name(event.name,&interface) &&
+                    ifnet_index(interface)!=event.link.index) {
+                    ifnet_release(interface);
+                    interface=NULL;
+                }
+                rd_route_link_message(&dump,event.link,event.name,event.mtu,interface,event.message);
+                if (interface) ifnet_release(interface);
             } else {
                 int error=rd_route_addr_message(&dump,event.link.index,event.interface_flags,
                     event.name,&event.local,&event.mask,&event.peer,event.message);

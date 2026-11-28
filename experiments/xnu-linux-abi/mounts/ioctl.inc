@@ -80,9 +80,11 @@ static int rd_tty_to_native(const struct rd_lx_termios *l,struct termios *t,cons
 pid_t rd_linux_pid_public(proc_t,pid_t);
 int rd_linux_pid_selector(proc_t,pid_t,pid_t *,bool);
 int rd_linux_pidfd_info(proc_t,int,uint32_t,user_addr_t);
+int rd_linux_interface_ioctl(proc_t,int,uint32_t,user_addr_t);
 int rd_linux_terminal_ioctl(proc_t p,int fd,uint32_t request,user_addr_t address)
 {
     if ((request & 0xc000ffffU) == 0xc000ff0bU) return rd_linux_pidfd_info(p,fd,request,address);
+    if (request==0x8910 || request==0x8933) return rd_linux_interface_ioctl(p,fd,request,address);
     struct fileproc *fp=NULL;int error=fp_lookup(p,fd,&fp,0);if(error)return error;
     if(!(fp->f_flag&(FREAD|FWRITE))){fp_drop(p,fd,fp,0);return EBADF;}
     struct vfs_context ctx=*vfs_context_current();ctx.vc_ucred=fp->fp_glob->fg_cred;
