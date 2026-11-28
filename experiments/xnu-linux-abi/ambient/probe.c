@@ -1,9 +1,65 @@
-/* Empty ambient capability set: no grant or Linux capability mutation. */
+/* Linux capability wire negotiation and the empty ambient set. */
 typedef unsigned long U;
 static long sc(U n,U a,U b,U c,U d,U e,U f)
 {register U x0 __asm__("x0")=a,x1 __asm__("x1")=b,x2 __asm__("x2")=c,x3 __asm__("x3")=d,x4 __asm__("x4")=e,x5 __asm__("x5")=f,x8 __asm__("x8")=n;__asm__ volatile("svc #0":"+r"(x0):"r"(x1),"r"(x2),"r"(x3),"r"(x4),"r"(x5),"r"(x8):"memory","cc");return (long)x0;}
 #define S(n,a,b,c,d,e,f) sc(n,(U)(a),(U)(b),(U)(c),(U)(d),(U)(e),(U)(f))
 #define CHECK(e) do{if(!(e)){static const char m[]="AMBIENT_CHECK " #e "\n";S(64,2,m,sizeof(m)-1,0,0,0);return 201;}}while(0)
+struct cap_header {unsigned version;int pid;};
+struct cap_word {unsigned effective,permitted,inheritable;};
+static int capability_abi(long uid,long euid)
+{
+ const unsigned v1=0x19980330,v2=0x20071026,v3=0x20080522;
+ struct cap_header header={0,0};
+ struct cap_word words[2]={{0},{0}};
+ CHECK(S(90,&header,0,0,0,0,0)==0&&header.version==v3);
+ header.version=0;
+ CHECK(S(90,&header,words,0,0,0,0)==-22&&header.version==v3);
+ header.version=0;
+ CHECK(S(91,&header,words,0,0,0,0)==-22&&header.version==v3);
+ CHECK(S(90,1,words,0,0,0,0)==-14&&S(91,1,words,0,0,0,0)==-14);
+ header.pid=-1;
+ CHECK(S(90,&header,words,0,0,0,0)==-22&&S(91,&header,words,0,0,0,0)==-1);
+ header.pid=0x7fffffff;
+ CHECK(S(90,&header,words,0,0,0,0)==-3);
+ header.pid=(int)S(172,0,0,0,0,0,0);
+ if(uid&&euid){
+  header.version=v1;
+  words[0]=(struct cap_word){1,1,1};words[1]=(struct cap_word){7,7,7};
+  CHECK(S(90,&header,words,0,0,0,0)==0&&!words[0].effective&&!words[0].permitted&&!words[0].inheritable);
+  CHECK(words[1].effective==7&&words[1].permitted==7&&words[1].inheritable==7);
+  header.version=v2;
+  CHECK(S(90,&header,words,0,0,0,0)==0&&!words[1].effective&&!words[1].permitted&&!words[1].inheritable);
+  header.version=v3;
+  CHECK(S(90,&header,1,0,0,0,0)==-14&&S(91,&header,1,0,0,0,0)==-14);
+  CHECK(S(91,&header,words,0,0,0,0)==0);
+  words[1].permitted=0x80000000;
+  CHECK(S(91,&header,words,0,0,0,0)==0);
+  words[0].effective=words[0].permitted=1;
+  CHECK(S(91,&header,words,0,0,0,0)==-1);
+  CHECK(S(90,&header,words,0,0,0,0)==0&&!words[0].effective&&!words[0].permitted);
+ }
+#ifdef RD_AMBIENT_CONSTRAINTS
+ if(!uid||!euid){
+  CHECK(S(90,&header,words,0,0,0,0)==-95&&S(91,&header,words,0,0,0,0)==-95);
+  long child=S(220,17,0,0,0,0,0);
+  CHECK(child>=0);
+  if(!child){
+   CHECK(S(147,65534,65534,0,0,0,0)==0);
+   CHECK(S(175,0,0,0,0,0,0)==65534);
+   header.pid=0;
+   CHECK(S(90,&header,words,0,0,0,0)==-95);
+   CHECK(S(147,65534,65534,65534,0,0,0)==0);
+   CHECK(S(90,&header,words,0,0,0,0)==0);
+   CHECK(!words[0].effective&&!words[0].permitted&&!words[0].inheritable);
+   S(94,0,0,0,0,0,0);
+   return 201;
+  }
+  int status=0;
+  CHECK(S(260,child,&status,0,0,0,0)==child&&status==0);
+ }
+#endif
+ return 0;
+}
 static int probe(void)
 {
  long uid=S(174,0,0,0,0,0,0),euid=S(175,0,0,0,0,0,0),gid=S(176,0,0,0,0,0,0),egid=S(177,0,0,0,0,0,0);
@@ -24,11 +80,10 @@ static int probe(void)
  CHECK(S(167,47,4,0,0,0,0)==0);
  CHECK(S(174,0,0,0,0,0,0)==uid&&S(175,0,0,0,0,0,0)==euid&&S(176,0,0,0,0,0,0)==gid&&S(177,0,0,0,0,0,0)==egid);
 #ifdef RD_AMBIENT_CONSTRAINTS
- /* Querying ambient absence must not make other capability operations succeed. */
- CHECK(S(91,(void *)1,(void *)1,0,0,0,0)==-38&&S(90,(void *)1,(void *)1,0,0,0,0)==-38);
  CHECK(S(167,24,0,0,0,0,0)==-38);
  static const char boundary[]="XNU_AMBIENT_BOUNDARIES_PASS\n";S(64,1,boundary,sizeof(boundary)-1,0,0,0);
 #endif
+ if(capability_abi(uid,euid))return 201;
  static const char pass[]="LINUX_EMPTY_AMBIENT_CORE_PASS\n";CHECK(S(64,1,pass,sizeof(pass)-1,0,0,0)==sizeof(pass)-1);return 0;
 }
 void _start(void){int result=probe();S(94,result,0,0,0,0,0);for(;;){}}
