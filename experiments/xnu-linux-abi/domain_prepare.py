@@ -80,8 +80,8 @@ def overlay(root,edits):
     text=replace_once(text,'\tpgrp_rele(pg);\n\tfdt_destroy(child);',
                       '\tif(!shadow_proc)rd_linux_domain_forget(child);\n\tpgrp_rele(pg);\n\tfdt_destroy(child);')
     text=replace_once(text,'        if (rd_linux_subreaper_get(ancestor) && !(ancestor->p_lflag & P_LEXIT)) {',
-                      '        if(!rd_linux_domain_same(exiting,ancestor))break;\n        if ((rd_linux_subreaper_get(ancestor)||rd_linux_domain_leader(ancestor)) && !(ancestor->p_lflag & P_LEXIT)) {')
+                      '        if(!rd_linux_domain_same(exiting,ancestor)||!rd_pidns_same(exiting,ancestor))break;\n        if ((rd_linux_subreaper_get(ancestor)||rd_pidns_init(ancestor)) && !(ancestor->p_lflag & P_LEXIT)) {')
     text=replace_once(text,'    if (adopter == PROC_NULL || (child->p_lflag & P_LTRACED) ||',
-                      '    if (adopter == PROC_NULL || !rd_linux_domain_same(adopter,child) || (child->p_lflag & P_LTRACED) ||')
+                      '    if (adopter == PROC_NULL || !rd_linux_pid_visible(adopter,child) || (child->p_lflag & P_LTRACED) ||')
     edits[path]=(before,text.encode())
     return edits

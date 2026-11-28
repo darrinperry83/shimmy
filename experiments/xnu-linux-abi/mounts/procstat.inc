@@ -7,7 +7,8 @@ int rd_linux_proc_snapshot(proc_t,struct proc_bsdinfo *,struct proc_taskinfo *);
 static uint32_t rd_rt_tty_device(proc_t,dev_t);
 static uint64_t rd_rt_stat_ticks(uint64_t absolute)
 {uint64_t ns=0;absolutetime_to_nanoseconds(absolute,&ns);return ns/10000000;}
-static int rd_rt_stat(proc_t observer,proc_t p,char *out,size_t capacity)
+static int rd_rt_stat(proc_t observer,struct rd_linux_domain *domain,struct rd_pidns *view,
+    proc_t p,char *out,size_t capacity)
 {
     struct proc_bsdinfo b={};struct proc_taskinfo t={};
     int error=rd_linux_proc_snapshot(p,&b,&t);if(error)return -error;
@@ -28,14 +29,14 @@ static int rd_rt_stat(proc_t observer,proc_t p,char *out,size_t capacity)
     uint64_t major_faults=(uint32_t)t.pti_pageins;
     uint64_t minor_faults=t.pti_faults>t.pti_pageins?(uint32_t)(t.pti_faults-t.pti_pageins):0;
     uint32_t tty=b.e_tdev==NODEV?0:rd_rt_tty_device(observer,b.e_tdev);
-    pid_t foreground=tty?rd_linux_pid_public(observer,b.e_tpgid):-1;
+    pid_t foreground=tty?rd_pidns_number(domain,view,b.e_tpgid):-1;
     return snprintf(out,capacity,
         "%d (%s) %c %d %d %d %u %d 0 " /* fields 1..9 */
         "%llu %llu %llu %llu %llu %llu %llu %llu " /* 10..17 */
         "%d %d %d 0 %llu %llu %llu %llu " /* 18..25 */
         "0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n", /* 26..52 */
-        rd_linux_pid_public(observer,proc_getpid(p)),b.pbi_comm,state,rd_linux_pid_parent(p),
-        rd_linux_pid_public(observer,b.pbi_pgid),rd_linux_pid_public(observer,sid),tty,foreground,
+        rd_pidns_number(domain,view,proc_getpid(p)),b.pbi_comm,state,rd_pidns_parent_in_view(domain,view,p),
+        rd_pidns_number(domain,view,b.pbi_pgid),rd_pidns_number(domain,view,sid),tty,foreground,
         minor_faults,(uint64_t)children.ru_minflt,major_faults,(uint64_t)children.ru_majflt,
         rd_rt_stat_ticks(t.pti_total_user),rd_rt_stat_ticks(t.pti_total_system),child_user,child_system,
         20+b.pbi_nice,b.pbi_nice,t.pti_threadnum,start,t.pti_virtual_size,

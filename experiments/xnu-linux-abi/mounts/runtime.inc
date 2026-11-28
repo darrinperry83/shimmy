@@ -26,7 +26,7 @@ enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
 #define RD_SYS_NODE_COUNT (RD_SYS_LAST-RD_SYS_FS+1)
 #define RD_RT_STATIC_COUNT (RD_SYS_NODE_COUNT+RD_RT_HOSTNAME-RD_RT_SYS+1)
 static LCK_GRP_DECLARE(rd_rt_nodes_group,"rd_linux_runtime_nodes");
-struct rd_rt_mount {lck_mtx_t nodes_lock;vnode_t sysnodes[RD_RT_STATIC_COUNT];uint32_t sysvid[RD_RT_STATIC_COUNT];mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;bool sysfs;struct timespec created;};
+struct rd_rt_mount {lck_mtx_t nodes_lock;vnode_t sysnodes[RD_RT_STATIC_COUNT];uint32_t sysvid[RD_RT_STATIC_COUNT];mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;struct rd_pidns *pid_view;bool sysfs;struct timespec created;};
 struct rd_rt_node {struct rd_rt_mount *fs;enum rd_rt_key key;pid_t pid;uint64_t unique,ino;enum vtype type;mode_t mode;int fd;};
 static const struct rd_sys_entry {enum rd_rt_key parent,key;const char *name;bool file;} rd_sys_entries[]={
     {RD_RT_ROOT,RD_SYS_FS,"fs",false},{RD_SYS_FS,RD_SYS_CGROUP,"cgroup",false},
@@ -58,9 +58,9 @@ static int rd_rt_access(struct rd_rt_mount *fs,vfs_context_t ctx)
         !suser(vfs_context_ucred(ctx),NULL))return 0;
     return EACCES;
 }
-static proc_t rd_rt_target(struct rd_rt_node *node,vfs_context_t ctx)
+static proc_t rd_rt_target(struct rd_rt_node *node)
 {
-    proc_t p=rd_linux_pid_resolve(vfs_context_proc(ctx),node->pid);
+    proc_t p=rd_pidns_resolve(node->fs->owner,node->fs->pid_view,node->pid);
     if(p&&proc_uniqueid(p)!=node->unique){proc_rele(p);p=PROC_NULL;}
     return p;
 }
@@ -101,13 +101,13 @@ static int rd_rt_getattr(struct vnop_getattr_args *ap)
     struct rd_rt_node *node=vnode_fsnode(ap->a_vp);struct vnode_attr *va=ap->a_vap;
     int error=rd_rt_access(node->fs,ap->a_context);if(error)return error;
     uid_t uid=0;gid_t gid=0;
-    if(node->pid){proc_t p=rd_rt_target(node,ap->a_context);if(!p)return ENOENT;
+    if(node->pid){proc_t p=rd_rt_target(node);if(!p)return ENOENT;
         kauth_cred_t cred=kauth_cred_proc_ref(p);uid=kauth_cred_getruid(cred);gid=kauth_cred_getrgid(cred);kauth_cred_unref(&cred);proc_rele(p);}
     VATTR_RETURN(va,va_type,node->type);VATTR_RETURN(va,va_mode,node->mode);
     VATTR_RETURN(va,va_uid,uid);VATTR_RETURN(va,va_gid,gid);
     VATTR_RETURN(va,va_fileid,node->ino);VATTR_RETURN(va,va_nlink,node->type==VDIR?2:1);
     VATTR_RETURN(va,va_fsid,node->fs->mp->mnt_vfsstat.f_fsid.val[0]);VATTR_RETURN(va,va_rdev,0);
-    uint64_t size=node->key==RD_RT_MOUNTS_LINK?11:0;if(node->key==RD_RT_SELF){char link[32];size=snprintf(link,sizeof(link),"%d",rd_linux_pid_public(vfs_context_proc(ap->a_context),proc_getpid(vfs_context_proc(ap->a_context))));}
+    uint64_t size=node->key==RD_RT_MOUNTS_LINK?11:0;if(node->key==RD_RT_SELF){char link[32];size=snprintf(link,sizeof(link),"%d",rd_pidns_project(node->fs->owner,node->fs->pid_view,vfs_context_proc(ap->a_context)));}
     VATTR_RETURN(va,va_data_size,size);VATTR_RETURN(va,va_data_alloc,0);VATTR_RETURN(va,va_iosize,PAGE_SIZE);
     VATTR_RETURN(va,va_create_time,node->fs->created);VATTR_RETURN(va,va_modify_time,node->fs->created);
     VATTR_RETURN(va,va_access_time,node->fs->created);VATTR_RETURN(va,va_change_time,node->fs->created);
@@ -163,7 +163,7 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
             uint64_t number=0;
             for(unsigned i=0;i<ap->a_cnp->cn_namelen;i++){unsigned d=ap->a_cnp->cn_nameptr[i]-'0';if(d>9||number>(INT32_MAX-d)/10)return ENOENT;number=number*10+d;}
             if(!number)return ENOENT;
-            proc_t p=rd_linux_pid_resolve(vfs_context_proc(ctx),(pid_t)number);if(!p)return ENOENT;
+            proc_t p=rd_pidns_resolve(parent->fs->owner,parent->fs->pid_view,(pid_t)number);if(!p)return ENOENT;
             pid=(pid_t)number;unique=proc_uniqueid(p);proc_rele(p);key=RD_RT_PROCESS;
         }
     }else if(parent->key==RD_RT_SYS||parent->key==RD_RT_KERNEL||parent->key==RD_RT_RANDOM){
@@ -185,7 +185,7 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
         uint64_t fd=0;for(unsigned i=0;i<ap->a_cnp->cn_namelen;i++){
             unsigned digit=ap->a_cnp->cn_nameptr[i]-'0';if(digit>9||fd>(INT32_MAX-digit)/10)return ENOENT;fd=fd*10+digit;}
         if(fd>=(1U<<24)||parent->unique>=(1ULL<<39))return EOVERFLOW;
-        proc_t target=rd_rt_target(parent,ctx);if(!target)return ENOENT;
+        proc_t target=rd_rt_target(parent);if(!target)return ENOENT;
         /* exec lookup uses XNU's unpublished shadow proc. It preserves the
          * process unique ID but has a different proc pointer from proc_find.
          * The identity checks above authorize self access across that handoff. */
@@ -227,16 +227,18 @@ static int rd_rt_readlink(struct vnop_readlink_args *ap)
         if(!error)error=uiomove(path,(int)strlen(path),ap->a_uio);kfree_data(path,MAXPATHLEN);return error;
     }
     if(node->key!=RD_RT_SELF)return EINVAL;
-    char text[32];int length=snprintf(text,sizeof(text),"%d",rd_linux_pid_public(vfs_context_proc(ap->a_context),proc_getpid(vfs_context_proc(ap->a_context))));
+    pid_t self=rd_pidns_project(node->fs->owner,node->fs->pid_view,vfs_context_proc(ap->a_context));
+    if(!self)return ENOENT;
+    char text[32];int length=snprintf(text,sizeof(text),"%d",self);
     return uiomove(text,length,ap->a_uio);
 }
 struct rd_rt_pid_entry {pid_t pid;uint64_t unique;};
-struct rd_rt_pid_snapshot {uint64_t domain;pid_t after;size_t count,capacity;struct rd_rt_pid_entry *items;};
+struct rd_rt_pid_snapshot {struct rd_rt_mount *fs;pid_t after;size_t count,capacity;struct rd_rt_pid_entry *items;};
 static int rd_rt_collect_pid(proc_t p,void *context)
 {
     struct rd_rt_pid_snapshot *s=context;
-    if(proc_is_shadow(p)||rd_linux_domain_id(p)!=s->domain)return PROC_RETURNED;
-    pid_t pid=rd_linux_pid_public(p,proc_getpid(p));if(pid<=s->after)return PROC_RETURNED;
+    if(proc_is_shadow(p))return PROC_RETURNED;
+    pid_t pid=rd_pidns_project(s->fs->owner,s->fs->pid_view,p);if(pid<=s->after)return PROC_RETURNED;
     struct rd_rt_pid_entry item={pid,proc_uniqueid(p)};size_t i;
     if(s->count<s->capacity){
         i=s->count++;s->items[i]=item;
@@ -326,7 +328,7 @@ static int rd_rt_readdir(struct vnop_readdir_args *ap)
         if(!capacity){error=ERANGE;goto done;}
         struct rd_rt_pid_entry *items=kalloc_data(capacity*sizeof(*items),Z_WAITOK|Z_ZERO);
         if(!items){error=ENOMEM;goto done;}
-        struct rd_rt_pid_snapshot s={node->fs->domain,offset>=16?(pid_t)(offset-16):0,0,capacity,items};
+        struct rd_rt_pid_snapshot s={node->fs,offset>=16?(pid_t)(offset-16):0,0,capacity,items};
         proc_iterate(PROC_ALLPROCLIST,rd_rt_collect_pid,&s,NULL,NULL);
         qsort(items,s.count,sizeof(*items),rd_rt_pid_compare);
         for(size_t i=0;i<s.count;i++){
@@ -353,7 +355,7 @@ static int rd_rt_read(struct vnop_read_args *ap)
     if(uio_offset(ap->a_uio)<0)return EINVAL;
     char *text=kalloc_data(4096,Z_WAITOK|Z_ZERO);if(!text)return ENOMEM;int length=0;
     proc_t target=PROC_NULL;
-    if(node->pid){target=rd_rt_target(node,ctx);if(!target){error=ENOENT;goto done;}}
+    if(node->pid){target=rd_rt_target(node);if(!target){error=ENOENT;goto done;}}
     if(node->key==RD_RT_MOUNTINFO||node->key==RD_RT_MOUNTS){
         if(target->p_fd.fd_rdir!=vfs_context_proc(ctx)->p_fd.fd_rdir)error=ENOTSUP;
         else error=rd_mount_report_read(ap->a_uio,ctx,node->key==RD_RT_MOUNTINFO);
@@ -389,7 +391,7 @@ static int rd_rt_read(struct vnop_read_args *ap)
          * form this domain's unchanged initial identity mapping. */
         length=snprintf(text,4096,"         0          0 4294967295\n");
     }else if(node->key==RD_RT_STAT){
-        length=rd_rt_stat(vfs_context_proc(ctx),target,text,4096);
+        length=rd_rt_stat(vfs_context_proc(ctx),node->fs->owner,node->fs->pid_view,target,text,4096);
         if(length<0){error=-length;goto done;}
     }else if(node->key==RD_RT_COMM)length=snprintf(text,4096,"%s\n",target->p_comm);
     else if(node->key==RD_RT_STATUS){
@@ -399,7 +401,7 @@ static int rd_rt_read(struct vnop_read_args *ap)
         char state=target->p_stat==SZOMB?'Z':target->p_stat==SSTOP?'T':target->p_stat==SSLEEP?'S':'R';
         length=snprintf(text,4096,"Name:\t%s\nState:\t%c\nTgid:\t%d\nPid:\t%d\nPPid:\t%d\nUid:\t%u\t%u\t%u\t%u\nGid:\t%u\t%u\t%u\t%u\nThreads:\t%d\nNoNewPrivs:\t%d\n"
             "CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\n",
-            target->p_comm,state,node->pid,node->pid,rd_linux_pid_parent(target),kauth_cred_getruid(cred),kauth_cred_getuid(cred),kauth_cred_getsvuid(cred),kauth_cred_getuid(cred),kauth_cred_getrgid(cred),kauth_cred_getgid(cred),kauth_cred_getsvgid(cred),kauth_cred_getgid(cred),rd_rt_threads(target),
+            target->p_comm,state,node->pid,node->pid,rd_pidns_parent_in_view(node->fs->owner,node->fs->pid_view,target),kauth_cred_getruid(cred),kauth_cred_getuid(cred),kauth_cred_getsvuid(cred),kauth_cred_getuid(cred),kauth_cred_getrgid(cred),kauth_cred_getgid(cred),kauth_cred_getsvgid(cred),kauth_cred_getgid(cred),rd_rt_threads(target),
             (os_atomic_load(&target->p_ladvflag,acquire)&P_RDXNU_NO_NEW_PRIVS)!=0,
             inheritable,permitted,effective,bounding,ambient);
         kauth_cred_unref(&cred);
@@ -486,9 +488,10 @@ static int rd_rt_mount_native(mount_t mp,vnode_t device,user_addr_t data,vfs_con
     if(!fs->owner){kfree_type(struct rd_rt_mount,fs);return EPERM;}
     lck_mtx_init(&fs->nodes_lock,&rd_rt_nodes_group,LCK_ATTR_NULL);
     fs->mp=mp;fs->domain=domain;fs->sysfs=!strcmp(mp->mnt_vfsstat.f_fstypename,"rdsysfs");nanotime(&fs->created);
+    if(!fs->sysfs)fs->pid_view=rd_pidns_hold(vfs_context_proc(ctx));
     vnode_t root=NULLVP;int error=rd_rt_node_get(fs,RD_RT_ROOT,0,0,NULLVP,NULL,&root);
-    if(error){lck_mtx_destroy(&fs->nodes_lock,&rd_rt_nodes_group);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
-    error=vnode_ref(root);if(error){vnode_recycle(root);vnode_put(root);lck_mtx_destroy(&fs->nodes_lock,&rd_rt_nodes_group);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
+    if(error){lck_mtx_destroy(&fs->nodes_lock,&rd_rt_nodes_group);rd_pidns_release(fs->pid_view);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
+    error=vnode_ref(root);if(error){vnode_recycle(root);vnode_put(root);lck_mtx_destroy(&fs->nodes_lock,&rd_rt_nodes_group);rd_pidns_release(fs->pid_view);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return error;}
     fs->root=root;vnode_put(root);vfs_setfsprivate(mp,fs);vfs_getnewfsid(mp);
     strlcpy(mp->mnt_vfsstat.f_mntfromname,fs->sysfs?"sysfs":"proc",sizeof(mp->mnt_vfsstat.f_mntfromname));return 0;
 }
@@ -502,7 +505,7 @@ static int rd_rt_unmount(mount_t mp,int flags,vfs_context_t ctx)
     if(!error&&!(flags&MNT_FORCE)&&vnode_isinuse(root,1))error=EBUSY;
     if(error){vnode_put(root);return error;}
     vnode_rele(root);vnode_recycle(root);vnode_put(root);vfs_setfsprivate(mp,NULL);
-    lck_mtx_destroy(&fs->nodes_lock,&rd_rt_nodes_group);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return 0;
+    lck_mtx_destroy(&fs->nodes_lock,&rd_rt_nodes_group);rd_pidns_release(fs->pid_view);rd_linux_domain_release(fs->owner);kfree_type(struct rd_rt_mount,fs);return 0;
 }
 static int rd_rt_statfs(mount_t mp,struct vfs_attr *va,vfs_context_t ctx)
 {

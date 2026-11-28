@@ -78,6 +78,23 @@ int rd_linux_mount_authorize(proc_t p)
     if(error)return error;
     return rd_linux_domain_id(p)&&p->p_fd.fd_rdir?0:EPERM;
 }
+int
+rd_linux_chroot(proc_t p, user_addr_t path)
+{
+    int error = rd_linux_mount_authorize(p);
+    if (error)
+        return error;
+    proc_dirs_lock_shared(p);
+    vnode_t root = p->p_fd.fd_rdir;
+    error = root ? vnode_getwithref(root) : EPERM;
+    proc_dirs_unlock_shared(p);
+    if (error)
+        return error;
+    error = rd_chroot(p, path, root);
+    vnode_put(root);
+    return error;
+}
+
 static int rd_linux_mount_memory(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags,bool devices)
 {
     rd_mount_step(1,0);vfs_context_t ctx=vfs_context_current();int error=suser(vfs_context_ucred(ctx),NULL);

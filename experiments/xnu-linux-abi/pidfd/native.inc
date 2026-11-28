@@ -70,7 +70,7 @@ static proc_t rd_pidfd_find(proc_t observer,pid_t pid,bool *zombie)
 {
     *zombie=false;proc_t p=proc_find(pid);
     if(!p){p=proc_find_zombref(pid);*zombie=p!=PROC_NULL;}
-    if(p&&rd_linux_domain_id(observer)&&!rd_linux_domain_same(observer,p)){
+    if(p&&rd_linux_domain_id(observer)&&!rd_linux_pid_visible(observer,p)){
         if(*zombie)proc_drop_zombref(p);else proc_rele(p);return PROC_NULL;}
     return p;
 }

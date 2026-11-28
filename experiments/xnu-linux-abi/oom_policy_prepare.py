@@ -11,9 +11,9 @@ def overlay(root, edits):
     before, data = edits[path]
     text = replace_once(data.decode(), '    uint64_t cgroup;\n    bool alive;',
                         '    uint64_t cgroup;\n    short oom_score, oom_floor;\n    bool alive;')
-    text = replace_once(text, 'fresh->cgroup=source->cgroup;break;',
-                        'fresh->cgroup=source->cgroup;fresh->oom_score=source->oom_score;\n'
-                        '                fresh->oom_floor=source->oom_floor;break;')
+    text = replace_once(text, '        fresh->cgroup=source->cgroup;',
+                        '        fresh->cgroup=source->cgroup;fresh->oom_score=source->oom_score;\n'
+                        '        fresh->oom_floor=source->oom_floor;')
     edits[path] = (before, text.encode() + b'\n' + (HERE / 'service_boot/oom_policy.inc').read_bytes())
 
     path = root / 'bsd/kern/kern_fork.c'

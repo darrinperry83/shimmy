@@ -22,7 +22,7 @@ def overlay(root,edits):
     s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
         '    else if(nr==161){int error=rd_linux_sethostname(p,get_saved_state_reg(state,0),(int)get_saved_state_reg(state,1));value=error?-rd_linux_errno(error):0;}\n    else if (nr == 291) value=rd_linux_statx(p,state);')
     s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
-        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if((nr==25&&((get_saved_state_reg(state,1)>=5&&get_saved_state_reg(state,1)<=7)||(get_saved_state_reg(state,1)>=36&&get_saved_state_reg(state,1)<=38)))||nr==32||nr==33||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||(nr>=52&&nr<=55)||nr==82||nr==83||nr==88||nr==102||nr==103||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==179||nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==47||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
+        '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if((nr==25&&((get_saved_state_reg(state,1)>=5&&get_saved_state_reg(state,1)<=7)||(get_saved_state_reg(state,1)>=36&&get_saved_state_reg(state,1)<=38)))||nr==32||nr==33||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||nr==51||(nr>=52&&nr<=55)||nr==82||nr==83||nr==88||nr==102||nr==103||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==179||nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==47||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
     # MAP_STACK is a Linux hint, not Darwin's similarly numbered flag.
     s=replace_once(s,'if ((flags & ~0x1832ULL) || !(flags & 2)) return -95;',
         'if ((flags & ~0x21833ULL) || ((flags & 3)!=1 && (flags & 3)!=2) || ((flags & 1)&&(flags & 0x20))) return -95;')
@@ -99,6 +99,41 @@ def overlay(root,edits):
                '{\n    return rd_create_special(ctx, path, attr, fd, VFIFO);\n}\n'+s[b:])
             s+='\n'+(HERE/'mounts/create.inc').read_text()
             s+='\n'+(HERE/'mounts/timestamps.inc').read_text()
+            original = 'int\nchroot(proc_t p, struct chroot_args *uap, __unused int32_t *retval)'
+            s = replace_once(s, original, """static int rd_chroot(proc_t, user_addr_t, vnode_t);
+int
+chroot(proc_t p, struct chroot_args *uap, __unused int32_t *retval)
+{
+    return rd_chroot(p, uap->path, NULLVP);
+}
+
+static int
+rd_chroot(proc_t p, user_addr_t path, vnode_t boundary)""")
+            a = s.index('static int\nrd_chroot(proc_t p, user_addr_t path, vnode_t boundary)')
+            b = s.index('\n#define PATHSTATICBUFLEN', a)
+            body = replace_once(s[a:b], 'UIO_USERSPACE, uap->path, ctx);',
+                                'UIO_USERSPACE, path, ctx);')
+            body = replace_once(body, '#if CONFIG_MACF\n\terror = mac_vnode_check_chroot',
+                """    if (boundary) {
+        int inside = 0;
+        error = vnode_issubdir(nd.ni_vp, boundary, &inside, ctx);
+        if (error || !inside) {
+            vnode_put(nd.ni_vp);
+            return error ? error : EPERM;
+        }
+    }
+#if CONFIG_MACF
+\terror = mac_vnode_check_chroot""")
+            body = replace_once(body, '\tproc_fdlock(p);\n\ttvp = fdp->fd_rdir;',
+                """\tproc_fdlock(p);
+    if (boundary && fdp->fd_rdir != boundary) {
+        proc_fdunlock(p);
+        proc_dirs_unlock_exclusive(p);
+        vnode_rele(nd.ni_vp);
+        return EAGAIN;
+    }
+\ttvp = fdp->fd_rdir;""")
+            s = s[:a] + body + s[b:]
             s=replace_once(s,'#include <sys/mount_internal.h>','#include <sys/mount_internal.h>\n#include "rdxnu_linux_statfs.h"')
             s=replace_once(s,'error = copyout(sfsp, uap->buf, sizeof(*sfsp));',
                 'error = (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)?rd_linux_statfs_copyout(sfsp,uap->buf):copyout(sfsp,uap->buf,sizeof(*sfsp));')

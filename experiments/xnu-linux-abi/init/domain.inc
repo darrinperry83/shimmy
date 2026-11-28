@@ -17,11 +17,14 @@ struct rd_linux_domain_binding {
     pid_t pid;
     uint64_t cgroup;
     bool alive;
+    struct rd_pidns *pid_ns, *pid_children;
     struct rd_cg_cpu_time cpu_baseline,cpu_observed;
 };
 static LIST_HEAD(rd_linux_domain_bucket,rd_linux_domain_binding) rd_linux_domain_bindings[128];
 static LCK_GRP_DECLARE(rd_linux_domain_group,"rd_linux_domain");
 static LCK_SPIN_DECLARE(rd_linux_domain_lock,&rd_linux_domain_group);
+
+#include "rdxnu_linux_pidns.inc"
 
 static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,struct proc *parent)
 {
@@ -29,17 +32,20 @@ static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,st
     fresh->identity=proc_uniqueid(p);fresh->domain=domain;
     fresh->pid=proc_getpid(p);fresh->alive=true;
     struct rd_linux_domain_bucket *bucket=&rd_linux_domain_bindings[fresh->identity&127];
-    struct rd_cg_tree *tree=rd_cg_membership_lock(domain);bool changed=false;
-    struct rd_linux_domain_binding *entry;
-    LIST_FOREACH(entry,bucket,link)if(entry->identity==fresh->identity)break;
-    if(!entry){
-        if(parent){uint64_t identity=proc_uniqueid(parent);struct rd_linux_domain_binding *source;
-            LIST_FOREACH(source,&rd_linux_domain_bindings[identity&127],link)if(source->identity==identity&&source->domain==domain){fresh->cgroup=source->cgroup;break;}}
+    struct rd_cg_tree *tree=rd_cg_membership_lock(domain);
+    bool changed=false;
+    int error=rd_domain_binding_locked(fresh->identity)?EBUSY:0;
+    struct rd_linux_domain_binding *source=parent?rd_domain_binding_locked(proc_uniqueid(parent)):NULL;
+    if(!error&&source&&source->domain==domain){
+        fresh->cgroup=source->cgroup;
+        error=rd_pidns_inherit_locked(source,fresh);
+    }
+    if(!error){
         LIST_INSERT_HEAD(bucket,fresh,link);
         changed=rd_cg_membership_change_locked(tree,UINT64_MAX,fresh->cgroup);
     }
     rd_cg_membership_unlock(tree);rd_cg_membership_notify(domain,changed);
-    if(entry){kfree_type(struct rd_linux_domain_binding,fresh);return EBUSY;}
+    if(error){kfree_type(struct rd_linux_domain_binding,fresh);return error;}
     return 0; /* Binding takes the caller's owned domain reference. */
 }
 
@@ -71,10 +77,21 @@ void rd_linux_domain_forget(struct proc *p)
     LIST_FOREACH(entry,&rd_linux_domain_bindings[identity&127],link)if(entry->identity==identity)break;
     if(entry){
         if(entry->alive)changed=rd_cg_membership_change_locked(tree,entry->cgroup,UINT64_MAX);
+        /* An allocation failure after forkproc must leave the namespace
+         * available for the first successfully published child. */
+        struct rd_pidns *ns=entry->pid_ns;
+        if(ns&&!ns->published&&ns->init_identity==entry->identity){
+            ns->init_identity=0;ns->init_pid=0;
+        }
         LIST_REMOVE(entry,link);
     }
     rd_cg_membership_unlock(tree);rd_cg_membership_notify(domain,changed);
-    if(entry){rd_linux_domain_release(entry->domain);kfree_type(struct rd_linux_domain_binding,entry);}
+    if(entry){
+        rd_pidns_release(entry->pid_children);
+        rd_pidns_release(entry->pid_ns);
+        rd_linux_domain_release(entry->domain);
+        kfree_type(struct rd_linux_domain_binding,entry);
+    }
     rd_linux_domain_release(domain);
 }
 void rd_linux_domain_release(struct rd_linux_domain *d)
@@ -166,7 +183,12 @@ bool rd_linux_domain_closing(struct proc *p)
 {
     struct rd_linux_domain *d=rd_linux_domain_hold(p);
     bool closing=d&&os_atomic_load(&d->closing,acquire);
-    rd_linux_domain_release(d);return closing;
+    rd_linux_domain_release(d);
+    lck_spin_lock(&rd_linux_domain_lock);
+    struct rd_linux_domain_binding *entry=rd_domain_binding_locked(proc_uniqueid(p));
+    closing=closing||(entry&&rd_pidns_closing_locked(entry->pid_ns));
+    lck_spin_unlock(&rd_linux_domain_lock);
+    return closing;
 }
 static int rd_linux_domain_kill_member(proc_t p,void *context)
 {
@@ -185,6 +207,7 @@ void rd_linux_domain_exit(struct proc *p)
 {
     if(proc_is_shadow(p))return;
     rd_cg_mark_exit(p);
+    rd_pidns_exit(p);
     if(!rd_linux_domain_leader(p))return;
     struct rd_linux_domain *d=rd_linux_domain_hold(p);
     if(!d)return;

@@ -84,7 +84,7 @@ struct rd_cg_tree *rd_cg_tree_get(struct rd_linux_domain *domain)
     }
     lck_spin_unlock(&rd_linux_domain_lock);rd_cg_tree_destroy(fresh);return tree;
 }
-int rd_cg_members(struct rd_linux_domain *domain,uint64_t group,bool recursive,char *text,size_t capacity,bool *populated)
+int rd_cg_members(struct rd_linux_domain *domain,proc_t observer,uint64_t group,bool recursive,char *text,size_t capacity,bool *populated)
 {
     size_t used=0;*populated=false;bool included[RD_CG_CAPACITY]={};
     struct rd_cg_group *selected=rd_cg_find(domain->cgroup,group);if(!selected)return ENOENT;
@@ -93,13 +93,17 @@ int rd_cg_members(struct rd_linux_domain *domain,uint64_t group,bool recursive,c
     for(unsigned slot=0;slot<RD_CG_CAPACITY;slot++)if(domain->cgroup->groups[slot].used)
         included[slot]=recursive?rd_cg_below(domain->cgroup,slot,ancestor):slot==ancestor;
     lck_spin_lock(&rd_linux_domain_lock);
+    struct rd_linux_domain_binding *reader=observer?rd_domain_binding_locked(proc_uniqueid(observer)):NULL;
+    struct rd_pidns *view=reader?reader->pid_ns:NULL;
     for(unsigned bucket=0;bucket<128;bucket++){
         struct rd_linux_domain_binding *entry;
         LIST_FOREACH(entry,&rd_linux_domain_bindings[bucket],link){
             if(entry->domain!=domain||!entry->alive||
                (entry->cgroup>=RD_CG_CAPACITY||!included[entry->cgroup]))continue;
             *populated=true;
-            if(text){int written=snprintf(text+used,capacity-used,"%d\n",entry->pid==domain->leader_pid?1:entry->pid);
+            if(text){pid_t pid=rd_pidns_project_locked(domain,view,entry);
+                if(!pid)continue;
+                int written=snprintf(text+used,capacity-used,"%d\n",pid);
                 if(written<0||(size_t)written>=capacity-used){lck_spin_unlock(&rd_linux_domain_lock);return EOVERFLOW;}
                 used+=(size_t)written;}
         }

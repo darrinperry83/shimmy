@@ -222,9 +222,9 @@ static int rd_cg_read(struct vnop_read_args *ap)
     lck_mtx_lock(&fs->tree->lock);struct rd_cg_group *group=rd_cg_vfs_group(fs->tree,node->group);
     if(!group||group->removed)error=ENODEV;
     else if(node->kind==RD_CG_THREADS)error=ENOTSUP;
-    else if(node->kind==RD_CG_PROCS){bool populated;error=rd_cg_members(fs->domain,node->group,false,text,capacity,&populated);}
+    else if(node->kind==RD_CG_PROCS){bool populated;error=rd_cg_members(fs->domain,vfs_context_proc(ap->a_context),node->group,false,text,capacity,&populated);}
     else if(node->kind==RD_CG_TYPE)strlcpy(text,"domain\n",capacity);
-    else if(node->kind==RD_CG_EVENTS){bool populated;error=rd_cg_members(fs->domain,node->group,true,NULL,0,&populated);
+    else if(node->kind==RD_CG_EVENTS){bool populated;error=rd_cg_members(fs->domain,PROC_NULL,node->group,true,NULL,0,&populated);
         if(!error)snprintf(text,capacity,"populated %u\nfrozen 0\n",populated?1:0);}
     else if(node->kind==RD_CG_CPU_STAT)error=rd_cg_cpu_stat(fs->domain,group,text,capacity);
     else if(node->kind==RD_CG_STAT){unsigned descendants=0,dying=0,ancestor=(unsigned)(group-fs->tree->groups);
@@ -318,7 +318,7 @@ static int rd_cg_rmdir(struct vnop_rmdir_args *ap)
         vfs_context_ucred(ap->a_context),S_IWUSR|S_IXUSR))error=EACCES;
     else{
         unsigned slot=(unsigned)(group-fs->tree->groups);bool populated=false;
-        error=rd_cg_members(fs->domain,node->group,false,NULL,0,&populated);if(!error&&populated)error=EBUSY;
+        error=rd_cg_members(fs->domain,PROC_NULL,node->group,false,NULL,0,&populated);if(!error&&populated)error=EBUSY;
         for(unsigned i=1;!error&&i<RD_CG_CAPACITY;i++)if(fs->tree->groups[i].used&&!fs->tree->groups[i].removed&&fs->tree->groups[i].parent==slot)error=EBUSY;
         if(!error)group->removed=true; /* the vnode holds its final metadata ref */
     }

@@ -31,7 +31,7 @@ struct rd_cg_tree {
 struct rd_cg_tree *rd_cg_tree_get(struct rd_linux_domain *);
 void rd_cg_tree_destroy(struct rd_cg_tree *);
 /* Callers hold tree->lock when examining or changing group membership. */
-int rd_cg_members(struct rd_linux_domain *,uint64_t,bool,char *,size_t,bool *);
+int rd_cg_members(struct rd_linux_domain *,proc_t,uint64_t,bool,char *,size_t,bool *);
 int rd_cg_attach(struct rd_linux_domain *,struct proc *,uint64_t,bool *);
 uint64_t rd_cg_process_group(struct proc *);
 int rd_cg_process_path(struct proc *,char *,size_t);

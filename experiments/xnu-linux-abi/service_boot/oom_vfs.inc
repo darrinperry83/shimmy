@@ -9,7 +9,7 @@ rd_rt_oom_writer(struct rd_rt_node *node, vfs_context_t ctx)
     int error = rd_rt_access(node->fs, ctx);
     if (error) return error;
     if (vfs_isrdonly(node->fs->mp)) return EROFS;
-    proc_t target = rd_rt_target(node, ctx);
+    proc_t target = rd_rt_target(node);
     if (!target) return ESRCH;
     bool self = target == current_proc();
     proc_rele(target);

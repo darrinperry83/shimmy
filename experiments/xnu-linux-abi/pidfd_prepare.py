@@ -57,13 +57,13 @@ rd_linux_waitid_identity(proc_t q,struct waitid_nocancel_args *uap,
  s=s.replace('if(node->key==RD_RT_FD_DIR)', 'if(node->key==RD_RT_FD_DIR||node->key==RD_RT_FDINFO_DIR)')
  s=replace_once(s,'fds[i],DT_LNK,(uint64_t)fds[i]+3,count)', 'fds[i],node->key==RD_RT_FD_DIR?DT_LNK:DT_REG,(uint64_t)fds[i]+3,count)')
  s=replace_once(s,'key==RD_RT_ROOT||key==RD_RT_PROCESS||key==RD_RT_FD_DIR','key==RD_RT_ROOT||key==RD_RT_PROCESS||key==RD_RT_FD_DIR||key==RD_RT_FDINFO_DIR')
- s=replace_once(s,'    if(node->pid){target=rd_rt_target(node,ctx);','''    if(node->key==RD_RT_FDINFO){
+ s=replace_once(s,'    if(node->pid){target=rd_rt_target(node);','''    if(node->key==RD_RT_FDINFO){
         if(proc_uniqueid(vfs_context_proc(ctx))!=node->unique){error=EACCES;goto done;}
         error=rd_linux_pidfd_fdinfo(vfs_context_proc(ctx),node->fd,text,4096);
         if(!error){length=(int)strlen(text);uint64_t offset=uio_offset(ap->a_uio);if(offset<(uint64_t)length)error=uiomove(text+offset,(int)MIN((uint64_t)uio_resid(ap->a_uio),(uint64_t)length-offset),ap->a_uio);}
         goto done;
     }
-    if(node->pid){target=rd_rt_target(node,ctx);''')
+    if(node->pid){target=rd_rt_target(node);''')
  s=replace_once(s,'{"fd",RD_RT_FD_DIR}};','{"fd",RD_RT_FD_DIR},{"fdinfo",RD_RT_FDINFO_DIR}};')
  s=replace_once(s,'children[i].key==RD_RT_FD_DIR?DT_DIR:DT_REG','(children[i].key==RD_RT_FD_DIR||children[i].key==RD_RT_FDINFO_DIR)?DT_DIR:DT_REG')
  edits[path]=(before,s.encode());return edits

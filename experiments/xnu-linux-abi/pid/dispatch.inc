@@ -11,9 +11,13 @@ static bool rd_linux_pid_dispatch(struct proc *p,arm_saved_state_t *state,uint64
     if(nr==220){
         if(!rd_linux_fork_flags(a0,a1,a3)){*value=(a0&0x20000)?-22:-95;return true;}
         if(rd_linux_domain_closing(p)){*value=-3;return true;}
+        error=rd_pidns_fork_error(p);
+        if(error){*value=-rd_linux_errno(error);return true;}
         struct fork_args args={};error=fork(p,&args,result);
-        if(!error){result[0]=rd_linux_pid_public(p,result[0]);
-            if(a0&0x100000)(void)copyout(&result[0],a2,sizeof(result[0]));}
+        if(error==EAGAIN&&rd_pidns_fork_error(p))error=ENOMEM;
+        /* PID 1 belongs to the caller's namespace init. A child has its
+         * native number in the parent's view even after a concurrent reap. */
+        if(!error&&(a0&0x100000))(void)copyout(&result[0],a2,sizeof(result[0]));
     }else if(nr==129){
         if((int)a1<0||a1>64){*value=-22;return true;}
         int signal=a1?rd_linux_signal_native((unsigned)a1):0;
@@ -44,7 +48,7 @@ static bool rd_linux_pid_dispatch(struct proc *p,arm_saved_state_t *state,uint64
         if(a2&~0xbULL){*value=-95;return true;}
         error=rd_linux_pid_selector(p,(pid_t)a0,&native,true);
         if(!error){struct wait4_nocancel_args args={.pid=native,.status=a1,.options=((a2&1)?WNOHANG:0)|((a2&2)?WUNTRACED:0)|((a2&8)?WCONTINUED:0),.rusage=a3};
-            error=wait4_nocancel(p,&args,result);if(!error&&result[0]>0)result[0]=rd_linux_pid_public(p,result[0]);}
+            error=wait4_nocancel(p,&args,result);}
     }else if(nr==154||nr==155||nr==156||nr==261){
         if((int)a0<0){*value=nr==154?-22:-3;return true;}
         if(a0){target=rd_linux_pid_resolve(p,(pid_t)a0);if(!target){*value=-3;return true;}native=proc_getpid(target);}
