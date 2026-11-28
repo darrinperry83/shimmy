@@ -35,7 +35,7 @@ def main():
     except subprocess.TimeoutExpired:r=124
    results.append(r)
    if r:break
-  keys=['rdxnu_linux_domains_live','rdxnu_memfd_live','rdxnu_socket_live','rdxnu_abstract_live','rdxnu_linux_mm_live','rdxnu_linux_vfork_live','rdxnu_pidfd_live','rdxnu_fscontexts_live','rdxnu_detached_mounts','rdxnu_mount_cleanup_pending'];started=time.monotonic();samples=[]
+  keys=['rdxnu_linux_domains_live','rdxnu_memfd_live','rdxnu_socket_live','rdxnu_abstract_live','rdxnu_linux_mm_live','rdxnu_linux_vfork_live','rdxnu_pidfd_live','rdxnu_fscontexts_live','rdxnu_detached_mounts','rdxnu_mount_cleanup_pending','rdxnu_owned_mounts_live','rdxnu_mountinfo_live'];started=time.monotonic();samples=[]
   while True:
    counts={key:int(rpc('/usr/sbin/sysctl','-n','kern.'+key)) for key in keys};samples.append(dict(elapsed_seconds=time.monotonic()-started,counts=counts))
    if not any(counts.values()) or time.monotonic()-started>6:break

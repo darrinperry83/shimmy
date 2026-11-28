@@ -7,8 +7,25 @@ static LCK_MTX_DECLARE(rd_mount_lock,&rd_mount_group);
 static LCK_MTX_DECLARE(rd_mount_commands,&rd_mount_group);
 void rd_linux_mount_command_begin(void){lck_mtx_lock(&rd_mount_commands);}
 void rd_linux_mount_command_end(void){lck_mtx_unlock(&rd_mount_commands);}
-struct rd_mount_owner {struct rd_mount_owner *next;mount_t mp;uint64_t domain;bool unpublished;};
+static void rd_mountinfo_notify(uint64_t);
+struct rd_mount_owner {struct rd_mount_owner *next;mount_t mp;uint64_t domain;struct rd_linux_domain *owner;bool unpublished,visible;};
 static struct rd_mount_owner *rd_mount_owners;
+static uint64_t rd_owned_mounts_live;
+SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_owned_mounts_live,CTLFLAG_RD,&rd_owned_mounts_live,"Owned native Linux mount records");
+static void rd_mount_published(mount_t mp)
+{
+    uint64_t domain=0;lck_mtx_lock(&rd_mount_lock);
+    for(struct rd_mount_owner *item=rd_mount_owners;item;item=item->next)
+        if(item->mp==mp&&!item->unpublished){item->visible=true;domain=item->domain;break;}
+    lck_mtx_unlock(&rd_mount_lock);if(domain)rd_mountinfo_notify(domain);
+}
+static void rd_mount_hidden(mount_t mp)
+{
+    uint64_t domain=0;lck_mtx_lock(&rd_mount_lock);
+    for(struct rd_mount_owner *item=rd_mount_owners;item;item=item->next)
+        if(item->mp==mp&&item->visible){item->visible=false;domain=item->domain;break;}
+    lck_mtx_unlock(&rd_mount_lock);if(domain)rd_mountinfo_notify(domain);
+}
 static void rd_mount_set_unpublished(mount_t mp,bool value)
 {
     lck_mtx_lock(&rd_mount_lock);
@@ -37,8 +54,10 @@ static int rd_mount_track(mount_t mp,vfs_context_t ctx)
     if(!(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX))return 0;
     uint64_t domain=rd_linux_domain_id(p);if(!domain)return EPERM;
     struct rd_mount_owner *item=kalloc_type(struct rd_mount_owner,Z_WAITOK|Z_ZERO);
-    if(!item)return ENOMEM;item->mp=mp;item->domain=domain;
+    if(!item)return ENOMEM;item->mp=mp;item->domain=domain;item->owner=rd_linux_domain_hold(p);
+    if(!item->owner){kfree_type(struct rd_mount_owner,item);return EPERM;}
     lck_mtx_lock(&rd_mount_lock);item->next=rd_mount_owners;rd_mount_owners=item;lck_mtx_unlock(&rd_mount_lock);
+    os_atomic_inc(&rd_owned_mounts_live,relaxed);
     return 0;
 }
 static void rd_mount_forget(mount_t mp)
@@ -46,7 +65,11 @@ static void rd_mount_forget(mount_t mp)
     struct rd_mount_owner *old=NULL;lck_mtx_lock(&rd_mount_lock);
     for(struct rd_mount_owner **slot=&rd_mount_owners;*slot;slot=&(*slot)->next)
         if((*slot)->mp==mp){old=*slot;*slot=old->next;break;}
-    lck_mtx_unlock(&rd_mount_lock);if(old)kfree_type(struct rd_mount_owner,old);
+    lck_mtx_unlock(&rd_mount_lock);if(old){
+        if(old->visible)rd_mountinfo_notify(old->domain);
+        rd_linux_domain_release(old->owner);kfree_type(struct rd_mount_owner,old);
+        os_atomic_dec(&rd_owned_mounts_live,relaxed);
+    }
 }
 struct rd_mount_report {vfs_context_t ctx;uint64_t domain;uio_t uio;off_t skip;bool info;int error;char *path,*escaped,*line;};
 static int rd_mount_escape(const char *source,char *out,size_t capacity)

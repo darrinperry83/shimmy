@@ -56,23 +56,70 @@ and explicit acknowledgment at the Linux poll/epoll observation boundary.
 Speculative kqueue readiness checks must not consume an event before delivery.
 Do not reuse the socket observer's repeated-level predicate for this contract.
 
-The poll mask and native filter registration currently reject POLLPRI for this
-descriptor. The epoll backend currently rejects vnode targets. Extend those
-paths specifically for owned mount-report descriptions; ordinary regular files
-must retain their existing behavior. Preserve ppoll signal-mask restoration,
-fd-close ownership, and the existing socket, pipe and one-shot regressions.
+The 31A69145 preparation baseline rejects POLLPRI and vnode epoll targets.
+The 75FEC966 implementation extends these paths specifically for owned
+mount-report descriptions. Ordinary regular files retain their rejection;
+ppoll signal-mask restoration and the existing socket/pipe regressions pass.
 
-Before promotion, add independent-open/dup observation, coalesced changes,
-failed-operation silence, cross-domain silence, read fault/seek behavior and
-close/unmount lifetime tests. Account for owned mount records and live report
-observers so a surviving tmpfs cannot disappear from cleanup checks merely
-because its creating process exited. Then require the original `tmp.mount`
-state transition and both full regression matrices, with the 31A69145 rollback
-collection preserved. Neither this preparation nor a passing raw fixture alone
-establishes full init, external D-Bus, networking, installation or hardware boot.
+The expanded raw fixture now covers independent opens, duplicate observation,
+coalesced remounts and silence after a failed unmount. Cross-domain silence,
+read fault/seek details, nested queues, edge-triggered behavior and forced
+procfs-unmount observer lifetime remain additional gates. The original
+`tmp.mount` transition is still required. Neither a passing raw fixture nor the
+bounded manager diagnostic establishes full init, external D-Bus, networking,
+installation or hardware boot.
 
 The actual original-systemctl failure properties are recorded separately in
 [`unit-failures-31a.json`](../service_boot/unit-failures-31a.json). Mount
 notification is the next coherent batch; OOM adjustment, runtime-directory
 setup, limits, I/O priority, static executable loading, filesystem watches,
 FIFO/seqpacket activation and networking remain separate requirements.
+
+## Native observer checkpoint and retained integration failure
+
+75FEC966 passes 41 default and 43 experimental qualification groups, including
+all six unchanged Linux/XNU raw mount ELFs and original getty/login shell
+restart. All twelve cleanup counts return to zero. Native fileglob sidecars
+retain vnode I/O and offsets; a domain-scoped observer list supplies native
+knote wakeups. Speculative readiness checks do not acknowledge changes. Poll
+delivery acknowledges its generation, and epoll acknowledges only selected
+events after successful output copy. Mount records and open observers retain
+their native domain ownership and have separate live counters.
+
+The first experimental run failed cleanup even though both login shells ran:
+seven real tmpfs layers remained on `/tmp`, retaining two domains. The existing
+supervisors unmounted only one layer per path. Their bounded cleanup now
+rechecks the actual filesystem boundary and removes each known layer. A
+UUID-pinned VM-only administrative tool removed the original orphans; native
+mount, observer and domain counters then reached zero. The failed run and its
+mount list are preserved alongside the passing rerun, not overwritten.
+
+Original systemd still reports `tmp.mount` protocol failure because its
+libmount monitor fails initialization. The raw priority fixture does not cover
+this library's complete contract. `libmount_probe.c` now exercises the original
+library in kernel-only, nested epoll and combined kernel/userspace modes:
+
+```sh
+python3 experiments/xnu-linux-abi/mountnotify/prepare_libmount.py
+python3 experiments/xnu-linux-abi/mountnotify/diagnose_libmount_vm.py
+```
+
+All three Linux modes pass. On 75FEC966 all three fail at
+`mnt_monitor_get_fd()` with -95, with all twelve counters zero after each run.
+The libmount SHA256 matches the installed Arch root:
+`216b374833f0653c5ba4d7d339de7e3e591cd6f429445b7d68ec320846fd469d`.
+The prepared dependency root is separate from the installer root.
+
+The original [mountinfo monitor source](https://github.com/util-linux/util-linux/blob/v2.42.4/libmount/src/monitor_mountinfo.c)
+registers EPOLLIN with EPOLLET and drains the initial event. Our current mount
+interest mask rejects EPOLLET. The complete continuation must also cover
+nesting this monitor's epoll in sd-event and the real
+[/run/mount filesystem-watch path](https://github.com/util-linux/util-linux/blob/v2.42.4/libmount/src/monitor_utab.c).
+The later stages have not yet been reached by the native original-library
+fixture. Do not enable ignored flags, return a permanently readable queue or
+silently accept unsupported watches to advance it.
+
+[`evidence.json`](evidence.json) binds the candidate, passing matrices, retained
+failure and original-library baseline. Original `tmp.mount`, full init and
+installer gates remain false. 31A69145 and FED604C5 rollback collections remain
+preserved.

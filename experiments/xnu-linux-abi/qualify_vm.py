@@ -30,6 +30,12 @@ CASES=[
  ('inotify',['cgroup/diagnose_vm.py','--notifications']),
  ('inotify-close',['inotify/diagnose_close_vm.py']),
  ('mountapi',['mountapi/diagnose_vm.py']),
+ ('mount-visible',['mountnotify/diagnose_vm.py','--visibility-only']),
+ ('mount-priority',['mountnotify/diagnose_vm.py']),
+ ('mount-priority-epoll',['mountnotify/diagnose_vm.py','--epoll']),
+ ('mount-new-visible',['mountnotify/diagnose_vm.py','--visibility-only','--new-api']),
+ ('mount-new-priority',['mountnotify/diagnose_vm.py','--new-api']),
+ ('mount-new-priority-epoll',['mountnotify/diagnose_vm.py','--epoll','--new-api']),
  ('ppoll-mask',['events/diagnose_ppoll_mask_vm.py']),
  ('queue',['signals/diagnose_queued_vm.py']),
  ('signals',['signals/diagnose_vm.py']),
@@ -165,7 +171,7 @@ def qualify(args):
  # Descendants and native final releases may outlive the diagnostic leader.
  # Keep every observed count and require convergence within a bounded window;
  # never rerun a failed contract or hide a persistent live object.
- keys=('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live','kern.rdxnu_abstract_live','kern.rdxnu_linux_mm_live','kern.rdxnu_linux_vfork_live','kern.rdxnu_pidfd_live','kern.rdxnu_fscontexts_live','kern.rdxnu_detached_mounts','kern.rdxnu_mount_cleanup_pending')
+ keys=('kern.rdxnu_linux_domains_live','kern.rdxnu_memfd_live','kern.rdxnu_socket_live','kern.rdxnu_abstract_live','kern.rdxnu_linux_mm_live','kern.rdxnu_linux_vfork_live','kern.rdxnu_pidfd_live','kern.rdxnu_fscontexts_live','kern.rdxnu_detached_mounts','kern.rdxnu_mount_cleanup_pending','kern.rdxnu_owned_mounts_live','kern.rdxnu_mountinfo_live')
  cleanup_start=time.monotonic();samples=[]
  while True:
   live={k:int(rpc('/usr/sbin/sysctl','-n',k)) for k in keys}

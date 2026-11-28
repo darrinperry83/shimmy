@@ -81,15 +81,18 @@ static int cleanup_mounts(const char *root){
  static const char *targets[]={"/sys/fs/cgroup","/dev/pts","/dev/shm","/run","/tmp","/sys","/proc","/dev"};
  for(size_t i=0;i<sizeof(targets)/sizeof(targets[0]);i++){
   char path[PATH_MAX];if(snprintf(path,sizeof(path),"%s%s",root,targets[i])>=(int)sizeof(path))return -1;
-  struct statfs fs;if(statfs(path,&fs)){if(errno==ENOENT)continue;perror("TTY_CONSOLE_STATFS_ERROR");return -1;}
-  if(strcmp(fs.f_fstypename,"rdprocfs")&&strcmp(fs.f_fstypename,"tmpfs")&&strcmp(fs.f_fstypename,"rdsysfs")&&strcmp(fs.f_fstypename,"rddevfs")&&strcmp(fs.f_fstypename,"rddevpts")&&strcmp(fs.f_fstypename,"rdcgroup"))continue;
+  unsigned layer;for(layer=0;layer<32;layer++){
+  struct statfs fs;if(statfs(path,&fs)){if(errno==ENOENT)break;perror("TTY_CONSOLE_STATFS_ERROR");return -1;}
+  if(strcmp(fs.f_fstypename,"rdprocfs")&&strcmp(fs.f_fstypename,"tmpfs")&&strcmp(fs.f_fstypename,"rdsysfs")&&strcmp(fs.f_fstypename,"rddevfs")&&strcmp(fs.f_fstypename,"rddevpts")&&strcmp(fs.f_fstypename,"rdcgroup"))break;
   char parent[PATH_MAX];strlcpy(parent,path,sizeof(parent));char *slash=strrchr(parent,'/');if(!slash)return -1;*slash=0;
   struct statfs above;if(statfs(parent,&above)){perror("TTY_CONSOLE_PARENT_STATFS_ERROR");return -1;}
   /* /sys/fs/cgroup can be an ordinary directory on sysfs. Only unmount
    * an actual filesystem boundary, rather than the containing filesystem. */
-  if(!memcmp(&fs.f_fsid,&above.f_fsid,sizeof(fs.f_fsid)))continue;
+  if(!memcmp(&fs.f_fsid,&above.f_fsid,sizeof(fs.f_fsid)))break;
   printf("TTY_CONSOLE_RUNTIME_MOUNT path=%s type=%s fsid=%d:%d flags=%x\n",targets[i],fs.f_fstypename,fs.f_fsid.val[0],fs.f_fsid.val[1],fs.f_flags);
   if(unmount(path,MNT_FORCE)){perror("TTY_CONSOLE_UNMOUNT_ERROR");return -1;}
+  }
+  if(layer==32){fputs("RUNTIME_MOUNT_STACK_LIMIT\n",stderr);return -1;}
  }
  return 0;
 }

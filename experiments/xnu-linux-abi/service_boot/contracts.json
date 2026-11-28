@@ -72,7 +72,7 @@
     },
     {
       "id": "mount-publication-notification",
-      "state": "native_visibility_pass_notification_missing",
+      "state": "native_raw_contract_pass_original_libmount_missing",
       "required_by": [
         "tmp.mount",
         "systemd mount units"
@@ -81,7 +81,8 @@
       "native_requirement": "Actual XNU VFS topology and read-only enforcement, domain-scoped publication/remount/unmount generations, native knote wakeups and per-open-description polling acknowledgment. Reads do not acknowledge Linux mount notifications.",
       "candidate_fixture": "mountnotify/probe.c",
       "preparation_evidence": "../mountnotify/preparation.json",
-      "qualification_note": "Both APIs pass child-exit visibility and read-only remount on 31A69145. Prepared ppoll and epoll priority notifications fail before any mount change. No original mount-unit promotion is claimed."
+      "qualification_note": "All six shared ELF variants pass on 75FEC966, including independent/duplicate observation, coalescing and enforced read-only remount. 41 default/43 experimental groups pass with twelve zero counts. Original libmount still fails get_fd=-95; tmp.mount protocol failure and full init remain unresolved.",
+      "native_evidence": "../mountnotify/evidence.json"
     },
     {
       "id": "capability-authority",
@@ -169,5 +170,6 @@
     }
   ],
   "native_full_init_ready": false,
-  "candidate_kernel_uuid": "A72E176D-DE9A-3410-81B7-A5DDA68410FC"
+  "candidate_kernel_uuid": "75FEC966-D766-3A01-9A49-50860D6B31DC",
+  "rollback_kernel_uuid": "31A69145-A775-39B5-A16A-83BA6012E4A0"
 }

@@ -135,3 +135,16 @@ real read-only remount and EROFS enforcement; ppoll and epoll priority
 notification fail on 31A69145. Linux reference tests additionally establish
 acknowledgment on polling, rather than persistent readiness until a read.
 The native backend must preserve that distinction.
+
+
+75FEC966 now passes the six expanded raw mount-observation contracts and the
+41/43 regression matrices. Its new mount-record counters exposed stacked tmpfs
+mounts missed by the former single-layer supervisor cleanup; that failure and
+the bounded cleanup correction are retained in the
+[mount observer evidence](../mountnotify/evidence.json). Original tmp.mount
+still fails protocol because libmount's monitor initialization returns -95.
+The new original-library fixture passes all three Linux modes and reproduces
+that exact native failure, with identical installed-library bytes and clean
+teardown. Edge-triggered mount reporting, nested epoll and general filesystem
+watches belong to that remaining integration batch; no original mount-unit or
+full-init gate is promoted.
