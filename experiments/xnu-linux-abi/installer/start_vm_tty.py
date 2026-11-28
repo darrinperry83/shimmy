@@ -5,7 +5,7 @@ The launch job lives outside LaunchDaemons: this is an explicit development
 session, not an unverified persistent boot profile or a full init boot claim.
 """
 import argparse,hashlib,json,os,plistlib,shutil,subprocess,time
-from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock,ensure_root_idle
+from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock,ensure_root_idle,prepare_resolver_loopback
 LABEL='org.rdxnu.tty-console'
 OUT=ABI/'out/terminal'
 GATE=OUT/'console-spawn-gate.json'
@@ -62,6 +62,7 @@ def main():
     # supplies only the HID event server; no WindowServer code is launched.
     call('/bin/launchctl','bootout','system/com.apple.WindowServer')
     if args.systemd:
+        prepare_resolver_loopback()
         previous=int(rpc('/usr/sbin/sysctl','-n','kern.rdxnu_linux_vfork'))
         if previous not in (0,1):raise ValueError('unexpected spawn gate')
         GATE.write_text(json.dumps(dict(kernel_uuid=uuid,previous_value=previous))+'\n')

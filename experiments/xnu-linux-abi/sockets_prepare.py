@@ -157,4 +157,36 @@ dlil_post_msg(''')
 \tstruct net_event_data ev_data;
 \tstruct kev_msg ev_msg;''')
  edits[p]=(before,s.encode())
+ p,before,s=read('bsd/netinet/in_pcb.h')
+ anchor='#define INP2_CONNECTION_IDLE            0x00800000 /* Connection is idle */'
+ edits[p]=(before,replace_once(s,anchor,anchor+'\n#define INP2_RDXNU_BIND_IF              0x01000000 /* Linux ingress interface binding */').encode())
+ p,before,s=read('bsd/netinet/in_pcb.c')
+ anchor='_inp_restricted_recv(struct inpcb *inp, struct ifnet *ifp)\n{\n\tVERIFY(inp != NULL);'
+ edits[p]=(before,replace_once(s,anchor,anchor+"""\n
+    if (ifp && (inp->inp_flags2 & INP2_RDXNU_BIND_IF) && inp->inp_boundifp != ifp) {
+        return TRUE;
+    }""").encode())
+ p,before,s=read('bsd/netinet/tcp_input.c')
+ anchor="\t/* Get listener's no-cellular information, if any */"
+ s=replace_once(s,anchor,"    bool head_linux_bound=(oinp->inp_flags2 & INP2_RDXNU_BIND_IF)!=0;\n"+anchor)
+ anchor='\t\tinp->inp_boundifp = head_ifscope;'
+ edits[p]=(before,replace_once(s,anchor,anchor+"""\n
+        if (head_linux_bound) inp->inp_flags2 |= INP2_RDXNU_BIND_IF;""").encode())
+ p,before,s=read('bsd/netinet/udp_usrreq.c')
+ anchor='\t\tif (outif != NULL) {\n\t\t\tpktinfo++;'
+ s=replace_once(s,anchor,"""        if (outif && (inp->inp_flags2 & INP2_RDXNU_BIND_IF) && inp->inp_boundifp != outif) {
+            error = EINVAL;
+            goto release;
+        }
+"""+anchor)
+ edits[p]=(before,s.encode())
+ p,before,s=read('bsd/netinet6/udp6_output.c')
+ anchor='\t\toptp = in6p->in6p_outputopts;\n\t}'
+ s=replace_once(s,anchor,anchor+"""\n
+    if ((in6p->inp_flags2 & INP2_RDXNU_BIND_IF) && optp && optp->ip6po_pktinfo &&
+        optp->ip6po_pktinfo->ipi6_ifindex && optp->ip6po_pktinfo->ipi6_ifindex != ip6oa.ip6oa_boundif) {
+        error = EINVAL;
+        goto release;
+    }""")
+ edits[p]=(before,s.encode())
  return socket_caps_prepare.overlay(root,udp_error_prepare.overlay(root,edits))

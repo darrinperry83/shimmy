@@ -1,5 +1,10 @@
 /* Translate Linux arm64 IPv4/IPv6 socket addresses at the entry boundary.
  * Payload data stays on the native TCP/UDP socket and sockbuf paths. */
+#include <net/if.h>
+#include <net/kpi_interface.h>
+#include <netinet/in_pcb.h>
+#include <netinet/tcp.h>
+
 enum { RD_AF_UNIX = 1, RD_AF_INET = 2, RD_AF_INET6 = 10 };
 
 static int
@@ -57,4 +62,138 @@ rd_sock_encode_inet_address(const struct sockaddr *sa, unsigned char *bytes, uin
     memcpy(bytes, &linux_family, sizeof(linux_family));
     *length = (uint32_t)size;
     return 0;
+}
+
+enum {
+    RD_IP_TTL=2, RD_IP_PKTINFO=8, RD_IP_RECVTTL=12,
+    RD_IPV6_UNICAST_HOPS=16, RD_IPV6_RECVPKTINFO=49, RD_IPV6_RECVHOPLIMIT=51,
+    RD_IPV6_PKTINFO=50, RD_IPV6_HOPLIMIT=52,
+    RD_SO_BINDTODEVICE=25, RD_SO_BINDTOIFINDEX=62,
+};
+
+static int
+rd_inet_native_option(int family, uint64_t level, uint64_t name)
+{
+    if (family!=AF_INET && family!=AF_INET6) return 0;
+    if (level==IPPROTO_IP && family==AF_INET) {
+        switch (name) {
+        case RD_IP_TTL: return IP_TTL;
+        case RD_IP_PKTINFO: return IP_PKTINFO;
+        case RD_IP_RECVTTL: return IP_RECVTTL;
+        default: return 0;
+        }
+    }
+    if (level==IPPROTO_IPV6 && family==AF_INET6) {
+        switch (name) {
+        case RD_IPV6_UNICAST_HOPS: return IPV6_UNICAST_HOPS;
+        case RD_IPV6_RECVHOPLIMIT: return IPV6_RECVHOPLIMIT;
+        case RD_IPV6_RECVPKTINFO: return IPV6_RECVPKTINFO;
+        default: return 0;
+        }
+    }
+    if (level==IPPROTO_TCP && name==1) return TCP_NODELAY;
+    return 0;
+}
+
+static int
+rd_inet_check_option(struct socket *so, struct sockopt *option)
+{
+#if CONFIG_MACF_SOCKET_SUBSET
+    kauth_cred_t cred=kauth_cred_get();
+    return option->sopt_dir==SOPT_SET?mac_socket_check_setsockopt(cred,so,option):
+        mac_socket_check_getsockopt(cred,so,option);
+#else
+    (void)so;
+    (void)option;
+    return 0;
+#endif
+}
+
+static int
+rd_inet_option(proc_t p, struct socket *so, bool set, int name, const uint64_t args[6])
+{
+    uint32_t length=(uint32_t)args[4];
+    if (!set && copyin(args[4],&length,sizeof(length))) return EFAULT;
+    struct sockopt option={
+        .sopt_dir=set?SOPT_SET:SOPT_GET,.sopt_level=(int)args[1],.sopt_name=name,
+        .sopt_val=args[3],.sopt_valsize=length,.sopt_p=p,
+    };
+    int error=rd_inet_check_option(so,&option);
+    if (!error) error=set?sosetoptlock(so,&option,1):sogetoptlock(so,&option,1);
+    length=(uint32_t)option.sopt_valsize;
+    return error||set?error:copyout(&length,args[4],sizeof(length));
+}
+
+static int
+rd_inet_ifindex(struct socket *so, bool set, const uint64_t args[6])
+{
+    bool by_name=args[2]==RD_SO_BINDTODEVICE;
+    int index=0;
+    char name[IFNAMSIZ]={};
+    uint32_t length=(uint32_t)args[4];
+    if (set) {
+        if (by_name) {
+            size_t copy=MIN(args[4],sizeof(name)-1);
+            if (copy && copyin(args[3],name,copy)) return EFAULT;
+            if (*name) {
+                ifnet_t interface;
+                if (ifnet_find_by_name(name,&interface)) return ENODEV;
+                index=(int)ifnet_index(interface);
+                ifnet_release(interface);
+            }
+        } else {
+            if (args[4]<sizeof(index)) return EINVAL;
+            if (copyin(args[3],&index,sizeof(index))) return EFAULT;
+            if (index<0) return EINVAL;
+        }
+    } else if (copyin(args[4],&length,sizeof(length))) {
+        return EFAULT;
+    }
+
+    bool ipv4=SOCK_DOM(so)==AF_INET;
+    struct sockopt option={
+        .sopt_dir=set?SOPT_SET:SOPT_GET,.sopt_level=ipv4?IPPROTO_IP:IPPROTO_IPV6,
+        .sopt_name=ipv4?IP_BOUND_IF:IPV6_BOUND_IF,.sopt_val=CAST_USER_ADDR_T(&index),
+        .sopt_valsize=sizeof(index),.sopt_p=kernproc,
+    };
+    int error=rd_inet_check_option(so,&option);
+    if (error) return error;
+    socket_lock(so,1);
+    struct inpcb *pcb=sotoinpcb(so);
+    if (!pcb) {
+        error=EINVAL;
+    } else if (set) {
+        int bound=pcb->inp_boundifp?(int)ifnet_index(pcb->inp_boundifp):0;
+        if (bound && index!=bound && !rd_linux_cap_authorize(kauth_cred_get(),RDXNU_CAP_NET_RAW)) {
+            error=EPERM;
+        } else {
+            error=sosetoptlock(so,&option,0);
+            if (!error && (pcb->inp_boundifp?(int)ifnet_index(pcb->inp_boundifp):0)!=index) {
+                error=ENOTSUP;
+            }
+            if (!error) {
+                if (index) pcb->inp_flags2|=INP2_RDXNU_BIND_IF;
+                else pcb->inp_flags2&=~INP2_RDXNU_BIND_IF;
+            }
+        }
+    } else {
+        ifnet_t interface=pcb->inp_boundifp;
+        index=interface?(int)ifnet_index(interface):0;
+        if (by_name && interface) {
+            int size=snprintf(name,sizeof(name),"%s%u",ifnet_name(interface),ifnet_unit(interface));
+            if (size<0 || size>=sizeof(name)) error=EIO;
+        }
+    }
+    socket_unlock(so,1);
+    if (error || set) return error==ENXIO?ENODEV:error;
+    if (by_name) {
+        uint32_t size=index?(uint32_t)strlen(name)+1:0;
+        if (length<size) return EINVAL;
+        if (size && copyout(name,args[3],size)) return EFAULT;
+        length=size;
+    } else {
+        length=MIN(length,(uint32_t)sizeof(index));
+        if (length && copyout(&index,args[3],length)) return EFAULT;
+    }
+    return copyout(&length,args[4],sizeof(length));
 }

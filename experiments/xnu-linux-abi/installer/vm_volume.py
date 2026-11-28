@@ -101,5 +101,27 @@ def main():
         rpc('/bin/rm','-f',probe+'/Case',probe+'/case');rpc('/bin/rmdir',probe)
     record['case_probe_pass']=True;MANIFEST.write_text(json.dumps(record,indent=2)+'\n')
     print(json.dumps(dict(record,verified=True,device=fs['DeviceIdentifier']),indent=2))
+
+def prepare_resolver_loopback():
+    """Provision the DNS stub addresses on the verified VM's native loopback."""
+    container()
+    interface = '/sbin/ifconfig'
+    existing = rpc(interface, 'lo0').decode().splitlines()
+    if not existing or 'LOOPBACK' not in existing[0]:
+        raise ValueError('VM lo0 is not a loopback interface')
+    addresses = {fields[1] for line in existing
+                 if len(fields := line.split()) >= 2 and fields[0] == 'inet'}
+    added = []
+    try:
+        for address in ('127.0.0.53', '127.0.0.54'):
+            if address in addresses:
+                continue
+            rpc(interface, 'lo0', 'inet', address, 'netmask', '255.255.255.255', 'alias')
+            added.append(address)
+    except RuntimeError:
+        for address in reversed(added):
+            rpc(interface, 'lo0', 'inet', address, '-alias')
+        raise
+
 if __name__=='__main__':
     with volume_lock():main()

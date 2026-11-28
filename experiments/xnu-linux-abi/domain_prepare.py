@@ -59,8 +59,19 @@ def overlay(root,edits):
     edits[path]=(before,text.encode())
 
     path=root/'bsd/kern/kern_exec.c';before,data=edits[path];text=data.decode()
-    text=replace_once(text,'\tbool rd_linux = !memcmp(imgp->ip_vdata, "\\177ELF", 4);',
-                      '\tbool rd_linux = !memcmp(imgp->ip_vdata, "\\177ELF", 4);\n\tif(rd_linux_domain_id(vfs_context_proc(imgp->ip_vfs_context))&&(!rd_linux||rd_linux_domain_closing(vfs_context_proc(imgp->ip_vfs_context))))return ENOEXEC;')
+    anchor='\tbool rd_linux = !memcmp(imgp->ip_vdata, "\\177ELF", 4);'
+    text=replace_once(text,anchor,anchor+"""
+    proc_t rd_domain_proc = vfs_context_proc(imgp->ip_vfs_context);
+    bool rd_domain = rd_linux_domain_id(rd_domain_proc) != 0;
+    if (rd_domain && rd_linux_domain_closing(rd_domain_proc)) return ENOEXEC;""")
+    anchor='\t/* A restricted Linux task cannot acquire Mach-O entitlements. */'
+    text=replace_once(text,anchor,"""    /* Leave non-Mach formats for the other activators. An interpreter
+     * selected by the script activator must still resolve to a Linux ELF. */
+    if (rd_domain && !rd_linux) {
+        error = ENOEXEC;
+        goto bad;
+    }
+"""+anchor)
     edits[path]=(before,text.encode())
 
     path=root/'bsd/kern/kern_exit.c';before,data=edits[path];text=data.decode()

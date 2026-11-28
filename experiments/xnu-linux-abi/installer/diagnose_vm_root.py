@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded original-systemd diagnostic on the verified VM APFS installer root."""
 import argparse,hashlib,json,os,shutil,subprocess,re,time
-from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock,ensure_root_idle
+from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock,ensure_root_idle,prepare_resolver_loopback
 OUT=ABI/'out/installer'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def main(capture_console=False,cmdline=None):
@@ -19,6 +19,7 @@ def main(capture_console=False,cmdline=None):
         if rpc('/usr/bin/shasum','-a','256',path).decode().split()[0]!=expected:raise ValueError('VM shared fixture changed')
         verify(volume,container());rpc('/bin/cp',path,remote);rpc('/bin/chmod','755',remote);rpc('/usr/sbin/chown','root:wheel',remote)
         hashes[remote]=expected
+    prepare_resolver_loopback()
     uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
     env=os.environ.copy();env['TART_HOME']=str(ABI/'out/vm')
     command=[str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80','/Library/RDXNU-P0/fullroot-manager-run',TARGET]+(['console'] if capture_console else [])+([cmdline] if cmdline is not None else [])

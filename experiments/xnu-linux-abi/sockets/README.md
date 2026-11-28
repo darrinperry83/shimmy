@@ -140,3 +140,15 @@ Run `python3 sockets/route_probe.py` in the test Linux userspace. After it
 prints `RDXNU_ROUTE_SUBSCRIBED`, add and remove the test address
 `192.0.2.78/32` on the disposable guest's native loopback interface. The
 probe checks both notifications, their packet metadata, and membership removal.
+
+## DNS stub sockets
+
+Linux INET sockets use native IPv4 and IPv6 packet metadata and hop limits.
+The socket ABI translates the ancillary layout, including the IPv4 TTL byte
+that XNU supplies and the integer that Linux callers expect. Interface binding
+applies to routing and receive lookup, and TCP connections inherit the listener
+binding. The disposable VM launcher provisions the two resolver stub addresses
+on native loopback before starting systemd.
+
+`python3 sockets/dns_loopback_probe.py` exercises IPv4 and IPv6 UDP metadata
+and reply sources, plus IPv4 TCP traffic through an interface-bound listener.

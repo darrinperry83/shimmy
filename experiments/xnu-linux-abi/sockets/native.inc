@@ -259,7 +259,7 @@ static int rd_sock_send(proc_t p,struct socket *so,uio_t uio,int flags,struct rd
  if(check)return check;
 #endif
  struct mbuf *control=NULL;
- int error=SOCK_DOM(so)==AF_UNIX?rd_sock_send_control(msg,&control):msg->controllen?ENOTSUP:0;
+ int error=SOCK_DOM(so)==AF_UNIX?rd_sock_send_control(msg,&control):rd_inet_send_control(so,msg,&control);
  if(error)return error;
  ssize_t before=uio_resid(uio);
  error=so->so_proto->pr_usrreqs->pru_sosend(so,to,uio,NULL,control,flags);
@@ -305,10 +305,8 @@ static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool c
  int check=mac_socket_check_receive(kauth_cred_get(),so);if(check)return check;
 #endif
  struct sockaddr *from=NULL;struct mbuf *control=NULL;ssize_t before=uio_resid(uio);int native_flags=flags;
- /* INET can attach internal flow metadata even when the caller enabled no
-  * Linux control options. XNU can discard those mbufs after queue processing.
-  * Unix control records still need translation and SCM_RIGHTS cleanup. */
- struct mbuf **native_control=SOCK_DOM(so)==AF_UNIX?&control:NULL;
+ bool unix_socket=SOCK_DOM(so)==AF_UNIX;
+ struct mbuf **native_control=unix_socket||msg->control?&control:NULL;
  struct rd_sock_recv_scope scope;rd_sock_recv_enter(&scope,cloexec);
  ssize_t record_length=0;
  bool size_record=full_length&&(so->so_proto->pr_flags&PR_ATOMIC);
@@ -327,10 +325,13 @@ static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool c
   struct rd_sock *entry=rd_sock_find_locked(so);
   if(entry){passcred=entry->passcred;if(so->so_type==SOCK_DGRAM)timestamp=entry->timestamp;}
   lck_spin_unlock(&rd_sock_lock);
-  if(!error)error=rd_sock_output_controls(p,control,msg,passcred,timestamp,rd_sock_route_pktinfo(so),(flags&MSG_PEEK)!=0);
+  if(!error){
+   if(unix_socket)error=rd_sock_output_controls(p,control,msg,passcred,timestamp,rd_sock_route_pktinfo(so),(flags&MSG_PEEK)!=0);
+   else error=rd_inet_output_controls(control,msg);
+  }
   if(!error&&message_address&&(copyout(&msg->controllen,message_address+40,8)||copyout(&msg->flags,message_address+48,4)))error=EFAULT;
  }
- if(error)rd_sock_discard_received(p,control,(flags&MSG_PEEK)!=0);
+ if(error&&unix_socket)rd_sock_discard_received(p,control,(flags&MSG_PEEK)!=0);
  if(from)free_sockaddr(from);if(control)m_freem(control);return error;
 }
 
@@ -411,7 +412,13 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
  }else if(nr==204||nr==205){struct sockaddr *address=NULL;socket_lock(so,1);error=nr==204?so->so_proto->pr_usrreqs->pru_sockaddr(so,&address):so->so_proto->pr_usrreqs->pru_peeraddr(so,&address);socket_unlock(so,1);
   if(!error)error=rd_sock_name(address,a[1],a[2]);if(address)free_sockaddr(address);
  }else if(nr==208||nr==209){
-  if((a[1]==0&&a[2]==RD_IP_RECVERR&&SOCK_DOM(so)==AF_INET)||
+  int family=SOCK_DOM(so);
+  int inet_option=rd_inet_native_option(family,a[1],a[2]);
+  if(inet_option)error=rd_inet_option(p,so,nr==208,inet_option,a);
+  else if((family==AF_INET||family==AF_INET6)&&a[1]==1&&
+      (a[2]==RD_SO_BINDTODEVICE||a[2]==RD_SO_BINDTOIFINDEX))
+   error=rd_inet_ifindex(so,nr==208,a);
+  else if((a[1]==0&&a[2]==RD_IP_RECVERR&&SOCK_DOM(so)==AF_INET)||
       (a[1]==41&&a[2]==RD_IPV6_RECVERR&&SOCK_DOM(so)==AF_INET6))
    error=rd_udp_error_option(s,nr==208,a);
   else if(a[1]!=1)error=ENOPROTOOPT;

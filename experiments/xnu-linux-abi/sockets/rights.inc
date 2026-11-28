@@ -113,3 +113,110 @@ static int rd_sock_output_controls(proc_t p,struct mbuf *control,struct rd_sock_
  }
  msg->controllen=used;return 0;
 }
+
+struct rd_inet_control_header { uint64_t length; int32_t level, type; };
+_Static_assert(sizeof(struct rd_inet_control_header)==16,"Linux cmsghdr");
+
+static int
+rd_inet_send_control(struct socket *so, struct rd_sock_msg *msg, struct mbuf **output)
+{
+    *output=NULL;
+    if (!msg->controllen) return 0;
+    if (so->so_type!=SOCK_DGRAM) return ENOTSUP;
+    struct rd_inet_control_header header;
+    if (msg->controllen<sizeof(header)) return EINVAL;
+    if (copyin(msg->control,&header,sizeof(header))) return EFAULT;
+    if (header.length<sizeof(header)||header.length>msg->controllen) return EINVAL;
+    if (msg->controllen>=roundup(header.length,8)+sizeof(header)) return ENOTSUP;
+
+    union { struct in_pktinfo v4; struct in6_pktinfo v6; } packet;
+    size_t size=header.length-sizeof(header);
+    unsigned index;
+    int native;
+    if (header.level==IPPROTO_IP && header.type==RD_IP_PKTINFO && SOCK_DOM(so)==AF_INET) {
+        if (size!=sizeof(packet.v4)) return EINVAL;
+        if (copyin(msg->control+sizeof(header),&packet.v4,size)) return EFAULT;
+        index=packet.v4.ipi_ifindex;
+        native=IP_PKTINFO;
+    } else if (header.level==IPPROTO_IPV6 && header.type==RD_IPV6_PKTINFO && SOCK_DOM(so)==AF_INET6) {
+        if (size!=sizeof(packet.v6)) return EINVAL;
+        if (copyin(msg->control+sizeof(header),&packet.v6,size)) return EFAULT;
+        index=packet.v6.ipi6_ifindex;
+        native=IPV6_PKTINFO;
+    } else {
+        return ENOTSUP;
+    }
+
+    socket_lock(so,1);
+    struct inpcb *pcb=sotoinpcb(so);
+    unsigned bound=pcb&&pcb->inp_boundifp?ifnet_index(pcb->inp_boundifp):0;
+    socket_unlock(so,1);
+    if (bound && index && index!=bound) return EINVAL;
+    /* Darwin gives an explicit interface precedence over an IPv4 source
+     * address. A socket already bound to that interface needs no override. */
+    if (bound && index==bound && native==IP_PKTINFO) packet.v4.ipi_ifindex=0;
+
+    *output=sbcreatecontrol((caddr_t)&packet,(int)size,native,header.level);
+    return *output?0:ENOBUFS;
+}
+
+static int
+rd_inet_output_controls(struct mbuf *control, struct rd_sock_msg *msg)
+{
+    size_t capacity=msg->control?msg->pad2:0, used=0;
+    for (struct mbuf *m=control;m;m=m->m_next) {
+        size_t remaining=(size_t)m->m_len;
+        const uint8_t *position=mtod(m,const uint8_t *);
+        while (remaining>=CMSG_LEN(0)) {
+            const struct cmsghdr *native=(const struct cmsghdr *)(const void *)position;
+            if (native->cmsg_len<CMSG_LEN(0)||native->cmsg_len>remaining) return EIO;
+            size_t size=native->cmsg_len-CMSG_LEN(0);
+            const void *payload=CMSG_DATA(__DECONST(struct cmsghdr *,native));
+            int type=0, ttl=0;
+            struct in_pktinfo packet;
+            if (native->cmsg_level==IPPROTO_IP) {
+                if (native->cmsg_type==IP_PKTINFO && size==sizeof(packet)) {
+                    memcpy(&packet,payload,sizeof(packet));
+                    if (!packet.ipi_spec_dst.s_addr && !IN_MULTICAST(ntohl(packet.ipi_addr.s_addr)) &&
+                        packet.ipi_addr.s_addr!=INADDR_BROADCAST) {
+                        packet.ipi_spec_dst=packet.ipi_addr;
+                    }
+                    payload=&packet;
+                    type=RD_IP_PKTINFO;
+                } else if (native->cmsg_type==IP_RECVTTL && size==1) {
+                    ttl=*(const uint8_t *)payload;
+                    payload=&ttl;
+                    type=RD_IP_TTL;
+                }
+            } else if (native->cmsg_level==IPPROTO_IPV6) {
+                if (native->cmsg_type==IPV6_PKTINFO && size==sizeof(struct in6_pktinfo)) type=RD_IPV6_PKTINFO;
+                else if (native->cmsg_type==IPV6_HOPLIMIT && size==sizeof(int)) type=RD_IPV6_HOPLIMIT;
+            }
+            size_t step=CMSG_SPACE(size);
+            if (type) {
+                if (type==RD_IP_TTL && native->cmsg_level==IPPROTO_IP) size=sizeof(ttl);
+                struct rd_inet_control_header linux_header={
+                    .length=sizeof(linux_header)+size,.level=native->cmsg_level,.type=type,
+                };
+                size_t available=capacity-used;
+                if (available<linux_header.length) msg->flags|=8;
+                if (available<sizeof(linux_header)) goto done;
+                size_t bytes=MIN(size,available-sizeof(linux_header));
+                linux_header.length=sizeof(linux_header)+bytes;
+                if (copyout(&linux_header,msg->control+used,sizeof(linux_header)) ||
+                    (bytes && copyout(payload,msg->control+used+sizeof(linux_header),bytes))) return EFAULT;
+                size_t padded=MIN(available,roundup(linux_header.length,8));
+                uint64_t zero=0;
+                if (padded>linux_header.length &&
+                    copyout(&zero,msg->control+used+linux_header.length,padded-linux_header.length)) return EFAULT;
+                used+=padded;
+            }
+            if (step>remaining) break;
+            remaining-=step;
+            position+=step;
+        }
+    }
+done:
+    msg->controllen=used;
+    return 0;
+}
