@@ -12,6 +12,14 @@ import prepare
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE/'out/xnu'
+
+def overlay_profile(build):
+    args=SimpleNamespace(with_elf=build['elf_experiment'],with_arch_loader=build['arch_loader_experiment'],
+        startup_entry_mode=build['startup_entry_mode'])
+    for feature in ('console','terminal','core','memory','files','startup','paths','process','interp','events','reactor','launch','subreaper','domain','pid','mounts'):
+        setattr(args,'with_linux_'+feature,build.get('linux_'+feature+'_experiment',False))
+    return args
+
 def verify_build_collection(build,collection):
     # A successful rebuild can leave the previous collection-result.json in
     # place until linking completes. Matching source hashes alone cannot bind
@@ -38,11 +46,7 @@ def audit(candidate):
     if build['elf_experiment']:svc=elf_svc_source(svc)
     if hashlib.sha256(svc).hexdigest()!=build['svc_source_sha256']:
         raise ValueError('SVC dispatch source differs from compiled entry')
-    args=SimpleNamespace(with_elf=build['elf_experiment'],with_arch_loader=build['arch_loader_experiment'],
-        startup_entry_mode=build['startup_entry_mode'])
-    for feature in ('console','terminal','core','memory','files','startup','paths','process','interp','events','reactor','launch','subreaper','domain','pid','mounts'):
-        setattr(args,'with_linux_'+feature,build.get('linux_'+feature+'_experiment',False))
-    edits=personality_edits(ROOT,args)
+    edits=personality_edits(ROOT,overlay_profile(build))
     sources={str(path.relative_to(ROOT)):hashlib.sha256(after).hexdigest() for path,(_,after) in edits.items()}
     if sources!=build['elf_source_sha256']:
         changed=sorted(key for key in sources.keys()|build['elf_source_sha256'].keys() if sources.get(key)!=build['elf_source_sha256'].get(key))

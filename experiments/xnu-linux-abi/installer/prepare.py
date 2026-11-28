@@ -44,6 +44,7 @@ def digest(path):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--updated-container',help='Capture a stopped disposable container after a successful full pacman -Syu arch-install-scripts transaction')
+    parser.add_argument('--isolated',action='store_true',help='Build a candidate without moving the installer archive selection')
     args=parser.parse_args();OUT.mkdir(exist_ok=True)
     if not args.updated_container:parser.error('--updated-container is required; never silently refresh the proven userspace pin')
     state=json.loads(run(['docker','inspect',args.updated_container]))[0]
@@ -108,7 +109,8 @@ def main():
         if members[dest.lstrip('/')]['sha256']!=overlay_hashes[source] or digest(HERE/source)!=overlay_hashes[source]:
             raise RuntimeError('installer overlay changed during capture: '+source)
     if package_records!=len(packages.splitlines()):raise RuntimeError('package database is incomplete')
-    report=dict(base_image=BASE,installer_image=image,packages_image=packages_image,
+    manifest=(directory/'manifest.json').relative_to(HERE.parent)
+    report=dict(manifest=str(manifest),base_image=BASE,installer_image=image,packages_image=packages_image,
                 root_archive=str(archive.relative_to(HERE.parent)),archive_sha256=digest(archive),
                 archive_bytes=archive.stat().st_size,archive_members=count,package_count=package_records,
                 systemd_unit_file_count=unit_count,packages_sha256=digest(directory/'packages.txt'),
@@ -118,7 +120,8 @@ def main():
                 xnu_full_init_boot_pass=False,xnu_installer_pass=False,
                 limits='Package-root artifact only. Native init/adoption, runtime filesystems, complete units, console, networking and target installation require runtime proof.')
     (directory/'manifest.json').write_text(json.dumps(report,indent=2)+'\n')
-    (OUT/'latest.json').write_text(json.dumps(dict(manifest=str((directory/'manifest.json').relative_to(HERE.parent))),indent=2)+'\n')
+    if not args.isolated:
+        (OUT/'latest.json').write_text(json.dumps(dict(manifest=str(manifest)),indent=2)+'\n')
     raw.unlink()
     print(json.dumps(report,indent=2))
 

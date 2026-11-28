@@ -12,9 +12,9 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
-def edits(root, arch_loader=False):
+def edits(root, arch_loader=False, *, expected_revision=prepare.COMMIT):
     root = Path(root)
-    if subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip() != prepare.COMMIT:
+    if subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip() != expected_revision:
         raise ValueError('unexpected XNU revision')
     result = {}
     for relative in ['bsd/kern/kern_exec.c', 'bsd/kern/kern_fork.c', 'bsd/sys/proc_internal.h']:

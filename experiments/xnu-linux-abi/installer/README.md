@@ -151,3 +151,16 @@ session, see [../terminal/README.md](../terminal/README.md). Run the scripted
 reject a running live console so that a second test cannot tear down its mounts.
 Full systemd/installer boot, cgroup2, networking and complete job control remain
 separate qualification gates.
+
+`qualify_update.py --refresh` starts a disposable Arch container from the
+selected archive, performs a full package upgrade, writes a separate candidate
+manifest, and runs the real Linux installer-init checks. Use
+`--updated-container <name>` to qualify an existing stopped package-upgrade
+container. Its report records package changes and preserves the selected
+manifest. Native installer qualification remains a separate step.
+
+`../audit_xnu_update.py <xnu-tag> --profile-build <build-result.json>` fetches
+an official XNU release tag into a temporary checkout and checks whether the
+entry and personality overlays still compose. The report records source and
+overlay hashes and checks that the checkout stayed clean. Compilation, boot and
+qualification still use the explicitly pinned source baseline.

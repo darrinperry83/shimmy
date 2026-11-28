@@ -42,11 +42,12 @@ def elf_svc_source(source):
          block+b'\tif (trap_no == (int)PLATFORM_SYSCALL_TRAP_NO) {')
     return source
 
-def personality_edits(root, args):
+def personality_edits(root, args, *, expected_revision=prepare.COMMIT):
     extra_edits = {}
     if args.with_elf:
         import elf_prepare
-        extra_edits = elf_prepare.edits(root, arch_loader=args.with_arch_loader)
+        extra_edits = elf_prepare.edits(root, arch_loader=args.with_arch_loader,
+                                       expected_revision=expected_revision)
         if args.with_linux_console:
             import console_prepare
             extra_edits = console_prepare.overlay(root, extra_edits)

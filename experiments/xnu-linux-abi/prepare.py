@@ -15,6 +15,10 @@ HERE = Path(__file__).resolve().parent
 def patched(source):
     if hashlib.sha256(source).hexdigest() != SHA256:
         raise ValueError(f"sleh source must match {TAG} ({COMMIT}); refusing other content")
+    return compose_svc_probe(source)
+
+
+def compose_svc_probe(source):
     text = source.decode()
     anchor = "#include <sys/errno.h>\n"
     assert text.count(anchor) == 1

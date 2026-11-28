@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boot the full installer target under real Linux PID 1, without changing XNU."""
-import hashlib,json,re,subprocess,uuid
+import argparse,hashlib,json,re,subprocess,uuid
 from pathlib import Path
 HERE=Path(__file__).resolve().parent;ABI=HERE.parent;OUT=ABI/'out/installer'
 
@@ -10,7 +10,16 @@ def run(args,timeout=180):
     return r.stdout
 
 def main():
-    latest=json.loads((OUT/'latest.json').read_text());manifest=ABI/latest['manifest']
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--manifest',type=Path,help='Check a specific installer manifest independently of the current selection')
+    args=parser.parse_args()
+    if args.manifest:
+        manifest=args.manifest.resolve()
+        if not manifest.is_relative_to(OUT) or manifest.name!='manifest.json':
+            parser.error('--manifest must be an installer manifest under out/installer')
+    else:
+        latest=json.loads((OUT/'latest.json').read_text())
+        manifest=ABI/latest['manifest']
     profile=json.loads(manifest.read_text());directory=manifest.parent/'reference';directory.mkdir(exist_ok=True)
     archive=ABI/profile['root_archive'];digest=hashlib.sha256()
     with archive.open('rb') as f:
