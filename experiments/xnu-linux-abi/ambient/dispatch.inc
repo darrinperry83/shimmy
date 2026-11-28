@@ -37,7 +37,7 @@ static bool rd_linux_bounded_allowed(uint64_t nr,uint64_t first,uint64_t second,
  case 206: case 207: case 208: case 209: case 210: case 211: case 212:
  case 214: case 215: case 220: case 221: case 222: case 226: case 233:
  case 242: case 260: case 269: case 276: case 278: case 279: case 281:
- case 291: case 292: case 293: case 424: case 434: case 435: case 436: case 441: case 452:
+ case 291: case 292: case 293: case 424: case 434: case 435: case 436: case 439: case 441: case 452:
   return true;
  case 54: case 55:
   return can_chown;

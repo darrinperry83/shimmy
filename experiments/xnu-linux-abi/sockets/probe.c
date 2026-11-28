@@ -55,10 +55,52 @@ static int timeout_probe(void)
     return 0;
 }
 
+struct address4 { unsigned short family, port; unsigned char ip[4], pad[8]; };
+struct address6 { unsigned short family, port; unsigned flow; unsigned char ip[16]; unsigned scope; };
+static int inet_probe(void)
+{
+    struct address4 address={.family=2,.ip={127,0,0,1}};
+    long listener=S(198,2,0x80001,6,0,0,0);
+    CHECK(listener>=0&&S(200,listener,&address,sizeof(address),0,0,0)==0);
+    CHECK(S(201,listener,4,0,0,0,0)==0);
+    unsigned length=sizeof(address);
+    CHECK(S(204,listener,&address,&length,0,0,0)==0&&length==sizeof(address)&&address.family==2&&address.port);
+    int socket_domain=0;
+    length=sizeof(socket_domain);
+    CHECK(S(209,listener,1,39,&socket_domain,&length,0)==0&&socket_domain==2);
+    long client=S(198,2,0x80001,0,0,0,0);
+    CHECK(client>=0&&S(203,client,&address,sizeof(address),0,0,0)==0);
+    struct address4 peer={0}; length=sizeof(peer);
+    long server=S(242,listener,&peer,&length,0x80800,0,0);
+    CHECK(server>=0&&length==sizeof(peer)&&peer.family==2&&peer.port&&peer.ip[0]==127&&peer.ip[3]==1);
+    CHECK(S(25,server,1,0,0,0,0)==1&&(S(25,server,3,0,0,0,0)&0x800));
+    char byte=0;
+    CHECK(S(206,client,"t",1,0,0,0)==1);
+    long ep=S(20,0x80000,0,0,0,0,0);
+    struct event event={1,0,0x42};
+    CHECK(ep>=0&&S(21,ep,1,server,&event,0,0)==0);
+    CHECK(S(22,ep,&event,1,2000,0,0)==1&&(event.events&1)&&event.data==0x42);
+    long received=S(207,server,&byte,1,0,0,0);
+    if(received!=1)trace_value(received);
+    CHECK(received==1&&byte=='t'&&S(57,ep,0,0,0,0,0)==0);
+    CHECK(S(57,server,0,0,0,0,0)==0&&S(57,client,0,0,0,0,0)==0&&S(57,listener,0,0,0,0,0)==0);
+    struct address6 address_v6={.family=10,.ip={[15]=1}};
+    long rx=S(198,10,0x80002,17,0,0,0), tx=S(198,10,0x80002,0,0,0,0);
+    CHECK(rx>=0&&tx>=0&&S(200,rx,&address_v6,sizeof(address_v6),0,0,0)==0);
+    length=sizeof(address_v6);
+    CHECK(S(204,rx,&address_v6,&length,0,0,0)==0&&length==sizeof(address_v6)&&address_v6.family==10&&address_v6.port);
+    CHECK(S(206,tx,"u",1,0,&address_v6,sizeof(address_v6))==1);
+    struct address6 from={0}; length=sizeof(from);
+    CHECK(S(207,rx,&byte,1,0,&from,&length)==1&&byte=='u'&&length==sizeof(from)&&from.family==10&&from.ip[15]==1);
+    CHECK(S(57,rx,0,0,0,0,0)==0&&S(57,tx,0,0,0,0,0)==0);
+    return 0;
+}
+
 static int main_probe(void)
 {
  CHECK(pair_probe()==0);
  CHECK(timeout_probe()==0);
+ CHECK(inet_probe()==0);
  unsigned own_uid=(unsigned)S(174,0,0,0,0,0,0),own_gid=(unsigned)S(176,0,0,0,0,0,0);
  struct addr address={1,"/notify"};int on=1;long fd=S(198,1,0x80802,0,0,0,0);CHECK(fd>=0);
  CHECK(S(25,fd,1,0,0,0,0)==1);CHECK((S(25,fd,3,0,0,0,0)&0x800)!=0);
@@ -94,7 +136,7 @@ static int main_probe(void)
  CHECK(S(21,ep,2,fd,0,0,0)==0&&S(57,ep,0,0,0,0,0)==0);
  CHECK(S(57,fd,0,0,0,0,0)==0&&S(35,-100,"/notify",0,0,0,0)==0);
 #ifdef RD_SOCKET_CONSTRAINTS
- CHECK(S(198,2,2,0,0,0,0)==-97&&S(198,1,5,0,0,0,0)==-93);
+ CHECK(S(198,127,2,0,0,0,0)==-97&&S(198,1,5,0,0,0,0)==-93);
  long limited=S(198,1,2,0,0,0,0);CHECK(limited>=0);struct addr abstract={1,""};
  CHECK(S(200,limited,&abstract,8,0,0,0)==0);
  control.length=28;control.level=1;control.type=2;

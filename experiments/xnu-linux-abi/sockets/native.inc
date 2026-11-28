@@ -1,6 +1,9 @@
 /* Linux AF_UNIX sockets over native socket/fileglob/uio/sockbuf lifetimes. */
 #include "rdxnu_linux_state.h"
 #include <sys/un.h>
+#include <netinet/in.h>
+static int rd_sock_native_family(int);
+static int rd_sock_linux_family(int);
 int rd_linux_socket_errno(int);
 unsigned rd_linux_groups_snapshot(proc_t,gid_t [NGROUPS]);
 static LCK_GRP_DECLARE(rd_sock_group,"rd_linux_socket");
@@ -70,7 +73,8 @@ static int rd_sock_close(struct fileglob *fg,vfs_context_t ctx)
 int rd_linux_unix_queue(struct socket *,u_long,caddr_t);
 static int rd_sock_ioctl(struct fileproc *fp,u_long command,caddr_t data,vfs_context_t ctx)
 {
- if(command==TIOCOUTQ||command==FIONREAD)return rd_linux_unix_queue(fp_get_data(fp),command,data);
+ struct socket *so=fp_get_data(fp);
+ if(SOCK_DOM(so)==AF_UNIX&&(command==TIOCOUTQ||command==FIONREAD))return rd_linux_unix_queue(so,command,data);
  return socketops.fo_ioctl(fp,command,data,ctx);
 }
 /* Darwin reports a datagram peer close as a queued reset. Linux keeps an
@@ -114,19 +118,24 @@ int rd_linux_socket_metadata(struct socket *receiver,struct socket *source,proc_
 }
 static int rd_sock_prepare(proc_t p,int family,uint32_t type,int protocol,struct fileproc **out_fp,int *out_fd,struct rd_sock **out_socket)
 {
- if(family!=1)return EAFNOSUPPORT;
+ int native_family=rd_sock_native_family(family);
+ if(native_family==AF_UNSPEC)return EAFNOSUPPORT;
  if(type&~0x8080fU)return EINVAL;
  int native_type=(type&15)==1?SOCK_STREAM:(type&15)==2?SOCK_DGRAM:0;
  if(!native_type)return EPROTONOSUPPORT;
- if(protocol)return EPROTONOSUPPORT;
+ if(native_family==AF_UNIX){
+  if(protocol)return EPROTONOSUPPORT;
+ }else if(protocol && protocol!=(native_type==SOCK_STREAM?IPPROTO_TCP:IPPROTO_UDP)){
+  return EPROTONOSUPPORT;
+ }
 #if CONFIG_MACF_SOCKET_SUBSET
- int check=mac_socket_check_create(kauth_cred_get(),AF_UNIX,native_type,0);if(check)return check;
+ int check=mac_socket_check_create(kauth_cred_get(),native_family,native_type,protocol);if(check)return check;
 #endif
  struct rd_sock *s=kalloc_type(struct rd_sock,Z_WAITOK|Z_ZERO);if(!s)return ENOMEM;
  struct fileproc *fp=NULL;int fd=-1;struct socket *so=NULL;
  int error=falloc_withinit(p,current_cached_proc_cred(p),vfs_context_current(),&fp,&fd,NULL,NULL);
  if(error){kfree_type(struct rd_sock,s);return error;}
- error=socreate(AF_UNIX,&so,native_type,0);
+ error=socreate(native_family,&so,native_type,protocol);
  if(error){fp_free(p,fd,fp);kfree_type(struct rd_sock,s);return error;}
  s->ops=socketops;s->ops.fo_close=rd_sock_close;s->ops.fo_ioctl=rd_sock_ioctl;s->ops.fo_kqfilter=rd_linux_socket_state_kqfilter;s->socket=so;s->domain=rd_linux_domain_id(p);s->file_owned=true;s->own=rd_sock_current_identity(p);
  fp->fp_glob->fg_ops=&s->ops;fp->fp_glob->fg_flag=FREAD|FWRITE;fp_set_data(fp,so);
@@ -152,6 +161,7 @@ static int rd_sock_create(proc_t p,int family,uint32_t type,int protocol,int *re
 }
 static int rd_sock_pair(proc_t p,int family,uint32_t type,int protocol,user_addr_t address)
 {
+ if(family!=1)return rd_sock_native_family(family)==AF_UNSPEC?EAFNOSUPPORT:ENOTSUP;
  struct fileproc *fp[2]={NULL,NULL};struct rd_sock *s[2]={NULL,NULL};int fds[2]={-1,-1};
  int error=rd_sock_prepare(p,family,type,protocol,&fp[0],&fds[0],&s[0]);if(error)return error;
  error=rd_sock_prepare(p,family,type,protocol,&fp[1],&fds[1],&s[1]);if(error)goto bad;
@@ -179,7 +189,9 @@ static int rd_sock_name(struct sockaddr *sa,user_addr_t address,user_addr_t leng
 {
  uint32_t capacity;if(copyin(length_address,&capacity,4))return EFAULT;
  unsigned char bytes[110]={1,0};uint32_t length=2;
- if(sa){if(sa->sa_family!=AF_UNIX)return ENOTSUP;struct sockaddr_un *un=(struct sockaddr_un *)sa;
+ if(sa&&(sa->sa_family==AF_INET||sa->sa_family==AF_INET6)){
+  int error=rd_sock_encode_inet_address(sa,bytes,&length);if(error)return error;
+ }else if(sa){if(sa->sa_family!=AF_UNIX)return ENOTSUP;struct sockaddr_un *un=(struct sockaddr_un *)sa;
   size_t n=sa->sa_len>2?strnlen(un->sun_path,MIN((size_t)sa->sa_len-2,sizeof(un->sun_path))):0;
   if(sa->sa_len>2&&!((unsigned char *)sa)[2]){if(sa->sa_len>sizeof(bytes))return EIO;length=sa->sa_len;memcpy(bytes+2,(unsigned char *)sa+2,length-2);}
   else if(n){memcpy(bytes+2,un->sun_path,n);length=(uint32_t)n+3;}}
@@ -218,10 +230,10 @@ static int rd_sock_message_uio(proc_t p,user_addr_t address,bool receive,struct 
 
 static int rd_sock_send(proc_t p,struct socket *so,uio_t uio,int flags,struct rd_sock_msg *msg,uint64_t address_length,int64_t *result)
 {
- struct rd_sock_address address;
+ struct sockaddr_storage address;
  struct sockaddr *to=NULL;
  if(msg->name){
-  int error=rd_sock_address(msg->name,address_length,&address);
+  int error=rd_sock_decode_address(so,msg->name,address_length,&address);
   if(error)return error;
   to=(struct sockaddr *)&address;
  }
@@ -230,7 +242,7 @@ static int rd_sock_send(proc_t p,struct socket *so,uio_t uio,int flags,struct rd
  if(check)return check;
 #endif
  struct mbuf *control=NULL;
- int error=rd_sock_send_control(msg,&control);
+ int error=SOCK_DOM(so)==AF_UNIX?rd_sock_send_control(msg,&control):msg->controllen?ENOTSUP:0;
  if(error)return error;
  ssize_t before=uio_resid(uio);
  error=so->so_proto->pr_usrreqs->pru_sosend(so,to,uio,NULL,control,flags);
@@ -352,7 +364,7 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
   if(!error)error=solisten(so,(int)a[1]);
  }else if(nr==202||nr==242){struct accept_nocancel_args args={.s=(int)a[0],.name=a[1],.anamelen=a[2]};int accepted=-1;
   error=rd_accept_native(p,&args,&accepted,true,nr==242?(uint32_t)a[3]:0);if(!error)value=accepted;
- }else if(nr==200||nr==203){struct rd_sock_address address;error=rd_sock_address(a[1],a[2],&address);
+ }else if(nr==200||nr==203){struct sockaddr_storage address;error=rd_sock_decode_address(so,a[1],a[2],&address);
   if(!error){
 #if CONFIG_MACF_SOCKET_SUBSET
    error=nr==200?mac_socket_check_bind(kauth_cred_get(),so,(struct sockaddr *)&address):mac_socket_check_connect(kauth_cred_get(),so,(struct sockaddr *)&address);
@@ -369,7 +381,7 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
    uint32_t capacity=0;if(copyin(a[4],&capacity,4))error=EFAULT;
    else if(a[2]==17){struct rd_sock_cred cred;bool valid;lck_spin_lock(&rd_sock_lock);cred=s->peer.cred;valid=s->peer_valid;lck_spin_unlock(&rd_sock_lock);
     if(!valid)error=ENOTCONN;else{uint32_t bytes=MIN(capacity,(uint32_t)sizeof(cred));if(bytes)error=copyout(&cred,a[3],bytes);if(!error)error=copyout(&bytes,a[4],4);}
-   }else{int answer=0;if(a[2]==2||a[2]==30){socket_lock(so,1);answer=(so->so_options&(a[2]==2?SO_REUSEADDR:SO_ACCEPTCONN))!=0;socket_unlock(so,1);}else if(a[2]==39)answer=1;
+   }else{int answer=0;if(a[2]==2||a[2]==30){socket_lock(so,1);answer=(so->so_options&(a[2]==2?SO_REUSEADDR:SO_ACCEPTCONN))!=0;socket_unlock(so,1);}else if(a[2]==38)answer=so->so_proto->pr_protocol;else if(a[2]==39)answer=rd_sock_linux_family(SOCK_DOM(so));
     uint32_t bytes=MIN(capacity,4U);if(bytes)error=copyout(&answer,a[3],bytes);if(!error)error=copyout(&bytes,a[4],4);
    }
   }

@@ -188,7 +188,12 @@ static int chown_only_exec_contract(void)
     CHECK(fd>=0&&fchown(fd,12345,12345)==0&&fstat(fd,&attributes)==0);
     CHECK(attributes.st_uid==12345&&attributes.st_gid==12345&&close(fd)==0);
     errno=0;CHECK(open(path,O_RDONLY)==-1&&errno==EACCES);
-    CHECK(unlink(path)==0&&rmdir(directory)==0);
+    int executable=open("/usr/bin/true",O_PATH|O_CLOEXEC);
+    CHECK(executable>=0&&faccessat(executable,"",X_OK,AT_EMPTY_PATH)==0&&close(executable)==0);
+    int protected=open(path,O_PATH|O_CLOEXEC);
+    CHECK(protected>=0);
+    errno=0;CHECK(faccessat(protected,"",R_OK,AT_EMPTY_PATH)==-1&&errno==EACCES);
+    CHECK(close(protected)==0&&unlink(path)==0&&rmdir(directory)==0);
     puts("IDENTITY_CHOWN_ONLY_EXEC_PASS");
     return 0;
 }

@@ -42,6 +42,14 @@ void rd_linux_socket_pending_detach(struct socket *so)
 static int rd_sock_adopt(struct fileproc *fp,uint32_t flags)
 {
  struct socket *so=fp_get_data(fp);int error=0;
+ if(SOCK_DOM(so)==AF_INET||SOCK_DOM(so)==AF_INET6){
+  struct rd_sock *entry=kalloc_type(struct rd_sock,Z_WAITOK|Z_ZERO);
+  if(!entry)return ENOMEM;
+  entry->socket=so;entry->domain=rd_linux_domain_id(current_proc());
+  entry->ops=socketops;entry->ops.fo_close=rd_sock_close;
+  entry->ops.fo_ioctl=rd_sock_ioctl;entry->ops.fo_kqfilter=rd_linux_socket_state_kqfilter;
+  rd_sock_register(entry);
+ }
  lck_spin_lock(&rd_sock_lock);struct rd_sock *s=rd_sock_find_locked(so);
  if(!s||s->file_owned)error=EACCES;
  else{s->file_owned=true;fp->fp_glob->fg_ops=&s->ops;}

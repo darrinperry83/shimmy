@@ -42,6 +42,7 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
 '''+s[end:]
  s=replace_once(s,'static int\nrd_accept_native(', 'static int rd_sock_adopt(struct fileproc *,uint32_t);\nstatic int rd_sock_name(struct sockaddr *,user_addr_t,user_addr_t);\nstatic int\nrd_accept_native(')
  native=(HERE/'sockets/native.inc').read_text().replace('struct rd_sock_iov {',(HERE/'sockets/stream.inc').read_text()+'\nstruct rd_sock_iov {')
+ native=replace_once(native,'static int rd_sock_name(', (HERE/'sockets/inet.inc').read_text()+'\nstatic int rd_sock_name(')
  native=replace_once(native,'static int rd_sock_send(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_send(')
  native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\nint64_t rd_linux_socket_call(')
  edits[p]=(before,(s+'\n'+native).encode())

@@ -477,3 +477,12 @@ The older Linux reference kernel passes the pidfd lifecycle fixture and reports
 its identity ioctl unavailable. The same fixture verifies that ioctl under XNU
 as root and as a nonroot user. See `out/qualification/1795862140999820000` and
 `out/checkpoints/745340df-4aee-332a-8add-735946e6a76b/service-health.log`.
+
+Candidate `A9C81413` allows `faccessat2(AT_EMPTY_PATH)` to check the actual
+worker executable through XNU VFS. The original userdb service and socket are
+active, and a stock `userdbctl` query returns the root record through its
+multiplexer. Native socket fixtures verify IPv4 TCP and IPv6 UDP loopback for
+root and nonroot Linux processes. All 49 VM qualification groups passed.
+Four units still fail at boot: resolved, its two sockets, and the coredump
+socket. See `out/qualification/1795862507742970000` and the service health
+and socket acceptance logs in `out/checkpoints/a9c81413-17d1-3c4b-913b-59918e9e6faa`.
