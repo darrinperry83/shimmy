@@ -216,3 +216,27 @@ across runs. Two full runs stopped when reporting scripts encountered
 invalid UTF-8 in the raw PTY output. The targeted rerun with the corrected
 reporters passed the manager, TTY job control, and login restart checks.
 [Evidence](exec-policy-evidence.json)
+
+## Realtime priority limit
+
+The Linux personality has a fixed zero `RLIMIT_RTPRIO` ceiling. This
+supports the restriction applied by systemd's `RestrictRealtime=` and
+rejects attempts to raise the ceiling. XNU continues to own scheduling.
+All AArch64 SVC instructions from a Linux ELF use its Linux syscall table,
+including instructions with a nonzero immediate.
+
+The exec policy fixture also verifies the zero limit through `getrlimit`,
+`setrlimit` and `prlimit64`, checks error handling, verifies the ceiling
+after fork and exec, and checks that an unprivileged realtime scheduling
+request fails.
+
+On F106A7D8, a temporary runtime drop-in captured the original D-Bus
+broker's stderr. `launcher_open_journal` received `ECONNREFUSED`, then
+`dbus-broker-launch` exited with status 1. The diagnostic removed its
+drop-in after capturing the failure.
+
+On 6A3F5C71, the full VM qualification passed all 49 checks, including
+TTY job control and original systemd/getty/login restart. All cleanup
+counters returned to zero. Journald passed the resource-limit setup and
+failed at `228/SECCOMP`. Userdbd reached `218/CAPABILITIES`. The runtime
+report and raw logs are under `out/qualification/1795844216108978000`.

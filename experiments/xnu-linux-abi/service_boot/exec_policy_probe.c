@@ -11,6 +11,7 @@ enum {
     OPEN_DIRECTORY = 0x4000,
     PR_SET_NO_NEW_PRIVS = 38,
     PR_GET_NO_NEW_PRIVS = 39,
+    LIMIT_REALTIME_PRIORITY = 14,
 };
 
 struct metadata {
@@ -34,6 +35,23 @@ static void policy_trace_value(const char *label, unsigned length, U value)
 }
 #define TRACE(label,value) policy_trace_value(label " ", sizeof(label), (U)(value))
 
+static int check_realtime_limit(void)
+{
+    U limit[2] = {1, 1};
+    CHECK(S(163, LIMIT_REALTIME_PRIORITY, limit, 0, 0, 0, 0) == 0);
+    CHECK(limit[0] == 0 && limit[1] == 0);
+    return 0;
+}
+
+static long uid_from_nonzero_svc(void)
+{
+    register U uid __asm__("x0");
+    register U linux_number __asm__("x8") = 174; /* getuid */
+    register U darwin_number __asm__("x16") = 20; /* Darwin getpid */
+    __asm__ volatile("svc #0x80" : "=r"(uid) : "r"(linux_number), "r"(darwin_number) : "memory", "cc");
+    return (long)uid;
+}
+
 static int run(void *entry)
 {
     U *stack = entry;
@@ -43,11 +61,21 @@ static int run(void *entry)
         CHECK(S(167, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0, 0) == 1);
         CHECK(S(175, 0, 0, 0, 0, 0, 0) == 65534); /* effective UID */
         CHECK(S(177, 0, 0, 0, 0, 0, 0) == 65534); /* effective GID */
+        CHECK(check_realtime_limit() == 0);
         return 0;
     }
     CHECK(S(167, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0, 0) == 0);
     CHECK(S(167, PR_GET_NO_NEW_PRIVS, 1, 0, 0, 0, 0) == -22);
     CHECK(S(167, PR_SET_NO_NEW_PRIVS, 1, 1, 0, 0, 0) == -22);
+    CHECK(uid_from_nonzero_svc() == S(174, 0, 0, 0, 0, 0, 0));
+    const U zero[2] = {0, 0}, invalid[2] = {1, 0};
+    CHECK(S(164, LIMIT_REALTIME_PRIORITY, invalid, 0, 0, 0, 0) == -22);
+    CHECK(S(164, LIMIT_REALTIME_PRIORITY, 1, 0, 0, 0, 0) == -14);
+    CHECK(S(164, LIMIT_REALTIME_PRIORITY, zero, 0, 0, 0, 0) == 0);
+    U old[2] = {1, 1};
+    CHECK(S(261, 0, LIMIT_REALTIME_PRIORITY, zero, old, 0, 0) == 0);
+    CHECK(old[0] == 0 && old[1] == 0);
+    CHECK(S(261, 0, LIMIT_REALTIME_PRIORITY, 0, 1, 0, 0) == -14);
 
     CHECK(S(34, AT_CURRENT_DIR, "/held", 0700, 0, 0, 0) == 0);
     long directory = S(56, AT_CURRENT_DIR, "/held", OPEN_PATH, 0, 0, 0);
@@ -83,9 +111,14 @@ static int run(void *entry)
     CHECK(child >= 0);
     if (!child) {
         CHECK(S(167, PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0, 0) == 1);
+        CHECK(check_realtime_limit() == 0);
         CHECK(S(159, 0, 0, 0, 0, 0, 0) == 0);
         CHECK(S(144, 65534, 0, 0, 0, 0, 0) == 0);
         CHECK(S(146, 65534, 0, 0, 0, 0, 0) == 0);
+        const U raised[2] = {0, 1};
+        CHECK(S(164, LIMIT_REALTIME_PRIORITY, raised, 0, 0, 0, 0) == -1);
+        int priority = 1;
+        CHECK(S(119, 0, 1, &priority, 0, 0, 0) < 0); /* sched_setscheduler, SCHED_FIFO */
         CHECK(S(56, AT_CURRENT_DIR, "/probe", OPEN_NOATIME, 0, 0, 0) == -1);
         const char *args[] = {"/probe", "check", 0}, *env[] = {0};
         long error = S(221, args[0], args, env, 0, 0, 0);
