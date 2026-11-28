@@ -8,6 +8,7 @@ static int rd_linux_dirfd(uint64_t fd)
 static int64_t rd_linux_files(struct proc *p, arm_saved_state_t *state, uint64_t nr)
 {
     if(nr==67||nr==68)return rd_linux_positioned(p,state,nr);
+    if(nr==65||nr==66||nr==69||nr==70||nr==286||nr==287)return rd_linux_vector_io(p,state,nr);
     uint64_t a0 = get_saved_state_reg(state,0), a1 = get_saved_state_reg(state,1);
     uint64_t a2 = get_saved_state_reg(state,2), a3 = get_saved_state_reg(state,3);
     int error = 0;

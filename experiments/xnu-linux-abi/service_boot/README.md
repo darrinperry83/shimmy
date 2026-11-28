@@ -302,3 +302,12 @@ includes syscall 70 (`pwritev`) returning `ENOSYS` during the retry.
 All 49 qualification groups passed, including original systemd getty/login
 and restart, under `out/qualification/1795847521854246000`. The full-init
 gate is still pending.
+
+On 1F8F8565, native XNU vector I/O passed the Linux file fixture and all
+49 VM qualification groups. Original Arch journald wrote its runtime
+journal, sent `READY=1`, and returned a message sent through `systemd-cat`
+when queried with `journalctl`. Original systemd reached `multi-user.target`
+with failed units still present. The D-Bus broker failed to register its
+directory watch. Original logind and udevd failed to open a udev monitor.
+See `out/qualification/1795848257637192000` and
+`out/checkpoints/1f8f8565-910e-327d-81e3-7c54e05c847d`.

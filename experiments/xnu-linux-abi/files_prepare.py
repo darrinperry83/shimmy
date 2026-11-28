@@ -13,7 +13,7 @@ def overlay(root, edits):
     text = replace_once(data.decode(), 'bool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);',
                         (HERE / 'files/positioned.inc').read_text() + '\n' + (HERE / 'files/dispatch.inc').read_text() + '\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     text = replace_once(text, '    if (nr == 222 || nr == 226 || nr == 215)',
-                        '    if (nr == 25 || nr == 56 || nr == 57 || nr == 62 || nr == 67 || nr == 68 || nr == 78 || nr == 79 || nr == 80) value = rd_linux_files(p,state,nr);\n    else if (nr == 222 || nr == 226 || nr == 215)')
+                        '    if (nr == 25 || nr == 56 || nr == 57 || nr == 62 || (nr >= 65 && nr <= 70) || nr == 78 || nr == 79 || nr == 80 || nr == 286 || nr == 287) value = rd_linux_files(p,state,nr);\n    else if (nr == 222 || nr == 226 || nr == 215)')
     edits[path] = (before,text.encode())
     path=root/'bsd/vfs/vfs_vnops.c'
     before,data=edits[path] if path in edits else (path.read_bytes(),path.read_bytes())
