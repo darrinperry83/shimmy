@@ -1,0 +1,61 @@
+{
+  "kernel_uuid": "7F9E5551-FE70-387C-93D4-99C474E804B3",
+  "staged_name": "mounts-7f9e5551-2d04a0fb",
+  "kernel_sha256": "fdd836dfa47f6cc776e2ba2e83f0fa1ea9aa31fc242940ca3a48c17c04523dd6",
+  "qualification": {
+    "path": "out/qualification/1795842453783239000/report.json",
+    "sha256": "8209bc24a5be37ab7ca8437b56ba233f71bdd396ab6315680c94a42c82cb3ba2"
+  },
+  "qualification_case_count": 48,
+  "native_oom": {
+    "path": "out/qualification/1795842453783239000/oom-policy.json",
+    "sha256": "29c68fba345a870668014224fff945530c9ea2fa5fee6ebbb6c4e9a27b42f9d9"
+  },
+  "native_bands": [
+    {
+      "native_pid": 1772,
+      "protected": true,
+      "effective_band": 189
+    },
+    {
+      "native_pid": 1774,
+      "protected": false,
+      "effective_band": 142
+    }
+  ],
+  "systemd_log": {
+    "path": "out/qualification/1795842453783239000/systemd.log",
+    "sha256": "045c562605eb5ba4e615b941594a37dfef1080c932a3b4755e249b17f6ce2db3"
+  },
+  "observed_systemd_failures": {
+    "systemd-journald.service": "systemd-journald.service: systemd-journald.service: Failed at step RUNTIME_DIRECTORY spawning /usr/lib/systemd/systemd-journald: Operation not supported",
+    "dbus-broker.service": "dbus-broker.service: dbus-broker.service: Failed at step NO_NEW_PRIVILEGES spawning /usr/bin/dbus-broker-launch: Function not implemented"
+  },
+  "no_status_206_oom_adjust_in_observed_boot": true,
+  "original_tmp_mount_mounted": true,
+  "prior_qualification_display_failure": {
+    "path": "out/checkpoints/7f9e5551-fe70-387c-93d4-99c474e804b3/first-qualification-display-failure.log",
+    "sha256": "bccbb5c9ceabf7175bcd7999686dd3842edd2521c84773e20d75bc6982e1ac12"
+  },
+  "aligned_display": {
+    "path": "out/checkpoints/7f9e5551-fe70-387c-93d4-99c474e804b3/aligned-startup-display.log",
+    "sha256": "0086d265f59551c539d19a273468feed93285d460f09987011c468096a38e436"
+  },
+  "boot_args_unchanged": true,
+  "cleanup_counts": {
+    "kern.rdxnu_linux_domains_live": 0,
+    "kern.rdxnu_memfd_live": 0,
+    "kern.rdxnu_socket_live": 0,
+    "kern.rdxnu_abstract_live": 0,
+    "kern.rdxnu_linux_mm_live": 0,
+    "kern.rdxnu_linux_vfork_live": 0,
+    "kern.rdxnu_pidfd_live": 0,
+    "kern.rdxnu_fscontexts_live": 0,
+    "kern.rdxnu_detached_mounts": 0,
+    "kern.rdxnu_mount_cleanup_pending": 0,
+    "kern.rdxnu_owned_mounts_live": 0,
+    "kern.rdxnu_mountinfo_live": 0
+  },
+  "pressure_eviction_order_tested": false,
+  "full_init_boot_pass": false
+}

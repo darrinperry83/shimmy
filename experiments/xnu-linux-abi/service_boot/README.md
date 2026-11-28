@@ -148,3 +148,36 @@ that exact native failure, with identical installed-library bytes and clean
 teardown. Edge-triggered mount reporting, nested epoll and general filesystem
 watches belong to that remaining integration batch; no original mount-unit or
 full-init gate is promoted.
+
+## OOM adjustment
+
+The Linux proc control `/proc/self/oom_score_adj` applies the calling
+process's setting to XNU's native memorystatus priority. The process binding
+retains the exact Linux value and the privileged floor through fork and exec.
+Current effective UID authorizes changes below that floor, including writes
+through descriptors opened before a UID drop. Linux capability sets remain a
+separate requirement. Numeric proc paths can be read within the domain and
+writes apply only to the caller's own process. Signed decimal scores from
+-1000 to 1000 are supported. The extreme negative value requests the highest
+band used by this mapping, rather than a Linux-style exemption from eviction.
+
+Build the pinned Linux reference and run the same ELF against the candidate:
+
+```sh
+python3 experiments/xnu-linux-abi/service_boot/prepare_oom.py
+python3 experiments/xnu-linux-abi/service_boot/diagnose_oom_vm.py
+```
+
+The native test reads the effective band independently using Darwin's
+memorystatus list. It verifies band 189 after exec with an inherited score
+of -900, and band 142 after an unprivileged write of 250. It also checks
+that invalid values and bad user pointers leave the score alone, and checks
+that the privileged floor survives a credential change. These tests measure
+the live kernel's configured ordering. They do not induce actual eviction
+or prove complete Linux OOM selection.
+
+The original systemd run on 7F9E5551 progressed beyond 206/OOM_ADJUST.
+Journald reached 233/RUNTIME_DIRECTORY and dbus-broker reached
+227/NO_NEW_PRIVILEGES. The 48-group regression run includes the independent
+band check and original systemd/getty/login restart. See
+[oom-evidence.json](oom-evidence.json).

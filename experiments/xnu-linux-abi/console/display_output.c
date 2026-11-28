@@ -70,8 +70,8 @@ int main(int argc,char **argv)
     if(kr || !connection) return 6;
     CFMutableDictionaryRef props=CFDictionaryCreateMutable(NULL,0,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
     number(props,kIOSurfaceWidth,width);number(props,kIOSurfaceHeight,height);
-    number(props,kIOSurfaceBytesPerElement,4);number(props,kIOSurfaceBytesPerRow,width*4);
-    number(props,kIOSurfaceAllocSize,width*height*4);number(props,kIOSurfacePixelFormat,0x42475241);
+    /* Let IOSurface align resized displays for the host renderer. */
+    number(props,kIOSurfaceBytesPerElement,4);number(props,kIOSurfacePixelFormat,0x42475241);
     IOSurfaceRef surface=IOSurfaceCreate(props);CFRelease(props);
     if(!surface) return 7;
     char output[131072]="RDXNU - Linux console output proof\nLinux ELF on XNU; Apple display driver; no WindowServer\nKeyboard input is not implemented yet.\n\n";
@@ -85,8 +85,13 @@ int main(int argc,char **argv)
     close(pipes[0]);output[used]=0;int status=0;waitpid(child,&status,0);
     printf("CONSOLE_LINUX_CHILD status=%d bytes=%zu\n",status,used);
     kr=IOSurfaceLock(surface,0,NULL);if(kr) return 10;
-    uint32_t *pixels=IOSurfaceGetBaseAddress(surface);size_t stride=IOSurfaceGetBytesPerRow(surface)/4;
-    if(!pixels || IOSurfaceGetBytesPerElement(surface)!=4) return 11;
+    uint32_t *pixels=IOSurfaceGetBaseAddress(surface);
+    size_t row_bytes=IOSurfaceGetBytesPerRow(surface),stride=row_bytes/4;
+    if(!pixels||IOSurfaceGetBytesPerElement(surface)!=4||row_bytes%4||stride<width||
+        IOSurfaceGetAllocSize(surface)<row_bytes*height){
+        IOSurfaceUnlock(surface,0,NULL);CFRelease(surface);return 11;
+    }
+    printf("CONSOLE_SURFACE_LAYOUT width=%zu height=%zu row_bytes=%zu\n",width,height,row_bytes);
     for(size_t y=0;y<height;y++) for(size_t x=0;x<width;x++) pixels[y*stride+x]=0xff101820;
     text(pixels,width,height,stride,output);IOSurfaceUnlock(surface,0,NULL);
     int swap=0;kr=begin(connection,&swap);printf("CONSOLE_SWAP_BEGIN kr=0x%x id=%d\n",kr,swap);if(kr) return 12;

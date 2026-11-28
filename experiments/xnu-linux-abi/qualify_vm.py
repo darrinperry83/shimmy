@@ -30,6 +30,7 @@ CASES=[
  ('topology',['cgroup/diagnose_vm.py','--mount-topology']),
  ('inotify',['cgroup/diagnose_vm.py','--notifications']),
  ('inotify-close',['inotify/diagnose_close_vm.py']),
+ ('oom-policy',['service_boot/diagnose_oom_vm.py']),
  ('mountapi',['mountapi/diagnose_vm.py']),
  ('mount-visible',['mountnotify/diagnose_vm.py','--visibility-only']),
  ('mount-priority',['mountnotify/diagnose_vm.py']),
