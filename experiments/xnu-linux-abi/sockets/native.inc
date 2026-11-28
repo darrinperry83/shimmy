@@ -5,7 +5,12 @@ int rd_linux_socket_errno(int);
 static LCK_GRP_DECLARE(rd_sock_group,"rd_linux_socket");
 static LCK_SPIN_DECLARE(rd_sock_lock,&rd_sock_group);
 struct rd_sock_cred {int32_t pid;uint32_t uid,gid;};
-struct rd_sock {struct fileops ops;struct rd_sock *next;struct socket *socket;uint64_t domain;bool passcred,file_owned,peer_valid;struct rd_sock_cred own,peer;};
+struct rd_sock {struct fileops ops;struct rd_sock *next;struct socket *socket;uint64_t domain;bool passcred,file_owned,peer_valid;unsigned timestamp;struct rd_sock_cred own,peer;};
+enum {
+ RD_SO_TIMESTAMP = 29,
+ RD_SO_TIMESTAMPNS = 35,
+ RD_SCM_PACKET_TIME = 0x52445453, /* Private, native Unix queue metadata. */
+};
 #define RD_SOCK_BUCKETS 256
 static struct rd_sock *rd_socks[RD_SOCK_BUCKETS];
 static uint32_t rd_sock_live;
@@ -48,21 +53,34 @@ bool rd_linux_socket_peer_reset(struct socket *so,int error)
  lck_spin_unlock(&rd_sock_lock);return owned;
 }
 /* Called with native Unix socket locks, after native control internalization.
- * Credentials are stamped at send time, never recovered from sender pathnames. */
-int rd_linux_socket_credentials(struct socket *receiver,struct socket *source,proc_t sender,struct mbuf **control)
+ * Record credentials and packet time before publishing the native record. */
+int rd_linux_socket_metadata(struct socket *receiver,struct socket *source,proc_t sender,struct mbuf **control)
 {
- bool owned=false,wanted=false;uint64_t domain=0;lck_spin_lock(&rd_sock_lock);
- for(struct rd_sock *s=rd_socks[rd_sock_hash(receiver)];s;s=s->next)if(s->socket==receiver){owned=true;wanted=s->passcred;domain=s->domain;break;}
- struct rd_sock *from=rd_sock_find_locked(source);bool source_owned=from!=NULL;
+ lck_spin_lock(&rd_sock_lock);
+ struct rd_sock *to=rd_sock_find_locked(receiver),*from=rd_sock_find_locked(source);
+ bool owned=to!=NULL,source_owned=from!=NULL;
+ uint64_t domain=owned?to->domain:0;
  bool permitted=owned&&source_owned&&from->domain==domain;
+ bool credentials=owned&&to->passcred;
+ bool timestamp=owned&&to->timestamp&&receiver->so_type==SOCK_DGRAM;
  lck_spin_unlock(&rd_sock_lock);
  if((owned||source_owned)&&!permitted)return EACCES;
- if(!wanted)return 0;
- /* Cross-personality/domain credential translation is not qualified. */
- if(!sender||!(os_atomic_load(&sender->p_ladvflag,relaxed)&P_RDXNU_LINUX)||rd_linux_domain_id(sender)!=domain)return ENOTSUP;
- struct {int32_t pid;uint32_t uid,gid;} cred={rd_linux_pid_public(sender,proc_getpid(sender)),kauth_getruid(),kauth_getrgid()};
- struct mbuf *message=sbcreatecontrol((caddr_t)&cred,sizeof(cred),SCM_CREDS,SOL_SOCKET);if(!message)return ENOBUFS;
- message->m_next=*control;*control=message;return 0;
+ if(credentials){
+  /* Cross-personality/domain credential translation is not qualified. */
+  if(!sender||!(os_atomic_load(&sender->p_ladvflag,relaxed)&P_RDXNU_LINUX)||rd_linux_domain_id(sender)!=domain)return ENOTSUP;
+  struct rd_sock_cred cred={rd_linux_pid_public(sender,proc_getpid(sender)),kauth_getruid(),kauth_getrgid()};
+  struct mbuf *message=sbcreatecontrol((caddr_t)&cred,sizeof(cred),SCM_CREDS,SOL_SOCKET);
+  if(!message)return ENOBUFS;
+  message->m_next=*control;*control=message;
+ }
+ if(timestamp){
+  struct timespec time;
+  nanotime(&time);
+  struct mbuf *message=sbcreatecontrol((caddr_t)&time,sizeof(time),RD_SCM_PACKET_TIME,SOL_SOCKET);
+  if(!message)return ENOBUFS;
+  message->m_next=*control;*control=message;
+ }
+ return 0;
 }
 static int rd_sock_prepare(proc_t p,int family,uint32_t type,int protocol,struct fileproc **out_fp,int *out_fd,struct rd_sock **out_socket)
 {
@@ -172,8 +190,12 @@ static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool c
  if(!error){
   *result=before-uio_resid(uio);msg->flags=(native_flags&MSG_TRUNC)?0x20:0;msg->controllen=0;
   if(msg->name&&length_address)error=rd_sock_name(from,msg->name,length_address);
-  bool passcred=false;lck_spin_lock(&rd_sock_lock);struct rd_sock *entry=rd_sock_find_locked(so);if(entry)passcred=entry->passcred;lck_spin_unlock(&rd_sock_lock);
-  if(!error)error=rd_sock_output_controls(p,control,msg,passcred,(flags&MSG_PEEK)!=0);
+  bool passcred=false;unsigned timestamp=0;
+  lck_spin_lock(&rd_sock_lock);
+  struct rd_sock *entry=rd_sock_find_locked(so);
+  if(entry){passcred=entry->passcred;if(so->so_type==SOCK_DGRAM)timestamp=entry->timestamp;}
+  lck_spin_unlock(&rd_sock_lock);
+  if(!error)error=rd_sock_output_controls(p,control,msg,passcred,timestamp,(flags&MSG_PEEK)!=0);
   if(!error&&message_address&&(copyout(&msg->controllen,message_address+40,8)||copyout(&msg->flags,message_address+48,4)))error=EFAULT;
  }
  if(error)rd_sock_discard_received(p,control,(flags&MSG_PEEK)!=0);
@@ -214,10 +236,15 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
     uint32_t bytes=MIN(capacity,4U);if(bytes)error=copyout(&answer,a[3],bytes);if(!error)error=copyout(&bytes,a[4],4);
    }
   }
-  else if(a[2]==16){int enabled=0;uint32_t length=0;
-   if(nr==208){if(a[4]<4)error=EINVAL;else if(copyin(a[3],&enabled,4))error=EFAULT;else{lck_spin_lock(&rd_sock_lock);s->passcred=enabled!=0;lck_spin_unlock(&rd_sock_lock);}}
+  else if(a[2]==16||a[2]==RD_SO_TIMESTAMP||a[2]==RD_SO_TIMESTAMPNS){int enabled=0;uint32_t length=0;
+   if(nr==208){if(a[4]<4)error=EINVAL;else if(copyin(a[3],&enabled,4))error=EFAULT;else{
+    lck_spin_lock(&rd_sock_lock);
+    if(a[2]==16)s->passcred=enabled!=0;
+    else s->timestamp=enabled?(unsigned)a[2]:0;
+    lck_spin_unlock(&rd_sock_lock);
+   }}
    else if(copyin(a[4],&length,4))error=EFAULT;
-   else{lck_spin_lock(&rd_sock_lock);enabled=s->passcred;lck_spin_unlock(&rd_sock_lock);uint32_t copied=MIN(length,4U);error=copied?copyout(&enabled,a[3],copied):0;if(!error)error=copyout(&copied,a[4],4);}
+   else{lck_spin_lock(&rd_sock_lock);enabled=a[2]==16?s->passcred:s->timestamp==a[2];lck_spin_unlock(&rd_sock_lock);uint32_t copied=MIN(length,4U);error=copied?copyout(&enabled,a[3],copied):0;if(!error)error=copyout(&copied,a[4],4);}
   }else if(nr==209&&a[2]==4){uint32_t length=0;int native_error=0;
    if(copyin(a[4],&length,4))error=EFAULT;
    else{struct sockopt option={.sopt_dir=SOPT_GET,.sopt_level=SOL_SOCKET,.sopt_name=SO_ERROR,.sopt_val=CAST_USER_ADDR_T(&native_error),.sopt_valsize=sizeof(native_error),.sopt_p=NULL};

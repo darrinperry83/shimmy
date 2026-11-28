@@ -63,9 +63,58 @@ static int queues(void)
  char bytes[8];CHECK(S(63,pair[1],bytes,sizeof(bytes),0,0,0)==5&&S(63,pair[1],bytes,sizeof(bytes),0,0,0)==0);
  CHECK(S(29,pair[0],0x5411,&count,0,0,0)==0&&count==0&&closefd(pair[0])&&closefd(pair[1])&&closefd((int)ep));return 0;
 }
+
+struct stamp {U length;int level,type;long seconds,fraction;};
+struct clock_stamp {long seconds,nanoseconds;};
+static long stamp_ns(long seconds,long nanoseconds)
+{return seconds*1000000000L+nanoseconds;}
+
+static int datagram_timestamps(void)
+{
+ enum {timestamp=29,timestampns=35,passcred=16};
+ int pair[2],on=1,off=0;
+ CHECK(S(199,1,0x80802,0,pair,0,0)==0&&option(pair[1],timestamp,0));
+ CHECK(S(208,pair[1],1,timestamp,&on,4,0)==0&&option(pair[1],timestamp,1));
+ CHECK(S(208,pair[1],1,passcred,&on,4,0)==0);
+ struct clock_stamp before={0},after={0},pause={0,25000000};
+ CHECK(S(113,0,&before,0,0,0,0)==0&&S(64,pair[0],"T",1,0,0,0)==1);
+ CHECK(S(113,0,&after,0,0,0,0)==0&&S(101,&pause,0,0,0,0,0)==0);
+ struct {struct stamp stamp;U cred_length;int level,type;struct cred cred;unsigned pad;} controls={0};
+ char byte=0;struct iov iov={&byte,1};
+ struct msg msg={0,0,0,&iov,1,&controls,sizeof(controls),0,0};
+ CHECK(S(212,pair[1],&msg,2,0,0,0)==1&&byte=='T'&&msg.capacity==64&&!(msg.flags&8));
+ struct stamp first=controls.stamp;
+ CHECK(first.length==32&&first.level==1&&first.type==timestamp&&first.fraction>=0&&first.fraction<1000000);
+ long ns=stamp_ns(first.seconds,first.fraction*1000);
+ CHECK(ns+1000>=stamp_ns(before.seconds,before.nanoseconds)&&ns<=stamp_ns(after.seconds,after.nanoseconds));
+ CHECK(controls.cred_length==28&&controls.level==1&&controls.type==2);
+ CHECK(controls.cred.pid==S(172,0,0,0,0,0,0));
+ CHECK(S(208,pair[1],1,timestampns,&on,4,0)==0&&option(pair[1],timestamp,0)&&option(pair[1],timestampns,1));
+ CHECK(S(212,pair[1],&msg,0,0,0,0)==1&&byte=='T'&&msg.capacity==64&&!(msg.flags&8));
+ CHECK(controls.stamp.type==timestampns&&controls.stamp.seconds==first.seconds&&controls.stamp.fraction/1000==first.fraction);
+ CHECK(S(208,pair[1],1,passcred,&off,4,0)==0);
+ CHECK(S(64,pair[0],"C",1,0,0,0)==1);
+ msg.capacity=16;
+ CHECK(S(212,pair[1],&msg,0,0,0,0)==1&&byte=='C'&&msg.capacity==16&&(msg.flags&8));
+ CHECK(controls.stamp.length==16&&controls.stamp.type==timestampns);
+ CHECK(S(208,pair[1],1,timestamp,&off,4,0)==0&&option(pair[1],timestampns,0));
+ CHECK(S(64,pair[0],"L",1,0,0,0)==1&&S(208,pair[1],1,timestamp,&on,4,0)==0);
+ msg.capacity=sizeof(controls);
+ CHECK(S(212,pair[1],&msg,0,0,0,0)==1&&byte=='L'&&msg.capacity==32&&!(msg.flags&8));
+ CHECK(controls.stamp.type==timestamp&&controls.stamp.seconds>=first.seconds);
+ CHECK(S(64,pair[0],"N",1,0,0,0)==1&&S(208,pair[1],1,timestamp,&off,4,0)==0);
+ msg.capacity=sizeof(controls);
+ CHECK(S(212,pair[1],&msg,0,0,0,0)==1&&byte=='N'&&!msg.capacity&&!(msg.flags&8));
+ CHECK(closefd(pair[0])&&closefd(pair[1]));
+ static const char pass[]="LINUX_UNIX_DATAGRAM_TIMESTAMP_PASS\n";
+ S(64,1,pass,sizeof(pass)-1,0,0,0);
+ return 0;
+}
+
 void _start(void)
 {
  int status=transfer();if(!status)status=listening();if(!status)status=abstract_names();if(!status)status=credentials();if(!status)status=pidfd_transfer(1);if(!status)status=pidfd_transfer(2);if(!status)status=queues();
+ if(!status)status=datagram_timestamps();
  if(!status){static const char pass[]="LINUX_SERVICE_STREAM_IPC_PASS\nLINUX_NATIVE_SERVICE_PRIMITIVES_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}
  S(94,status,0,0,0,0,0);for(;;){}
 }

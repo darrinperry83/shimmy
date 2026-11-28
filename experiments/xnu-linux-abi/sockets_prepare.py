@@ -48,12 +48,12 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
  s=s.replace('*nam = dup_sockaddr(SA(&sun_noname), 1);','uint64_t rd_domain=0;\n\t\t*nam = dup_sockaddr(rd_linux_socket_domain(so,&rd_domain)?&rd_linux_sun_noname:SA(&sun_noname), 1);')
  s=replace_once(s,'\t\t\tfrom = &sun_noname;', '\t\t\tuint64_t rd_domain=0;from=rd_linux_socket_domain(so,&rd_domain)?&rd_linux_sun_noname:&sun_noname;')
  s=replace_once(s,'\tif (unp == 0 || unp->unp_vnode == 0) {', '    uint64_t rd_domain=0;\n\tif (unp == 0 || (unp->unp_vnode == 0 && !(unp->unp_addr && unp->unp_addr->sun_len>2 && !unp->unp_addr->sun_path[0] && rd_linux_socket_domain(so,&rd_domain)))) {')
- s=replace_once(s,'static int\nuipc_send(', 'int rd_linux_socket_listen_cred(struct socket *,proc_t);\nint rd_linux_socket_stream_connect(struct socket *,struct socket *,struct socket *,proc_t);\nvoid rd_linux_socket_pending_detach(struct socket *);\nbool rd_linux_socket_peer_reset(struct socket *,int);\nint rd_linux_socket_credentials(struct socket *,struct socket *,proc_t,struct mbuf **);\nstatic int\nuipc_send(')
+ s=replace_once(s,'static int\nuipc_send(', 'int rd_linux_socket_listen_cred(struct socket *,proc_t);\nint rd_linux_socket_stream_connect(struct socket *,struct socket *,struct socket *,proc_t);\nvoid rd_linux_socket_pending_detach(struct socket *);\nbool rd_linux_socket_peer_reset(struct socket *,int);\nint rd_linux_socket_metadata(struct socket *,struct socket *,proc_t,struct mbuf **);\nstatic int\nuipc_send(')
  anchor='\t\tif (sbappendaddr(&so2->so_rcv, from, m, control, &error)) {'
- s=replace_once(s,anchor,'''        error=rd_linux_socket_credentials(so2,so,p,&control);
+ s=replace_once(s,anchor,'''        error=rd_linux_socket_metadata(so2,so,p,&control);
         if(error){if(so!=so2)socket_unlock(so2,1);if(nam)unp_disconnect(unp);break;}
 '''+anchor)
- s=replace_once(s,'\t\tdidreceive = control ?', '        error=rd_linux_socket_credentials(so2,so,p,&control);\n        if(error){if(so!=so2)socket_unlock(so2,1);break;}\n\t\tdidreceive = control ?')
+ s=replace_once(s,'\t\tdidreceive = control ?', '        error=rd_linux_socket_metadata(so2,so,p,&control);\n        if(error){if(so!=so2)socket_unlock(so2,1);break;}\n\t\tdidreceive = control ?')
  s=replace_once(s,'\tso->so_error = (u_short)errno;', '\tif(!rd_linux_socket_peer_reset(so,errno))so->so_error = (u_short)errno;')
  # Abstract names reuse the native listener reference and connect2 path.
  s=replace_once(s,'static void\nunp_detach(', (HERE/'sockets/abstract.inc').read_text()+'\nstatic void\nunp_detach(')

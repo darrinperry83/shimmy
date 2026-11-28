@@ -265,3 +265,19 @@ journald's `ERRNO=92` notification. The drop-in was removed after the
 capture. Userdbd still exits at `218/CAPABILITIES`. The qualification
 logs are under `out/qualification/1795845306291193000`, and the direct
 journald trace is in the VM kernel's checkpoint.
+
+## Unix datagram timestamps
+
+The Linux Unix socket ABI supports `SO_TIMESTAMP` and `SO_TIMESTAMPNS`.
+The kernel records wall time with the native datagram as it enters the
+receive queue. Receive translates that metadata to the selected Linux
+control-message layout. It uses the receive time for older records queued
+before timestamps were enabled. The Linux reference and VM service IPC
+fixture check timestamp and credential delivery together, peek, changes
+to the selected timestamp format, control truncation and disabling the
+option. Both root and non-root runs passed.
+
+On 87E8D581 all 49 VM checks passed. Journald progressed through timestamp
+setup to initializing its sequence-number file, where it reported
+`Failed to map main seqnum file: Function not implemented`. The
+qualification logs are under `out/qualification/1795845980010829000`.

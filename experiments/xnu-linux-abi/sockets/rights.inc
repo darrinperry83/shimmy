@@ -30,9 +30,38 @@ static int rd_sock_send_control(struct rd_sock_msg *msg,struct mbuf **out)
  if(copyin(msg->control+16,CMSG_DATA(native),(size_t)bytes)){m_free(m);return EFAULT;}
  *out=m;return 0;
 }
-static int rd_sock_output_controls(proc_t p,struct mbuf *control,struct rd_sock_msg *msg,bool passcred,bool peek)
+static int
+rd_sock_output_timestamp(struct mbuf **control,struct rd_sock_msg *msg,unsigned mode,uint32_t capacity,uint64_t *used)
+{
+ struct timespec time;
+ struct mbuf *head=*control;
+ if(head&&head->m_len>=(int)sizeof(struct cmsghdr)){
+  struct cmsghdr *c=mtod(head,struct cmsghdr *);
+  if(c->cmsg_level==SOL_SOCKET&&c->cmsg_type==RD_SCM_PACKET_TIME){
+   if(c->cmsg_len!=CMSG_LEN(sizeof(time))||c->cmsg_len>(uint32_t)head->m_len)return EIO;
+   memcpy(&time,CMSG_DATA(c),sizeof(time));
+   *control=head->m_next;
+  }
+ }
+ if(!mode)return 0;
+ /* Linux also returns a timestamp when enabled after the packet was queued. */
+ if(head==*control)nanotime(&time);
+ struct {uint64_t length;int32_t level,type;int64_t seconds,fraction;} output={
+  .length=MIN(capacity,32U),.level=1,.type=(int32_t)mode,.seconds=time.tv_sec,
+  .fraction=mode==RD_SO_TIMESTAMP?time.tv_nsec/1000:time.tv_nsec,
+ };
+ size_t bytes=capacity<16?0:(size_t)output.length;
+ if(bytes&&copyout(&output,msg->control,bytes))return EFAULT;
+ if(bytes<sizeof(output))msg->flags|=8;
+ *used=bytes;
+ return 0;
+}
+
+static int rd_sock_output_controls(proc_t p,struct mbuf *control,struct rd_sock_msg *msg,bool passcred,unsigned timestamp,bool peek)
 {
  uint32_t capacity=msg->control?msg->pad2:0;uint64_t used=0;msg->controllen=0;
+ int error=rd_sock_output_timestamp(&control,msg,timestamp,capacity,&used);
+ if(error)return error;
  for(struct mbuf *m=control;m;m=m->m_next){
   if(m->m_len<(int)sizeof(struct cmsghdr))return EIO;
   struct cmsghdr *c=mtod(m,struct cmsghdr *);
