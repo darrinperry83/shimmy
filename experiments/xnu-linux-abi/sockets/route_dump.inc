@@ -18,6 +18,8 @@ _Static_assert(sizeof(struct rd_route_header)==16 && sizeof(struct rd_route_link
     sizeof(struct rd_route_addr)==8 && sizeof(struct rd_route_attribute)==4,"Linux rtnetlink layout");
 
 enum { RD_ROUTE_REQUEST_MAX=152, RD_ROUTE_RESPONSE_MAX=8192, RD_ROUTE_MULTI=2 };
+enum { RD_NL_REQUEST=1, RD_NL_ACK=4, RD_NL_CAPPED=0x100, RD_NL_DUMP=0x300 };
+enum { RD_NL_ERROR=2, RD_RTM_NEWLINK=16, RD_RTM_GETLINK=18 };
 enum { RD_LINK_LOWER_UP=0x10000, RD_IFLA_OPERSTATE=16, RD_IFLA_CARRIER=33 };
 enum { RD_OPER_UNKNOWN=0, RD_OPER_DOWN=2, RD_OPER_UP=6 };
 struct rd_route_dump {
@@ -262,28 +264,21 @@ rd_route_snapshot(struct rd_route_dump *dump, bool links, uint8_t family)
 }
 
 static int
-rd_route_parse_request(const uint8_t *bytes, size_t length, bool *links, uint8_t *family,
-    uint32_t *sequence)
+rd_route_parse_dump(const uint8_t *bytes, const struct rd_route_header *header,
+    bool *links, uint8_t *family)
 {
-    struct rd_route_header header;
-    memcpy(&header,bytes,sizeof(header));
-    if (header.length<sizeof(header) || header.length>length) return EINVAL;
-    /* iproute2 sends a zeroed attribute area after its address dump message. */
-    for (size_t i=header.length;i<length;i++) {
-        if (bytes[i]) return EINVAL;
-    }
-    length=header.length;
-    if (header.flags!=0x301 && header.flags!=0x305) return ENOTSUP;
-    *links=header.type==18;
-    if (!*links && header.type!=22) return ENOTSUP;
+    size_t length=header->length;
+    if (header->flags!=(RD_NL_REQUEST|RD_NL_DUMP) &&
+        header->flags!=(RD_NL_REQUEST|RD_NL_ACK|RD_NL_DUMP)) return ENOTSUP;
+    *links=header->type==RD_RTM_GETLINK;
+    if (!*links && header->type!=22) return ENOTSUP;
     size_t fields=*links?sizeof(struct rd_route_link):sizeof(struct rd_route_addr);
-    if (length<sizeof(header)+fields) return EINVAL;
-    *family=bytes[sizeof(header)];
+    if (length<sizeof(*header)+fields) return EINVAL;
+    *family=bytes[sizeof(*header)];
     if (*family!=0 && *family!=2 && *family!=10 && !(*links && *family==17)) return ENOTSUP;
-    *sequence=header.sequence;
     const uint8_t zeros[sizeof(struct rd_route_link)]={};
-    if (memcmp(bytes+sizeof(header)+1,zeros,fields-1)) return ENOTSUP;
-    size_t basic=sizeof(header)+fields;
+    if (memcmp(bytes+sizeof(*header)+1,zeros,fields-1)) return ENOTSUP;
+    size_t basic=sizeof(*header)+fields;
     if (length==basic) return 0;
     if (!*links || length!=basic+8) return ENOTSUP;
     struct rd_route_attribute attr;
@@ -293,6 +288,49 @@ rd_route_parse_request(const uint8_t *bytes, size_t length, bool *links, uint8_t
     /* iproute2 requests VF metadata and may ask to omit statistics. Neither
      * appears in this read-only snapshot. */
     return attr.type==29 && attr.length==8 && !(mask&~9U) ? 0 : ENOTSUP;
+}
+
+struct rd_route_link_query {
+    struct rd_route_header header;
+    uint32_t index;
+    char name[IFNAMSIZ];
+    bool alternate;
+};
+
+static int
+rd_route_parse_getlink(const uint8_t *bytes, struct rd_route_link_query *query)
+{
+    size_t offset=sizeof(query->header)+sizeof(struct rd_route_link);
+    if (query->header.length<offset) return EINVAL;
+    struct rd_route_link link;
+    memcpy(&link,bytes+sizeof(query->header),sizeof(link));
+    if (link.family!=0 || link.index>INT32_MAX) return EINVAL;
+    query->index=link.index;
+    while (offset<query->header.length) {
+        size_t remaining=query->header.length-offset;
+        struct rd_route_attribute attr;
+        if (remaining<sizeof(attr)) return EINVAL;
+        memcpy(&attr,bytes+offset,sizeof(attr));
+        size_t padded=(attr.length+3U)&~3U;
+        if (attr.length<sizeof(attr) || padded>remaining) return EINVAL;
+        const uint8_t *value=bytes+offset+sizeof(attr);
+        size_t size=attr.length-sizeof(attr);
+        if (attr.type==3 || attr.type==53) { /* IFLA_IFNAME or IFLA_ALT_IFNAME */
+            if (query->name[0] || query->alternate || size<2 || !value[0] ||
+                memchr(value,0,size)!=value+size-1) return EINVAL;
+            if (attr.type==53) query->alternate=true;
+            else if (size>sizeof(query->name)) return EINVAL;
+            else memcpy(query->name,value,size);
+        } else if (attr.type==29 && size==sizeof(uint32_t)) { /* IFLA_EXT_MASK */
+            uint32_t mask;
+            memcpy(&mask,value,sizeof(mask));
+            if (mask&~9U) return ENOTSUP;
+        } else {
+            return ENOTSUP;
+        }
+        offset+=padded;
+    }
+    return query->index || query->name[0] || query->alternate ? 0 : EINVAL;
 }
 
 /* The caller holds the Linux fileproc across send, pinning this endpoint. */
@@ -345,6 +383,60 @@ rd_route_queue(struct rd_uevent *endpoint, struct mbuf *data, uint32_t group)
 }
 
 static int
+rd_route_send_dump(struct rd_uevent *endpoint, const struct rd_route_dump *dump)
+{
+    if (dump->error) return dump->error;
+    struct mbuf *data=m_gethdr(M_WAIT,MT_DATA);
+    if (!data) return ENOBUFS;
+    int error=mbuf_copyback(data,0,dump->used,dump->bytes,MBUF_WAITOK);
+    if (error) {
+        m_freem(data);
+        return error;
+    }
+    return rd_route_queue(endpoint,data,0);
+}
+
+static int
+rd_route_getlink(struct rd_uevent *endpoint, const struct rd_route_link_query *query,
+    const uint8_t *request, uint32_t port)
+{
+    uint8_t bytes[256]={};
+    struct rd_route_dump dump={.bytes=bytes,.capacity=sizeof(bytes),
+        .sequence=query->header.sequence,.port=port};
+    if (!query->alternate || query->index) {
+        ifnet_t *interfaces=NULL;
+        uint32_t count=0;
+        int error=ifnet_list_get(IFNET_FAMILY_ANY,&interfaces,&count);
+        if (error) return error;
+        for (uint32_t i=0;i<count;i++) {
+            ifnet_t interface=interfaces[i];
+            char name[IFNAMSIZ];
+            if (rd_route_ifname(interface,name)) continue;
+            struct rd_route_link link=rd_route_link_info(interface);
+            if (query->index ? link.index!=query->index : strcmp(name,query->name)) continue;
+            rd_route_link_message(&dump,link,name,ifnet_mtu(interface),interface,RD_RTM_NEWLINK);
+            break;
+        }
+        ifnet_list_free(interfaces);
+    }
+    bool found=dump.used!=0;
+    if (found) {
+        int error=rd_route_send_dump(endpoint,&dump);
+        if (error || !(query->header.flags&RD_NL_ACK)) return error;
+    }
+
+    dump.used=0;
+    dump.flags=found?RD_NL_CAPPED:0;
+    memset(bytes,0,sizeof(bytes));
+    int32_t status=found?0:-rd_linux_socket_errno(ENODEV);
+    rd_route_put(&dump,NULL,sizeof(struct rd_route_header));
+    rd_route_put(&dump,&status,sizeof(status));
+    rd_route_put(&dump,request,found?sizeof(query->header):query->header.length);
+    rd_route_header(&dump,0,RD_NL_ERROR);
+    return rd_route_send_dump(endpoint,&dump);
+}
+
+static int
 rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     const struct rd_sock_msg *msg, uint64_t address_length, int64_t *result)
 {
@@ -361,32 +453,36 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     uint8_t request[RD_ROUTE_REQUEST_MAX];
     int error=uiomove(request,(int)length,uio);
     if (error) return error;
-    bool links;
-    uint8_t family;
-    uint32_t sequence;
-    error=rd_route_parse_request(request,(size_t)length,&links,&family,&sequence);
+    struct rd_route_link_query query={};
+    memcpy(&query.header,request,sizeof(query.header));
+    if (query.header.length<sizeof(query.header) || query.header.length>(size_t)length) return EINVAL;
+    /* iproute2 can include a zeroed attribute area beyond the declared length. */
+    for (size_t i=query.header.length;i<(size_t)length;i++) {
+        if (request[i]) return EINVAL;
+    }
+    bool single=query.header.type==RD_RTM_GETLINK &&
+        (query.header.flags==RD_NL_REQUEST || query.header.flags==(RD_NL_REQUEST|RD_NL_ACK));
+    bool links=false;
+    uint8_t family=0;
+    error=single?rd_route_parse_getlink(request,&query):
+        rd_route_parse_dump(request,&query.header,&links,&family);
     if (error) return error;
     struct rd_netlink_address local={.family=RD_AF_NETLINK};
     error=rd_uevent_bind_address(p,endpoint,&local,true);
     if (error) return error;
+    if (single) {
+        error=rd_route_getlink(endpoint,&query,request,local.port);
+        if (!error) *result=length;
+        return error;
+    }
 
-    struct rd_route_dump dump={.sequence=sequence,.port=local.port,
+    struct rd_route_dump dump={.sequence=query.header.sequence,.port=local.port,
         .capacity=RD_ROUTE_RESPONSE_MAX,.flags=RD_ROUTE_MULTI};
     dump.bytes=kalloc_data(RD_ROUTE_RESPONSE_MAX,Z_WAITOK|Z_ZERO);
     if (!dump.bytes) return ENOMEM;
     error=rd_route_snapshot(&dump,links,family);
-    struct mbuf *data=NULL;
-    if (!error) {
-        data=m_gethdr(M_WAIT,MT_DATA);
-        error=data?mbuf_copyback(data,0,dump.used,dump.bytes,MBUF_WAITOK):ENOBUFS;
-    }
+    if (!error) error=rd_route_send_dump(endpoint,&dump);
     kfree_data(dump.bytes,RD_ROUTE_RESPONSE_MAX);
-    if (error) {
-        if (data) m_freem(data);
-        return error;
-    }
-
-    error=rd_route_queue(endpoint,data,0);
     if (!error) *result=length;
     return error;
 }

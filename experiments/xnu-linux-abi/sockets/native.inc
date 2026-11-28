@@ -17,7 +17,20 @@ struct rd_sock_identity {
 };
 struct rd_uevent;
 struct rd_udp_error;
-struct rd_sock {struct fileops ops;struct rd_sock *next;struct socket *socket;struct rd_uevent *uevent;uint64_t domain;bool passcred,file_owned,peer_valid;unsigned timestamp;bool recv_errors;struct rd_udp_error *error_first,*error_last;unsigned error_count;struct rd_sock_identity own,peer;};
+struct rd_sock {
+ struct fileops ops;
+ struct rd_sock *next;
+ struct socket *socket;
+ struct rd_uevent *uevent;
+ uint64_t domain;
+ bool passcred,file_owned,peer_valid;
+ unsigned timestamp;
+ bool recv_errors;
+ struct rd_udp_error *error_first,*error_last;
+ unsigned error_count;
+ uint32_t unicast_if; /* protected by the native socket lock */
+ struct rd_sock_identity own,peer;
+};
 enum {
  RD_SO_TIMESTAMP = 29,
  RD_SO_TIMESTAMPNS = 35,
@@ -415,9 +428,11 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
   int family=SOCK_DOM(so);
   int inet_option=rd_inet_native_option(family,a[1],a[2]);
   if(inet_option)error=rd_inet_option(p,so,nr==208,inet_option,a);
-  else if((family==AF_INET||family==AF_INET6)&&a[1]==1&&
-      (a[2]==RD_SO_BINDTODEVICE||a[2]==RD_SO_BINDTOIFINDEX))
-   error=rd_inet_ifindex(so,nr==208,a);
+  else if(((family==AF_INET||family==AF_INET6)&&a[1]==RD_SOL_SOCKET&&
+      (a[2]==RD_SO_BINDTODEVICE||a[2]==RD_SO_BINDTOIFINDEX))||
+      (family==AF_INET&&a[1]==IPPROTO_IP&&a[2]==RD_IP_UNICAST_IF)||
+      (family==AF_INET6&&a[1]==IPPROTO_IPV6&&a[2]==RD_IPV6_UNICAST_IF))
+   error=rd_inet_ifindex(s,so,nr==208,a);
   else if((a[1]==0&&a[2]==RD_IP_RECVERR&&SOCK_DOM(so)==AF_INET)||
       (a[1]==41&&a[2]==RD_IPV6_RECVERR&&SOCK_DOM(so)==AF_INET6))
    error=rd_udp_error_option(s,nr==208,a);

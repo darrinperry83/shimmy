@@ -65,7 +65,9 @@ rd_sock_encode_inet_address(const struct sockaddr *sa, unsigned char *bytes, uin
 }
 
 enum {
+    RD_SOL_SOCKET=1,
     RD_IP_TTL=2, RD_IP_PKTINFO=8, RD_IP_RECVTTL=12,
+    RD_IP_UNICAST_IF=50, RD_IPV6_UNICAST_IF=76,
     RD_IPV6_UNICAST_HOPS=16, RD_IPV6_RECVPKTINFO=49, RD_IPV6_RECVHOPLIMIT=51,
     RD_IPV6_PKTINFO=50, RD_IPV6_HOPLIMIT=52,
     RD_SO_BINDTODEVICE=25, RD_SO_BINDTOIFINDEX=62,
@@ -125,10 +127,11 @@ rd_inet_option(proc_t p, struct socket *so, bool set, int name, const uint64_t a
 }
 
 static int
-rd_inet_ifindex(struct socket *so, bool set, const uint64_t args[6])
+rd_inet_ifindex(struct rd_sock *owner, struct socket *so, bool set, const uint64_t args[6])
 {
-    bool by_name=args[2]==RD_SO_BINDTODEVICE;
-    int index=0;
+    bool unicast=args[1]!=RD_SOL_SOCKET;
+    bool by_name=!unicast && args[2]==RD_SO_BINDTODEVICE;
+    uint32_t index=0;
     char name[IFNAMSIZ]={};
     uint32_t length=(uint32_t)args[4];
     if (set) {
@@ -138,23 +141,25 @@ rd_inet_ifindex(struct socket *so, bool set, const uint64_t args[6])
             if (*name) {
                 ifnet_t interface;
                 if (ifnet_find_by_name(name,&interface)) return ENODEV;
-                index=(int)ifnet_index(interface);
+                index=ifnet_index(interface);
                 ifnet_release(interface);
             }
         } else {
-            if (args[4]<sizeof(index)) return EINVAL;
+            if (args[4]<sizeof(index) || (unicast && args[4]!=sizeof(index))) return EINVAL;
             if (copyin(args[3],&index,sizeof(index))) return EFAULT;
-            if (index<0) return EINVAL;
+            if (unicast) index=ntohl(index);
+            if (index>INT32_MAX) return unicast?EADDRNOTAVAIL:EINVAL;
         }
     } else if (copyin(args[4],&length,sizeof(length))) {
         return EFAULT;
     }
 
     bool ipv4=SOCK_DOM(so)==AF_INET;
+    uint32_t native_index=0;
     struct sockopt option={
         .sopt_dir=set?SOPT_SET:SOPT_GET,.sopt_level=ipv4?IPPROTO_IP:IPPROTO_IPV6,
-        .sopt_name=ipv4?IP_BOUND_IF:IPV6_BOUND_IF,.sopt_val=CAST_USER_ADDR_T(&index),
-        .sopt_valsize=sizeof(index),.sopt_p=kernproc,
+        .sopt_name=ipv4?IP_BOUND_IF:IPV6_BOUND_IF,.sopt_val=CAST_USER_ADDR_T(&native_index),
+        .sopt_valsize=sizeof(native_index),.sopt_p=kernproc,
     };
     int error=rd_inet_check_option(so,&option);
     if (error) return error;
@@ -162,30 +167,41 @@ rd_inet_ifindex(struct socket *so, bool set, const uint64_t args[6])
     struct inpcb *pcb=sotoinpcb(so);
     if (!pcb) {
         error=EINVAL;
-    } else if (set) {
-        int bound=pcb->inp_boundifp?(int)ifnet_index(pcb->inp_boundifp):0;
-        if (bound && index!=bound && !rd_linux_cap_authorize(kauth_cred_get(),RDXNU_CAP_NET_RAW)) {
-            error=EPERM;
-        } else {
-            error=sosetoptlock(so,&option,0);
-            if (!error && (pcb->inp_boundifp?(int)ifnet_index(pcb->inp_boundifp):0)!=index) {
-                error=ENOTSUP;
-            }
-            if (!error) {
-                if (index) pcb->inp_flags2|=INP2_RDXNU_BIND_IF;
-                else pcb->inp_flags2&=~INP2_RDXNU_BIND_IF;
-            }
-        }
     } else {
-        ifnet_t interface=pcb->inp_boundifp;
-        index=interface?(int)ifnet_index(interface):0;
-        if (by_name && interface) {
+        ifnet_t interface=(pcb->inp_flags2&INP2_RDXNU_BIND_IF)?pcb->inp_boundifp:NULL;
+        uint32_t bound=interface?ifnet_index(interface):0;
+        if (set) {
+            if (unicast && bound && index) error=EINVAL;
+            else if (!unicast && bound && index!=bound &&
+                !rd_linux_cap_authorize(kauth_cred_get(),RDXNU_CAP_NET_RAW)) error=EPERM;
+            if (!error) {
+                /* Explicit bind takes precedence. XNU's scoped route lookup
+                 * uses the effective interface, while ingress sees only bind. */
+                uint32_t next_bound=unicast?bound:index;
+                uint32_t outgoing=unicast?index:owner->unicast_if;
+                native_index=next_bound?next_bound:outgoing;
+                error=sosetoptlock(so,&option,0);
+                if (!error && (pcb->inp_boundifp?ifnet_index(pcb->inp_boundifp):0)!=native_index) {
+                    error=ENOTSUP;
+                }
+                if (!error) {
+                    owner->unicast_if=outgoing;
+                    if (next_bound) pcb->inp_flags2|=INP2_RDXNU_BIND_IF;
+                    else pcb->inp_flags2&=~INP2_RDXNU_BIND_IF;
+                }
+            }
+        } else if (unicast) {
+            index=htonl(owner->unicast_if);
+        } else {
+            index=bound;
+        }
+        if (!set && by_name && interface) {
             int size=snprintf(name,sizeof(name),"%s%u",ifnet_name(interface),ifnet_unit(interface));
             if (size<0 || size>=sizeof(name)) error=EIO;
         }
     }
     socket_unlock(so,1);
-    if (error || set) return error==ENXIO?ENODEV:error;
+    if (error || set) return error==ENXIO?(unicast?EADDRNOTAVAIL:ENODEV):error;
     if (by_name) {
         uint32_t size=index?(uint32_t)strlen(name)+1:0;
         if (length<size) return EINVAL;
