@@ -261,7 +261,9 @@ def overlay(root,edits):
     import exec_policy_prepare
     import mdwe_prepare
     import threads_prepare
+    import seccomp_prepare
     edits = oom_policy_prepare.overlay(root, edits)
     edits = exec_policy_prepare.overlay(root, edits)
     edits = mdwe_prepare.overlay(root, edits)
-    return threads_prepare.overlay(root, edits)
+    edits = threads_prepare.overlay(root, edits)
+    return seccomp_prepare.overlay(root, edits)
