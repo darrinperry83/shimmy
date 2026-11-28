@@ -116,3 +116,13 @@ also receives real PID 1 status/ListUnits replies in the visible console.
 See [event evidence](../service_boot/event-evidence.json). The earlier A72E176D
 failure remains recorded above; full init and the external broker still fail
 their separate acceptance gates.
+
+The Internet socket probe exercises `IP_RECVERR` and `IPV6_RECVERR` on
+connected and unconnected UDP sockets. A datagram to an unused loopback
+port yields `EPOLLERR` and `SO_ERROR`. The Linux `recvmsg(MSG_ERRQUEUE)`
+record remains readable after `SO_ERROR` is consumed, and carries the ICMP
+origin, destination and offender. The same probe runs as root and UID
+65534 on the VM, with an AArch64 Linux reference. Error records use the
+payload bytes quoted by the native ICMP packet. This scope covers native
+ICMP delivery and epoll readiness. Linux-local errors and poll error
+readiness remain separate work.

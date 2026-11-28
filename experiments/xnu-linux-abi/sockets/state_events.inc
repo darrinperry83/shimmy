@@ -1,10 +1,11 @@
+bool rd_linux_socket_error_pending(struct socket *);
 /* Native socket lifecycle filter for Linux epoll. The socket's own knote list
  * supplies wakeups and fd-close teardown. Unlike Darwin EVFILT_SOCK, a closed
  * connection remains level-ready until the subscription is disabled/deleted.
  * No data-read/write subscription is needed for an initial zero event mask. */
 static uint32_t rd_sockstate_bits(struct knote *kn,struct socket *so)
 {
- uint32_t bits=so->so_error?8U:0;
+ uint32_t bits=(so->so_error||rd_linux_socket_error_pending(so))?8U:0;
  if((so->so_state&(SS_CANTRCVMORE|SS_CANTSENDMORE))==(SS_CANTRCVMORE|SS_CANTSENDMORE))bits|=16;
  if(so->so_state&SS_CANTRCVMORE)bits|=kn->kn_sfflags&0x2001U;
  return bits;

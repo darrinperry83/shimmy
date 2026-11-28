@@ -57,6 +57,76 @@ static int timeout_probe(void)
 
 struct address4 { unsigned short family, port; unsigned char ip[4], pad[8]; };
 struct address6 { unsigned short family, port; unsigned flow; unsigned char ip[16]; unsigned scope; };
+static int udp_error_probe(int family, int connected)
+{
+    union {
+        struct address4 v4;
+        struct address6 v6;
+    } destination={0}, source={0};
+    int level=family==2?0:41, option=family==2?11:25;
+    unsigned length=family==2?sizeof(destination.v4):sizeof(destination.v6);
+    if (family==2) {
+        destination.v4.family=2;
+        destination.v4.ip[0]=127;
+        destination.v4.ip[3]=1;
+    } else {
+        destination.v6.family=10;
+        destination.v6.ip[15]=1;
+    }
+    long target=S(198,family,0x80002,17,0,0,0);
+    long client=S(198,family,0x80802,17,0,0,0);
+    CHECK(target>=0 && client>=0);
+    CHECK(S(200,target,&destination,length,0,0,0)==0);
+    CHECK(S(204,target,&destination,&length,0,0,0)==0);
+    unsigned short port=family==2?destination.v4.port:destination.v6.port;
+    CHECK(port && S(57,target,0,0,0,0,0)==0);
+    if (connected) CHECK(S(203,client,&destination,length,0,0,0)==0);
+    int enabled=0, one=1;
+    unsigned option_length=sizeof(enabled);
+    CHECK(S(209,client,level,option,&enabled,&option_length,0)==0 && !enabled);
+    CHECK(S(208,client,level,option,&one,sizeof(one),0)==0);
+    CHECK(S(209,client,level,option,&enabled,&option_length,0)==0 && enabled==1);
+    long ep=S(20,0x80000,0,0,0,0,0);
+    struct event status={.data=0x2041};
+    CHECK(ep>=0 && S(21,ep,1,client,&status,0,0)==0);
+    CHECK(S(206,client,"ICMP",4,0,connected?0:&destination,connected?0:length)==4);
+    long count=S(22,ep,&status,1,2000,0,0);
+    if (count!=1) {trace_value(family);trace_value(connected);trace_value(count);}
+    CHECK(count==1 && status.events==8 && status.data==0x2041);
+    int socket_error=0;
+    CHECK(S(209,client,1,4,&socket_error,&option_length,0)==0 && socket_error==111);
+    CHECK(S(22,ep,&status,1,0,0,0)==1 && status.events==8);
+
+    char payload[8]={0};
+    struct iov iov={payload,sizeof(payload)};
+    struct {
+        U length;
+        int level,type;
+        unsigned error;
+        unsigned char origin,icmp_type,icmp_code,pad;
+        unsigned detail,data;
+        unsigned short offender_family,offender_port;
+        unsigned char offender[24];
+    } control={0};
+    struct msg message={.name=&source,.namelen=sizeof(source),.iov=&iov,.count=1,
+        .control=&control,.capacity=sizeof(control)};
+    long received=S(212,client,&message,0x2000,0,0,0);
+    if (received<0) trace_value(received);
+    CHECK(received>=0 && received<=4 && (message.flags&0x2000));
+    CHECK(!received || payload[0]=='I');
+    CHECK(control.length==32+length && control.level==level && control.type==option);
+    CHECK(control.error==111 && control.origin==(family==2?2:3));
+    CHECK(control.icmp_type==(family==2?3:1) && control.icmp_code==(family==2?3:4));
+    CHECK(control.offender_family==family && control.offender_port==0);
+    CHECK(message.namelen==length);
+    if (family==2) CHECK(source.v4.family==2 && source.v4.port==port && source.v4.ip[3]==1);
+    else CHECK(source.v6.family==10 && source.v6.port==port && source.v6.ip[15]==1);
+    CHECK(S(212,client,&message,0x2000,0,0,0)==-11);
+    CHECK(S(22,ep,&status,1,0,0,0)==0);
+    CHECK(S(57,ep,0,0,0,0,0)==0 && S(57,client,0,0,0,0,0)==0);
+    return 0;
+}
+
 static int inet_probe(void)
 {
     struct address4 address={.family=2,.ip={127,0,0,1}};
@@ -282,6 +352,10 @@ static int main_probe(void)
  CHECK(pair_probe()==0);
  CHECK(timeout_probe()==0);
  CHECK(inet_probe()==0);
+ CHECK(udp_error_probe(2,1)==0);
+ CHECK(udp_error_probe(2,0)==0);
+ CHECK(udp_error_probe(10,1)==0);
+ CHECK(udp_error_probe(10,0)==0);
  CHECK(route_probe()==0);
  CHECK(seqpacket_probe()==0);
  unsigned own_uid=(unsigned)S(174,0,0,0,0,0,0),own_gid=(unsigned)S(176,0,0,0,0,0,0);

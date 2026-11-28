@@ -2,6 +2,7 @@
 from pathlib import Path
 from elf_prepare import replace_once
 import seqpacket_prepare
+import udp_error_prepare
 HERE=Path(__file__).resolve().parent
 
 def overlay(root,edits):
@@ -45,7 +46,7 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
  native=(HERE/'sockets/native.inc').read_text().replace('struct rd_sock_iov {',(HERE/'sockets/stream.inc').read_text()+'\nstruct rd_sock_iov {')
  native=replace_once(native,'static int rd_sock_name(', (HERE/'sockets/inet.inc').read_text()+'\nstatic int rd_sock_name(')
  native=replace_once(native,'static int rd_sock_send(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_send(')
- native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+(HERE/'sockets/route_dump.inc').read_text()+'\nint64_t rd_linux_socket_call(')
+ native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+(HERE/'sockets/route_dump.inc').read_text()+'\n'+(HERE/'sockets/udp_error.inc').read_text()+'\nint64_t rd_linux_socket_call(')
  edits[p]=(before,(s+'\n'+native).encode())
  for relative, transform in [('bsd/kern/uipc_proto.c',seqpacket_prepare.protocol),
                             ('bsd/sys/unpcb.h',seqpacket_prepare.pcb)]:
@@ -122,4 +123,5 @@ rd_soreceive_record(struct socket *so, struct sockaddr **psa, struct uio *uio,
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/kern/kern_event.c')
  s=replace_once(s,'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY)error=ENOTSUP;', 'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_SOCKET)error=ENOTSUP;')
- edits[p]=(before,s.encode());return edits
+ edits[p]=(before,s.encode())
+ return udp_error_prepare.overlay(root,edits)

@@ -15,7 +15,8 @@ struct rd_sock_identity {
  gid_t groups[NGROUPS];
 };
 struct rd_uevent;
-struct rd_sock {struct fileops ops;struct rd_sock *next;struct socket *socket;struct rd_uevent *uevent;uint64_t domain;bool passcred,file_owned,peer_valid;unsigned timestamp;struct rd_sock_identity own,peer;};
+struct rd_udp_error;
+struct rd_sock {struct fileops ops;struct rd_sock *next;struct socket *socket;struct rd_uevent *uevent;uint64_t domain;bool passcred,file_owned,peer_valid;unsigned timestamp;bool recv_errors;struct rd_udp_error *error_first,*error_last;unsigned error_count;struct rd_sock_identity own,peer;};
 enum {
  RD_SO_TIMESTAMP = 29,
  RD_SO_TIMESTAMPNS = 35,
@@ -62,13 +63,15 @@ int rd_linux_socket_state_kqfilter(struct fileproc *,struct knote *,struct keven
 static int rd_sock_ioctl(struct fileproc *,u_long,caddr_t,vfs_context_t);
 static void rd_sock_register(struct rd_sock *);
 static void rd_uevent_close(struct rd_uevent *);
+static void rd_udp_error_dispose(struct rd_udp_error *);
 static int rd_sock_close(struct fileglob *fg,vfs_context_t ctx)
 {
  struct rd_sock *s=__DECONST(struct rd_sock *,fg->fg_ops);unsigned bucket=rd_sock_hash(s->socket);
  if(s->uevent)rd_uevent_close(s->uevent);
  lck_spin_lock(&rd_sock_lock);struct rd_sock **link=&rd_socks[bucket];while(*link&&*link!=s)link=&(*link)->next;
  if(*link)*link=s->next;lck_spin_unlock(&rd_sock_lock);
- fg->fg_ops=&socketops;int error=socketops.fo_close(fg,ctx);kfree_type(struct rd_sock,s);os_atomic_dec(&rd_sock_live,relaxed);return error;
+ fg->fg_ops=&socketops;int error=socketops.fo_close(fg,ctx);
+ rd_udp_error_dispose(s->error_first);kfree_type(struct rd_sock,s);os_atomic_dec(&rd_sock_live,relaxed);return error;
 }
 int rd_linux_unix_queue(struct socket *,u_long,caddr_t);
 static int rd_sock_ioctl(struct fileproc *fp,u_long command,caddr_t data,vfs_context_t ctx)
@@ -394,7 +397,10 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
  }else if(nr==204||nr==205){struct sockaddr *address=NULL;socket_lock(so,1);error=nr==204?so->so_proto->pr_usrreqs->pru_sockaddr(so,&address):so->so_proto->pr_usrreqs->pru_peeraddr(so,&address);socket_unlock(so,1);
   if(!error)error=rd_sock_name(address,a[1],a[2]);if(address)free_sockaddr(address);
  }else if(nr==208||nr==209){
-  if(a[1]!=1)error=ENOPROTOOPT;
+  if((a[1]==0&&a[2]==RD_IP_RECVERR&&SOCK_DOM(so)==AF_INET)||
+      (a[1]==41&&a[2]==RD_IPV6_RECVERR&&SOCK_DOM(so)==AF_INET6))
+   error=rd_udp_error_option(s,nr==208,a);
+  else if(a[1]!=1)error=ENOPROTOOPT;
   else if(a[2]==20||a[2]==21||a[2]==66||a[2]==67)error=rd_sock_timeout(p,so,nr==208,a);
   else if(nr==209&&a[2]==RD_SO_PEERGROUPS)error=rd_sock_peer_groups(s,a[3],a[4]);
   else if(nr==209&&(a[2]==2||a[2]==17||a[2]==30||a[2]==38||a[2]==39)){
@@ -430,10 +436,14 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
   error=rd_sock_send_batch(p,so,a[1],(uint32_t)a[2],(uint32_t)a[3],&value);
  }else if(nr==206||nr==207||nr==211||nr==212){
   bool receive=nr==207||nr==212,message=nr==211||nr==212;struct rd_sock_msg msg={0};uio_t uio=NULL;int flags=0;
-  error=rd_sock_flags(message?a[2]:a[3],receive,&flags);
+  uint64_t input_flags=message?a[2]:a[3];
+  bool error_queue=nr==212&&(input_flags&RD_MSG_ERRQUEUE);
+  error=rd_sock_flags(error_queue?input_flags&~(uint64_t)RD_MSG_ERRQUEUE:input_flags,receive,&flags);
   if(!error&&message)error=rd_sock_message_uio(p,a[1],receive,&msg,&uio);
   if(!error&&!message){if(a[2]>INT_MAX)error=EINVAL;else{uio=uio_create(1,0,UIO_USERSPACE64,receive?UIO_READ:UIO_WRITE);if(!uio)error=ENOMEM;else error=uio_addiov(uio,a[1],a[2]);}msg.name=a[4];}
-  if(!error&&receive){
+  if(!error&&error_queue){
+   error=SOCK_DOM(so)==AF_UNIX?ENOTSUP:rd_udp_error_receive(s,uio,&msg,a[1],(input_flags&0x20)!=0,&value);
+  }else if(!error&&receive){
    msg.pad2=(uint32_t)msg.controllen;
    error=rd_sock_receive(p,so,uio,flags,message&&(a[2]&0x40000000),
        ((message?a[2]:a[3])&0x20)!=0,&msg,message?a[1]+8:a[5],message?a[1]:0,&value);
