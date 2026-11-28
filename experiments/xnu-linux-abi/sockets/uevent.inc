@@ -1,15 +1,21 @@
 /* Netlink monitor addresses and membership are domain scoped. Native socket
  * queues own datagrams, blocking I/O and readiness notifications. */
+#include <net/bpf_private.h>
 enum {
  RD_AF_NETLINK=16, RD_NETLINK_KOBJECT_UEVENT=15, RD_SOL_NETLINK=270,
  RD_NETLINK_ADD_MEMBERSHIP=1, RD_NETLINK_DROP_MEMBERSHIP=2,
  RD_NETLINK_LIST_MEMBERSHIPS=9, RD_UEVENT_KERNEL_GROUP=1, RD_UEVENT_GROUPS=3,
+ RD_SO_ATTACH_FILTER=26, RD_SO_DETACH_FILTER=27, RD_UEVENT_FILTER_LIMIT=512,
 };
 struct rd_netlink_address {uint16_t family,pad;uint32_t port,groups;};
 _Static_assert(sizeof(struct rd_netlink_address)==12,"Linux sockaddr_nl");
+struct rd_uevent_filter_program {uint16_t count;uint16_t pad[3];user_addr_t instructions;};
+_Static_assert(sizeof(struct rd_uevent_filter_program)==16,"Linux sock_fprog");
 struct rd_uevent {
  struct rd_uevent *next;
  struct rd_sock *owner;
+ struct bpf_insn *filter;
+ unsigned filter_count;
  uint32_t port,groups;
  int type;
 };
@@ -25,6 +31,7 @@ static void rd_uevent_close(struct rd_uevent *endpoint)
  while(*link!=endpoint)link=&(*link)->next;
  *link=endpoint->next;
  lck_mtx_unlock(&rd_uevent_lock);
+ if(endpoint->filter)kfree_data(endpoint->filter,endpoint->filter_count*sizeof(*endpoint->filter));
  kfree_type(struct rd_uevent,endpoint);
 }
 
@@ -104,6 +111,46 @@ static int rd_uevent_bind(proc_t p,struct rd_uevent *endpoint,const uint64_t a[6
  return error;
 }
 
+static int rd_uevent_set_filter(struct rd_uevent *endpoint,uint64_t option,user_addr_t address,uint64_t size)
+{
+ struct bpf_insn *filter=NULL;
+ unsigned count=0;
+ if(option==RD_SO_ATTACH_FILTER){
+  struct rd_uevent_filter_program program;
+  if(size!=sizeof(program))return EINVAL;
+  if(copyin(address,&program,sizeof(program)))return EFAULT;
+  count=program.count;
+  if(!count||count>RD_UEVENT_FILTER_LIMIT)return EINVAL;
+  size_t bytes=count*sizeof(*filter);
+  filter=kalloc_data(bytes,Z_WAITOK);
+  if(!filter)return ENOMEM;
+  if(copyin(program.instructions,filter,bytes)){
+   kfree_data(filter,bytes);return EFAULT;
+  }
+  /* Only the instructions shared with systemd's classic monitor filter.
+   * The native validator checks every jump and the terminal return. */
+  bool valid=true;
+  for(unsigned i=0;i<count;i++){
+   uint16_t code=filter[i].code;
+   if(code!=(BPF_LD|BPF_W|BPF_ABS)&&code!=(BPF_JMP|BPF_JEQ|BPF_K)&&
+       code!=(BPF_ALU|BPF_AND|BPF_K)&&code!=(BPF_RET|BPF_K)){
+    valid=false;break;
+   }
+  }
+  if(!valid||!bpf_validate(filter,(int)count)){
+   kfree_data(filter,bytes);return EINVAL;
+  }
+ }
+ lck_mtx_lock(&rd_uevent_lock);
+ struct bpf_insn *old=endpoint->filter;
+ unsigned old_count=endpoint->filter_count;
+ bool had_filter=old!=NULL;
+ endpoint->filter=filter;endpoint->filter_count=count;
+ lck_mtx_unlock(&rd_uevent_lock);
+ if(old)kfree_data(old,old_count*sizeof(*old));
+ return !filter&&!had_filter?ENOENT:0;
+}
+
 static int rd_uevent_call(proc_t p,struct rd_uevent *endpoint,uint64_t nr,const uint64_t a[6])
 {
  if(nr==200)return rd_uevent_bind(p,endpoint,a);
@@ -115,6 +162,8 @@ static int rd_uevent_call(proc_t p,struct rd_uevent *endpoint,uint64_t nr,const 
   return rd_uevent_copy_address(&address,a[1],a[2]);
  }
  if(nr==205)return ENOTCONN;
+ if(nr==208&&a[1]==1&&(a[2]==RD_SO_ATTACH_FILTER||a[2]==RD_SO_DETACH_FILTER))
+  return rd_uevent_set_filter(endpoint,a[2],a[3],a[4]);
  if(nr==208&&a[1]==RD_SOL_NETLINK&&(a[2]==RD_NETLINK_ADD_MEMBERSHIP||a[2]==RD_NETLINK_DROP_MEMBERSHIP)){
   uint32_t group;
   if(a[4]<sizeof(group))return EINVAL;
@@ -179,8 +228,17 @@ rd_linux_uevent_publish(uint64_t domain,const char *action,const char *path,cons
   if(data&&(!credentials||control)){
    data->m_len=data->m_pkthdr.len=length+1;
    memcpy(mtod(data,void *),event,(size_t)data->m_len);
-   if(sbappendaddr(&so->so_rcv,&source,data,control,&error)){sorwakeup(so);control=NULL;}
-   data=NULL; /* sbappendaddr consumes the payload even if it rejects it. */
+   unsigned accepted=(unsigned)data->m_len;
+   if(endpoint->filter){
+    struct bpf_packet packet={.bpfp_type=BPF_PACKET_TYPE_MBUF,.bpfp_mbuf=data,.bpfp_total_length=accepted};
+    unsigned filtered=bpf_filter(endpoint->filter,endpoint->filter_count,(u_char *)&packet,accepted,0);
+    accepted=MIN(accepted,filtered);
+   }
+   if(accepted){
+    data->m_len=data->m_pkthdr.len=(int)accepted;
+    if(sbappendaddr(&so->so_rcv,&source,data,control,&error)){sorwakeup(so);control=NULL;}
+    data=NULL; /* sbappendaddr consumes the payload even if it rejects it. */
+   }else error=0;
   }
   if(data)m_freem(data);
   if(control)m_freem(control);

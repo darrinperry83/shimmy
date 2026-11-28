@@ -9,7 +9,7 @@ int rd_linux_cap_keep(proc_t,bool);
 int rd_linux_cap_restrict(proc_t,unsigned,unsigned);
 int rd_linux_cap_drop_bound(proc_t,unsigned);
 void rd_linux_cap_on_exec(proc_t);
-unsigned rd_linux_cap_native_set(kauth_cred_t);
+void rd_linux_cap_status(kauth_cred_t,unsigned *,unsigned *,unsigned *);
 bool rd_linux_cap_authorize(kauth_cred_t,unsigned);
 
 static bool rd_linux_cap_root_identity(kauth_cred_t cred)
@@ -107,20 +107,13 @@ static int64_t rd_linux_caps(proc_t p,arm_saved_state_t *state,bool setting)
   return -3;
  }
  kauth_cred_t cred=kauth_cred_proc_ref(target);
- bool root=kauth_cred_getuid(cred)==0;
  bool root_identity=rd_linux_cap_root_identity(cred);
  unsigned flags=posix_cred_get(cred)->cr_flags;
- unsigned native_set=rd_linux_cap_native_set(cred);
+ unsigned bounding;
+ struct rd_linux_cap_word current[2]={};
+ rd_linux_cap_status(cred,&current[0].effective,&current[0].permitted,&bounding);
  kauth_cred_unref(&cred);
  if(!self)proc_rele(target);
- struct rd_linux_cap_word current[2]={};
- if(flags&CRF_RDXNU_ID_RESTRICTED){
-  current[0].effective=(flags&CRF_RDXNU_CAP_EFFECTIVE)>>4;
-  current[0].permitted=(flags&CRF_RDXNU_CAP_PERMITTED)>>6;
- }else if(root_identity){
-  current[0].permitted=native_set;
-  current[0].effective=root?current[0].permitted:0;
- }
  if(!setting)return copyout(current,data,size)?-14:0;
  if(!memcmp(words,current,size))return 0;
  uint32_t requested=words[0].effective|words[0].permitted|words[0].inheritable;
@@ -155,7 +148,8 @@ static int64_t rd_linux_cap_prctl(proc_t p,arm_saved_state_t *state)
  if(option==27)return (flags&CRF_RDXNU_KEEP_CAPS)?16:0;
  if(option==23){
   if(value>40)return -22;
-  unsigned bound=RDXNU_CAP_NATIVE_SET&~((flags&CRF_RDXNU_BOUND_DENY)>>16);
+  unsigned effective,permitted,bound;
+  rd_linux_cap_status(cred,&effective,&permitted,&bound);
   return (bound&(1ULL<<value))!=0;
  }
  if(option==24){

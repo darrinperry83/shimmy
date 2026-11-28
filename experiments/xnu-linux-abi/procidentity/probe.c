@@ -10,6 +10,51 @@ static int equal(const char *a,const char *b,unsigned n){for(unsigned i=0;i<n;i+
 static const char hostname_path[] = "/proc/sys/kernel/hostname";
 static struct { char system[65], node[65], other[260]; } uts;
 
+static int check_capability_status(void)
+{
+ struct {unsigned version;int pid;} header={0x20080522,0};
+ struct {unsigned effective,permitted,inheritable;} caps[2]={};
+ CHECK(S(90,&header,caps,0,0,0,0)==0);
+ U bounding=0;
+ for(unsigned bit=0;bit<=40;bit++){
+  long present=S(167,23,bit,0,0,0,0);
+  CHECK(present==0||present==1);
+  bounding|=(U)present<<bit;
+ }
+ const struct {const char *label;U value;} expected[]={
+  {"CapInh:",((U)caps[1].inheritable<<32)|caps[0].inheritable},
+  {"CapPrm:",((U)caps[1].permitted<<32)|caps[0].permitted},
+  {"CapEff:",((U)caps[1].effective<<32)|caps[0].effective},
+  {"CapBnd:",bounding},{"CapAmb:",0},
+ };
+ char text[4096];
+ long fd=S(56,-100,"/proc/self/status",0,0,0,0);
+ CHECK(fd>=0);
+ long length=S(63,fd,text,sizeof(text),0,0,0);
+ CHECK(length>0&&length<(long)sizeof(text)&&S(57,fd,0,0,0,0,0)==0);
+ unsigned found=0;
+ for(long start=0;start<length;){
+  long end=start;while(end<length&&text[end]!='\n')end++;
+  if(end-start==24&&text[start+7]=='\t'){
+   for(unsigned i=0;i<sizeof(expected)/sizeof(expected[0]);i++){
+    if(!equal(text+start,expected[i].label,7))continue;
+    U value=0;
+    for(long at=start+8;at<end;at++){
+     unsigned digit=(unsigned)(text[at]-'0');
+     if(digit>9)digit=(unsigned)(text[at]-'a'+10);
+     CHECK(digit<16);
+     value=value*16+digit;
+    }
+    CHECK(value==expected[i].value);
+    found|=1U<<i;
+   }
+  }
+  start=end+1;
+ }
+ CHECK(found==31);
+ return 0;
+}
+
 static int check_hostname(long fd)
 {
  char value[66];
@@ -91,13 +136,18 @@ static int inspect(const char expected[37]){
 static int probe(void){
  CHECK(S(53,-100,"/",0755,0,0,0)==0);
  CHECK(S(40,"proc","/proc","proc",0,0,0)==0);
+ CHECK(check_capability_status()==0);
  CHECK(inspect_hostname()==0);
  char boot[37],again[37];CHECK(read_id("/proc/sys/kernel/random/boot_id",boot)==0&&inspect(boot)==0);
  CHECK(S(64,1,"PROC_BOOT_ID=",13,0,0,0)==13&&S(64,1,boot,37,0,0,0)==37);
  CHECK(S(39,"/proc",0,0,0,0,0)==0&&S(40,"proc","/proc","proc",0,0,0)==0);
  CHECK(read_id("/proc/sys/kernel/random/boot_id",again)==0&&equal(boot,again,37));
  long child=S(220,17,0,0,0,0,0);CHECK(child>=0);
- if(!child){CHECK(S(159,0,0,0,0,0,0)==0&&S(144,65534,0,0,0,0,0)==0&&S(146,65534,0,0,0,0,0)==0);
+ if(!child){
+  CHECK(S(167,24,0,0,0,0,0)==0&&S(167,23,0,0,0,0,0)==0);
+  CHECK(check_capability_status()==0);
+  CHECK(S(159,0,0,0,0,0,0)==0&&S(144,65534,0,0,0,0,0)==0&&S(146,65534,0,0,0,0,0)==0);
+  CHECK(check_capability_status()==0);
   long fd=S(56,-100,hostname_path,0,0,0,0);
   CHECK(fd>=0&&check_hostname(fd)==0&&S(57,fd,0,0,0,0,0)==0);
   CHECK(S(161,"blocked",7,0,0,0,0)==-1);
@@ -106,4 +156,4 @@ static int probe(void){
  int status=-1;CHECK(S(260,child,&status,0,0,0,0)==child&&status==0);
  CHECK(S(39,"/proc",0,0,0,0,0)==0);return 0;
 }
-void _start(void){int result=probe();if(!result){static const char pass[]="LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS\nLINUX_PROC_HOSTNAME_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}S(94,result,0,0,0,0,0);for(;;){}}
+void _start(void){int result=probe();if(!result){static const char pass[]="LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS\nLINUX_PROC_HOSTNAME_PASS\nLINUX_PROC_CAPABILITY_STATUS_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}S(94,result,0,0,0,0,0);for(;;){}}

@@ -2,13 +2,35 @@
  * authority are published atomically and native fork inherits both. */
 #define RD_ID_CAPS 0xc0U
 
-unsigned
+static unsigned
 rd_linux_cap_native_set(kauth_cred_t cred)
 {
     unsigned flags=posix_cred_get(cred)->cr_flags;
     if(!(flags&CRF_RDXNU_BOUND_APPLIED))return RDXNU_CAP_NATIVE_SET;
     unsigned packed=(flags&CRF_RDXNU_EXEC_CAPS)>>27;
     return (packed&1U)|((packed&14U)<<5);
+}
+
+static unsigned
+rd_linux_cap_bound(unsigned flags)
+{
+    return RDXNU_CAP_NATIVE_SET&~((flags&CRF_RDXNU_BOUND_DENY)>>16);
+}
+
+void
+rd_linux_cap_status(kauth_cred_t cred,unsigned *effective,unsigned *permitted,unsigned *bounding)
+{
+    unsigned flags=posix_cred_get(cred)->cr_flags;
+    bool root=kauth_cred_getuid(cred)==0;
+    *bounding=rd_linux_cap_bound(flags);
+    if(flags&CRF_RDXNU_ID_RESTRICTED){
+        *effective=(flags&CRF_RDXNU_CAP_EFFECTIVE)>>4;
+        *permitted=(flags&CRF_RDXNU_CAP_PERMITTED)>>6;
+    }else{
+        bool root_identity=root||kauth_cred_getruid(cred)==0||kauth_cred_getsvuid(cred)==0;
+        *permitted=root_identity?rd_linux_cap_native_set(cred):0;
+        *effective=root?*permitted:0;
+    }
 }
 
 bool
@@ -47,7 +69,7 @@ rd_linux_cap_on_exec(proc_t p)
                 CRF_RDXNU_CAP_EFFECTIVE|CRF_RDXNU_CAP_PERMITTED|
                 CRF_RDXNU_NO_ROOT_OVERRIDE|CRF_RDXNU_BOUND_APPLIED|CRF_RDXNU_EXEC_CAPS);
             if(old&CRF_RDXNU_BOUND_DENY){
-                unsigned retained=RDXNU_CAP_NATIVE_SET&~((old&CRF_RDXNU_BOUND_DENY)>>16);
+                unsigned retained=rd_linux_cap_bound(old);
                 unsigned packed=(retained&1U)|((retained>>5)&14U);
                 pc->cr_flags|=CRF_RDXNU_BOUND_APPLIED|(packed<<27);
                 if((retained&0xc1U)!=0xc1U)pc->cr_flags|=CRF_RDXNU_NO_ROOT_OVERRIDE;

@@ -14,6 +14,8 @@ struct event {uint32_t events,pad;uint64_t data;};
 struct iovec {void *base;uint64_t len;};
 struct message {void *name;uint32_t namelen,pad;struct iovec *iov;uint64_t count;void *control;uint64_t capacity;uint32_t flags,pad2;};
 struct credentials {uint64_t len;int32_t level,type,pid;uint32_t uid,gid,pad;};
+struct filter_insn {uint16_t code;uint8_t yes,no;uint32_t const_value;};
+struct filter_program {uint16_t count;uint16_t pad[3];struct filter_insn *instructions;};
 
 static int probe(void)
 {
@@ -25,6 +27,8 @@ static int probe(void)
     CHECK(S(209,fd,1,38,&value,&size,0)==0&&value==15);
     CHECK(S(209,fd,1,39,&value,&size,0)==0&&value==16);
     CHECK(S(208,fd,1,16,&on,sizeof(on),0)==0);
+    CHECK(S(208,fd,1,2,&on,sizeof(on),0)==0);
+    CHECK(S(209,fd,1,2,&value,&size,0)==0&&value==1);
     struct address local={.family=16,.groups=1};
     CHECK(S(200,fd,&local,sizeof(local),0,0,0)==0);
     size=sizeof(local);
@@ -46,13 +50,28 @@ static int probe(void)
     struct credentials creds={0};struct iovec iov={payload,sizeof(payload)};
     struct message msg={&source,sizeof(source),0,&iov,1,&creds,sizeof(creds),0,0};
     CHECK(S(212,fd,&msg,0,0,0,0)==-11);
+    struct filter_insn reject[]={{.code=0x06,.const_value=0}};
+    struct filter_program program={.count=1,.instructions=reject};
+    CHECK(S(208,fd,1,26,&program,sizeof(program),0)==0);
+    struct filter_insn bad[]={{0x15,2,0,0},{0x06,0,0,0}};
+    program.count=2;program.instructions=bad;
+    CHECK(S(208,fd,1,26,&program,sizeof(program),0)==-22);
 #ifdef RDXNU_CPU_EVENT
     CHECK(S(40,"sysfs","/unused","sysfs",0,0,0)==0);
     long trigger=S(56,-100,"/unused/devices/system/cpu/cpu0/uevent",1,0,0,0);
     CHECK(trigger>=0);
     CHECK(S(64,trigger,"invalid",7,0,0,0)==-22);
     CHECK(S(64,trigger,"change\n",7,0,0,0)==7);
-    CHECK(S(57,trigger,0,0,0,0,0)==0);
+    CHECK(S(212,fd,&msg,0,0,0,0)==-11);
+#endif
+    CHECK(S(208,fd,1,27,&on,sizeof(on),0)==0);
+    struct filter_insn accept[]={
+        {0x20,0,0,0}, {0x15,0,1,0x6368616e}, {0x06,0,0,UINT32_MAX}, {0x06,0,0,0}
+    };
+    program.count=4;program.instructions=accept;
+    CHECK(S(208,fd,1,26,&program,sizeof(program),0)==0);
+#ifdef RDXNU_CPU_EVENT
+    CHECK(S(64,trigger,"change\n",7,0,0,0)==7&&S(57,trigger,0,0,0,0,0)==0);
     struct event ready={0};
     CHECK(S(22,epoll,&ready,1,1000,0,0)==1&&(ready.events&1)&&ready.data==112);
     CHECK(S(212,fd,&msg,0,0,0,0)>0);

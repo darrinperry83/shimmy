@@ -301,7 +301,7 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
  struct fileproc *fp=NULL;error=fp_get_ftype(p,(int)a[0],DTYPE_SOCKET,ENOTSOCK,&fp);if(error)return -rd_linux_socket_errno(error);
  struct socket *so=fp_get_data(fp);if(fp->fp_glob->fg_ops->fo_close!=rd_sock_close){fp_drop(p,(int)a[0],fp,0);return -95;}
  struct rd_sock *s=__DECONST(struct rd_sock *,fp->fp_glob->fg_ops);int64_t value=0;
- if(s->uevent&&nr!=207&&nr!=212&&!((nr==208||nr==209)&&a[1]==1&&(a[2]==4||a[2]==7||a[2]==8||a[2]==16))){
+ if(s->uevent&&nr!=207&&nr!=212&&!((nr==208||nr==209)&&a[1]==1&&(a[2]==2||a[2]==4||a[2]==7||a[2]==8||a[2]==16))){
   error=rd_uevent_call(p,s->uevent,nr,a);
   fp_drop(p,(int)a[0],fp,0);return error?-rd_linux_socket_errno(error):0;
  }

@@ -421,3 +421,18 @@ change its UID or GID arbitrarily, or further reduce the bounding set.
 All 49 VM qualification groups passed under
 `out/qualification/1795855206507767000`, including the original Arch
 getty/login, system bus, locale1 activation, and terminal job control.
+
+The next socket batch implements domain-scoped kernel uevent subscriptions
+and delivery through XNU datagram queues with Linux addresses and sender
+credentials. A scoped CPU sysfs change drives the kernel event in the
+focused fixture. The original udevd process ran on `88BF9CBB`, but the stock
+kernel socket required `SO_REUSEADDR` and logind required a classic packet
+filter. The following build, `62A337B7`, had both original udev sockets and
+logind running. It created seat0 and registered a TTY session via the original
+PAM login. `login1.Manager.IdleHint` returned a boolean on the system bus.
+`out/checkpoints/62a337b7-8f68-3812-8fbc-db952c082b3f/service-health.log`
+records the live units and the 16 failed units, including the per-user
+manager at its cgroup delegation step. The focused filter probe on that
+build caught an incorrect return on detach, corrected in `5E146BF5`.
+The scoped producer covers CPU change events. I/O Kit hotplug and the udev
+userspace multicast publisher remain separate work.
