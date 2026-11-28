@@ -49,6 +49,25 @@ static int64_t rd_linux_terminal_select(proc_t p,arm_saved_state_t *state)
         if(copyout(&duration,ts,sizeof(duration)))error=EFAULT;}
     if(error==ERESTART)error=EINTR;return error?-rd_linux_errno(error):result;
 }
+static int64_t
+rd_linux_fallocate(struct proc *p, int fd, int64_t offset, int64_t length)
+{
+    struct fileproc *fp = NULL;
+    int error = fp_lookup(p, fd, &fp, 0);
+    if (error) return -rd_linux_errno(error);
+    int64_t result = -95;
+    if (offset < 0 || length <= 0) result = -22;
+    else if (!(fp->fp_glob->fg_flag & FWRITE)) result = -9;
+    else if (FILEGLOB_DTYPE(fp->fp_glob) == DTYPE_VNODE &&
+             vnode_isfifo((vnode_t)fp_get_data(fp))) result = -29;
+    else if (FILEGLOB_DTYPE(fp->fp_glob) == DTYPE_PIPE) result = -29;
+    else if (offset > INT64_MAX - length) result = -27;
+    /* The backing VFS has no logical-range allocation and growth
+     * transaction exposed here. Let libc handle filesystem fallback. */
+    fp_drop(p, fd, fp, 0);
+    return result;
+}
+
 static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *state,uint64_t nr)
 {
     user_addr_t a0=get_saved_state_reg(state,0),a1=get_saved_state_reg(state,1);
@@ -69,6 +88,8 @@ static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *s
     if(nr==61){user_ssize_t result=0;int e=rd_linux_getdents(p,(int)a0,a1,get_saved_state_reg(state,2),&result);return e?-rd_linux_errno(e):result;}
     if(nr==35){uint64_t flags=get_saved_state_reg(state,2);if(flags&~0x200ULL)return -22;struct unlinkat_args args={.fd=(int)a0==-100?AT_FDCWD:(int)a0,.path=a1,.flag=flags?AT_REMOVEDIR:0};int32_t result;int e=unlinkat(p,&args,&result);return e?-rd_linux_errno(e):0;}
     if(nr==46){struct ftruncate_args args={.fd=(int)a0,.length=(off_t)a1};int32_t result;int e=ftruncate(p,&args,&result);return e?-rd_linux_errno(e):0;}
+    if(nr==47)return rd_linux_fallocate(p,(int)a0,(int64_t)get_saved_state_reg(state,2),
+        (int64_t)get_saved_state_reg(state,3));
     if(nr==43){struct statfs64_args args={.path=a0,.buf=a1};int32_t result;int e=statfs64(p,&args,&result);return e?-rd_linux_errno(e):0;}
     if(nr==44){struct fstatfs64_args args={.fd=(int)a0,.buf=a1};int32_t result;int e=fstatfs64(p,&args,&result);return e?-rd_linux_errno(e):0;}
     if(nr==39){int e=rd_linux_unmount_tmpfs(p,a0,a1);return e?-rd_linux_errno(e):0;}

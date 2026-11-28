@@ -281,3 +281,10 @@ On 87E8D581 all 49 VM checks passed. Journald progressed through timestamp
 setup to initializing its sequence-number file, where it reported
 `Failed to map main seqnum file: Function not implemented`. The
 qualification logs are under `out/qualification/1795845980010829000`.
+
+On 482D01D1, Linux `fallocate` reports `EOPNOTSUPP` on the fallback
+path. The observed syscall return changed from `-38` to `-95`.
+Journald's original glibc continued through sequence-number storage and
+journald stopped at opening `/proc/sys/kernel/hostname` with `ENOENT`.
+All 49 qualification groups passed. The full-init gate remains pending.
+The qualification logs are under `out/qualification/1795846660239485000`.
