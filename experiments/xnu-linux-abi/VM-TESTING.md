@@ -27,6 +27,26 @@ against a running candidate, reuse its manifest and omit `--wait`. The runner
 uses the existing recorded installer and installed trial volumes. Stop any
 interactive Arch console before running headless checks.
 
+For a change that affects the normal installer startup, run this after reboot
+and after any headless checks. It mounts the installer volume, starts the
+networked console, and captures the log through the end of systemd startup.
+
+```sh
+python3 installer/iterate_vm.py installer --wait 150 --network-interface en0 \
+    out/vmapple/iteration.json
+```
+
+Pass `--installed` to boot the installed Arch volume and check its own
+default target. The fresh-boot check queries PID 1 through `systemctl` and
+saves the failed-unit list, error-priority journal messages, and console log.
+The temporary reporting unit is removed after the check, leaving the console
+running for follow-up. The command returns failure if startup never settles,
+if a unit or generator fails, or if the journal records errors during boot.
+
+Omit `--network-interface` to inspect an already running installer. This
+uses only the existing console log, so a boot with missing console status
+messages can time out even if systemd is running.
+
 The stage step retains the build and link receipts by kernel UUID. The mount
 API check verifies those receipts against the current source and its Linux
 reference fixture. This allows another build of the same source while the
