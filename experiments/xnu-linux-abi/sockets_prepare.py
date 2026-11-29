@@ -499,6 +499,48 @@ rd_inp_ipv4_scope(const struct inpcb *inp, struct in_addr dst, unsigned int *sco
         (inp->inp_rdxnu_route_generation && ifscope != IFSCOPE_NONE &&
         ro->ro_rt->rt_ifp && ro->ro_rt->rt_ifp->if_index != ifscope &&
         !IFNET_IS_LOOPBACK(ro->ro_rt->rt_ifp)) ||''')
+ # A retained native route can still point to the old address after a
+ # DHCP address replacement. Use a live address on that route's interface.
+ start=s.index('\nin_pcbladdr(struct inpcb *inp,')
+ end=s.index('\n}',start)+2
+ source=s[start:end]
+ source=replace_once(source,'''\t\t\tia = ifatoia(ro->ro_rt->rt_ifa);
+\t\t\tifa_addref(&ia->ia_ifa);''','''\t\t\tia = ifatoia(ro->ro_rt->rt_ifa);
+            struct ifnet *source_if = NULL;
+            if (ia != NULL && rd_ipv4_source_attached(ia)) {
+                ifa_addref(&ia->ia_ifa);
+            } else {
+                ia = NULL;
+                source_if = ro->ro_rt->rt_ifp;
+                ifnet_reference(source_if);
+            }''')
+ source=replace_once(source,'''\t\t\tRT_UNLOCK(ro->ro_rt);
+\t\t\terror = 0;''','''\t\t\tRT_UNLOCK(ro->ro_rt);
+            /* Interface address lookup takes locks that cannot be acquired
+             * while holding the route entry lock. */
+            if (source_if != NULL) {
+                ia = ifatoia(ifaof_ifpforaddr(SA(&sin), source_if));
+                ifnet_release(source_if);
+                if (ia != NULL && !rd_ipv4_source_attached(ia)) {
+                    ifa_remref(&ia->ia_ifa);
+                    ia = NULL;
+                }
+            }
+            error = ia == NULL ? EADDRNOTAVAIL : 0;''')
+ s=s[:start]+source+s[end:]
+ s=replace_once(s,'int\nin_pcbladdr(struct inpcb *inp,','''static bool
+rd_ipv4_source_attached(struct in_ifaddr *ia)
+{
+    struct ifaddr *ifa = &ia->ia_ifa;
+    IFA_LOCK_SPIN(ifa);
+    bool attached = (ifa->ifa_debug & (IFD_ATTACHED | IFD_DETACHING | IFD_NOTREADY)) ==
+        IFD_ATTACHED && ia->ia_addr.sin_addr.s_addr != INADDR_ANY;
+    IFA_UNLOCK(ifa);
+    return attached;
+}
+
+int
+in_pcbladdr(struct inpcb *inp,''')
  anchor='_inp_restricted_recv(struct inpcb *inp, struct ifnet *ifp)\n{\n\tVERIFY(inp != NULL);'
  edits[p]=(before,replace_once(s,anchor,anchor+"""\n
     if (ifp && (inp->inp_flags2 & INP2_RDXNU_BIND_IF) && inp->inp_boundifp != ifp) {
