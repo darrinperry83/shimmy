@@ -93,7 +93,9 @@ rd_linux_chroot(proc_t p, user_addr_t path)
     proc_dirs_unlock_shared(p);
     if (error)
         return error;
+    rd_linux_mount_command_begin();
     error = rd_chroot(p, path, root);
+    rd_linux_mount_command_end();
     vnode_put(root);
     return error;
 }

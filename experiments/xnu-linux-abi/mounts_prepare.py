@@ -107,6 +107,8 @@ def overlay(root,edits):
             s+='\n'+(HERE/'mounts/timestamps.inc').read_text()
             original = 'int\nchroot(proc_t p, struct chroot_args *uap, __unused int32_t *retval)'
             s = replace_once(s, original, """static int rd_chroot(proc_t, user_addr_t, vnode_t);
+uint64_t rd_linux_mount_view_generation(proc_t);
+int rd_linux_mount_view_issubdir(proc_t, vnode_t, vnode_t, vfs_context_t);
 int
 chroot(proc_t p, struct chroot_args *uap, __unused int32_t *retval)
 {
@@ -122,7 +124,14 @@ rd_chroot(proc_t p, user_addr_t path, vnode_t boundary)""")
             body = replace_once(body, '#if CONFIG_MACF\n\terror = mac_vnode_check_chroot',
                 """    if (boundary) {
         int inside = 0;
-        error = vnode_issubdir(nd.ni_vp, boundary, &inside, ctx);
+        if (rd_linux_mount_view_generation(p)) {
+            error = rd_linux_mount_view_issubdir(p, nd.ni_vp, boundary, ctx);
+            inside = error == 0;
+            if (error == ENOENT)
+                error = EPERM;
+        } else {
+            error = vnode_issubdir(nd.ni_vp, boundary, &inside, ctx);
+        }
         if (error || !inside) {
             vnode_put(nd.ni_vp);
             return error ? error : EPERM;

@@ -94,8 +94,9 @@ Linux identity and uses the source vnode's operations, including the
 `MS_MOVE` reparents an attached branch inside the current private view. The
 mount ID, nested mounts and open files are preserved. Snapshots keep their
 own mountpoints, and name lookup, mountinfo, getcwd and proc fd paths follow
-the current view. Moves that replace the process root and attached
-descriptor-based moves remain pending.
+the current view. A private mount can move onto `/`, with the caller retaining
+its current root until it changes directory root with `chroot`. Moving the
+current root itself and attached descriptor-based moves remain pending.
 
 Private bind attachments support recursive read-only and no-execute
 attributes through `mount_setattr`, and individual changes through bind

@@ -289,11 +289,12 @@ rd_linux_move_mount_path(proc_t p,user_addr_t from,user_addr_t to)
     if(!error){
         vnode_t covered=target.ni_vp;
         mount_t moving=vnode_mount(source.ni_vp);
-        /* Changing the visible root also needs root-aware absolute lookup. */
+        /* The old root remains pinned until the caller changes its root.
+         * A move onto it only reparents the incoming mount in this view. */
         proc_dirs_lock_shared(p);
-        bool root=p->p_fd.fd_rdir==covered||p->p_fd.fd_rdir==source.ni_vp;
+        bool moving_root=p->p_fd.fd_rdir==source.ni_vp;
         proc_dirs_unlock_shared(p);
-        if(root)error=ENOTSUP;
+        if(moving_root)error=EINVAL;
         else if(!vnode_isvroot(source.ni_vp))error=EINVAL;
         else if((vnode_vtype(source.ni_vp)==VDIR)!=(vnode_vtype(covered)==VDIR))error=EINVAL;
 #if CONFIG_MACF

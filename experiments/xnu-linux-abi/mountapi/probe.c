@@ -221,6 +221,40 @@ static int readonly_mount_tree(void)
     CHECK(umount2(alias,MNT_DETACH)==0&&umount2("/tmp/attr-source/kid",MNT_DETACH)==0);
     return 0;
 }
+static int move_to_root(void)
+{
+    const char *source="/tmp/root-move";
+    CHECK(mkdir(source,0700)==0);
+    CHECK(mount("tmpfs",source,"tmpfs",MS_NOSUID,"size=1m")==0);
+    CHECK(mkdir("/tmp/root-move/runtime",0700)==0);
+    CHECK(mount("tmpfs","/tmp/root-move/runtime","tmpfs",MS_NOSUID,"size=1m")==0);
+    int fd=open("/tmp/root-move/runtime/marker",O_CREAT|O_RDWR,0600);
+    CHECK(fd>=0&&write(fd,"moved",5)==5&&close(fd)==0);
+    pid_t child=fork();CHECK(child>=0);
+    if(!child){
+        CHECK(unshare(CLONE_NEWNS)==0);
+        CHECK(mount(NULL,"/",NULL,MS_REC|MS_PRIVATE,NULL)==0);
+        struct statx before,after;
+        CHECK(statx(AT_FDCWD,source,0,STATX_MNT_ID,&before)==0&&(before.stx_mask&STATX_MNT_ID));
+        int rootfd=open(source,O_PATH|O_DIRECTORY);
+        CHECK(rootfd>=0&&fchdir(rootfd)==0);
+        CHECK(mount(".","/",NULL,MS_MOVE,NULL)==0);
+        CHECK(chroot(".")==0&&chdir(".")==0&&close(rootfd)==0);
+        CHECK(statx(AT_FDCWD,"/",0,STATX_MNT_ID,&after)==0&&before.stx_mnt_id==after.stx_mnt_id);
+        errno=0;CHECK(access("/tmp/root-move",F_OK)==-1&&errno==ENOENT);
+        char path[16],data[6]={};
+        CHECK(chdir("/runtime/../..")==0&&getcwd(path,sizeof(path))&&!strcmp(path,"/"));
+        fd=open("runtime/marker",O_RDONLY);
+        CHECK(fd>=0&&read(fd,data,5)==5&&!strcmp(data,"moved")&&close(fd)==0);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(child,&status,0)==child&&status==0);
+    CHECK(access("/tmp/root-move/runtime/marker",F_OK)==0&&mountinfo_has(source)==1);
+    CHECK(umount2(source,MNT_DETACH)==0);
+    dprintf(STDOUT_FILENO,"LINUX_MOUNT_MOVE_ROOT_PASS\n");
+    return 0;
+}
 static int mount_view_child(int ready,int resume,int observe)
 {
     CHECK(unshare(CLONE_NEWNS)==0);
@@ -236,6 +270,7 @@ static int mount_view_child(int ready,int resume,int observe)
     CHECK(file_binds()==0);
     CHECK(moved_mount_tree()==0);
     CHECK(readonly_mount_tree()==0);
+    CHECK(move_to_root()==0);
     int fd=open("/tmp/view-private/secret",O_CREAT|O_RDWR,0600);
     CHECK(fd>=0&&write(fd,"private",7)==7);
     CHECK(mkdir("/tmp/view-private/kid",0700)==0);
