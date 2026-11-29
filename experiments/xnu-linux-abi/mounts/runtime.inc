@@ -465,7 +465,7 @@ static int rd_rt_read(struct vnop_read_args *ap)
     if(node->pid){target=rd_rt_target(node);if(!target){error=ENOENT;goto done;}}
     if(node->key==RD_RT_MOUNTINFO||node->key==RD_RT_MOUNTS){
         if(target->p_fd.fd_rdir!=vfs_context_proc(ctx)->p_fd.fd_rdir)error=ENOTSUP;
-        else error=rd_mount_report_read(ap->a_uio,ctx,node->key==RD_RT_MOUNTINFO);
+        else error=rd_mount_report_read(ap->a_uio,ctx,target,node->key==RD_RT_MOUNTINFO);
         goto done;
     }
     if(node->interface){

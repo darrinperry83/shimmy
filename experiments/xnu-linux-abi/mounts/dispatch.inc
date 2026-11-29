@@ -8,6 +8,8 @@ int rd_linux_getdents(struct proc *,int,user_addr_t,size_t,user_ssize_t *);
 int rd_linux_mount_authorize(struct proc *);
 int rd_linux_bind_private(proc_t,user_addr_t);
 int rd_linux_bind_mount(proc_t,user_addr_t,user_addr_t);
+bool rd_linux_has_mount_view(proc_t);
+int rd_linux_mntview_tmpfs(proc_t,user_addr_t,user_addr_t,uint64_t);
 int rd_linux_sysinfo(struct proc *,user_addr_t);
 int rd_linux_set_uts_name(proc_t,user_addr_t,int,bool);
 int rd_linux_setns(proc_t,int,int);
@@ -99,7 +101,11 @@ static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *s
     if(nr==39){int e=rd_linux_unmount_tmpfs(p,a0,a1);return e?-rd_linux_errno(e):0;}
     int e=rd_linux_mount_authorize(p);if(e)return -rd_linux_errno(e);
     uint64_t flags=get_saved_state_reg(state,3);
-    if(flags==(1ULL<<18)){e=rd_linux_bind_private(p,a1);return e?-rd_linux_errno(e):0;}
+    if((flags&((1ULL<<17)|(1ULL<<19)|(1ULL<<20)))&&rd_linux_has_mount_view(p))
+        return -95;
+    if(flags==(1ULL<<18)||(flags==((1ULL<<18)|16384)&&rd_linux_has_mount_view(p))){
+        e=rd_linux_bind_private(p,a1);return e?-rd_linux_errno(e):0;
+    }
     if(flags&32){e=rd_linux_remount(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}
     if(flags&4096){
         if(flags!=4096)return -95;
@@ -110,6 +116,11 @@ static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *s
     char type[32];length=0;
     e=copyinstr(get_saved_state_reg(state,2),type,sizeof(type),&length);
     if(e)return -rd_linux_errno(e);
+    if(rd_linux_has_mount_view(p)){
+        if(strcmp(type,"tmpfs"))return -95;
+        e=rd_linux_mntview_tmpfs(p,a1,get_saved_state_reg(state,4),flags);
+        return e?-rd_linux_errno(e):0;
+    }
     if(!strcmp(type,"cgroup2")){e=rd_linux_mount_cgroup(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}
     if(!strcmp(type,"proc")||!strcmp(type,"sysfs")){e=rd_linux_mount_runtime(p,a1,get_saved_state_reg(state,4),flags,!strcmp(type,"sysfs"));return e?-rd_linux_errno(e):0;}
     if(!strcmp(type,"devpts")){e=rd_linux_mount_pts(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}

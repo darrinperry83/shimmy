@@ -27,8 +27,9 @@ struct rd_fscontext {
     char source[MAXPATHLEN];
     bool has_source;
     mount_t mp;vnode_t root,anchor;thread_call_t cleanup;
-    bool mounted,mount_fd,attached;int flags;bool pending_ro;
+    bool mounted,mount_fd,attached,private_attached;int flags;bool pending_ro;
 };
+static void rd_fs_retain(struct rd_fscontext *fs){os_ref_retain(&fs->refs);}
 static void rd_fs_free(struct rd_fscontext *fs)
 {
     if(fs->anchor)vnode_rele(fs->anchor);
@@ -51,7 +52,9 @@ static void rd_fs_release(void *object)
 {
     struct rd_fscontext *fs=object;if(os_ref_release(&fs->refs))return;
     if(fs->root)vnode_rele(fs->root);
-    if(fs->mp&&!fs->attached){os_atomic_inc(&rd_fs_cleanup_pending,relaxed);thread_call_enter(fs->cleanup);}
+    if(fs->mp&&(!fs->attached||fs->private_attached)){
+        os_atomic_inc(&rd_fs_cleanup_pending,relaxed);thread_call_enter(fs->cleanup);
+    }
     else rd_fs_free(fs);
 }
 static struct rd_fscontext *rd_fs_allocate(proc_t p)
@@ -328,6 +331,33 @@ rd_linux_mount_setattr(proc_t p,int fd,user_addr_t path,uint64_t flags,
     lck_mtx_unlock(&fs->lock);fp_drop(p,fd,fp,0);return error;
 }
 static int
+rd_fs_attach_private(struct rd_fscontext *fs,struct rd_mntview *view,
+    struct nameidata *nd,vfs_context_t ctx)
+{
+    vnode_t covered=nd->ni_vp;
+    int error=prepare_coveredvp(covered,ctx,&nd->ni_cnd,rd_fs_types[fs->kind].native,0);
+    if(error)return error;
+    error=vnode_ref(covered);
+    if(!error){
+        lck_mtx_lock(&view->lock);
+        error=rd_mntentry_add(&view->entries,fs->mp,fs->root,covered,fs);
+        if(!error){
+            vnode_rele(fs->anchor);
+            fs->anchor=covered;
+            fs->mp->mnt_vnodecovered=covered;
+            fs->attached=fs->private_attached=true;
+        }
+        lck_mtx_unlock(&view->lock);
+        if(error)vnode_rele(covered);
+    }
+    vnode_lock_spin(covered);
+    CLR(covered->v_flag,VMOUNT);
+    wakeup(&covered->v_flag);
+    vnode_unlock(covered);
+    return error;
+}
+
+static int
 rd_fs_attach(struct rd_fscontext *fs,int tofd,user_addr_t to)
 {
     int error=0;
@@ -337,8 +367,10 @@ rd_fs_attach(struct rd_fscontext *fs,int tofd,user_addr_t to)
         NDINIT(&nd,LOOKUP,OP_MOUNT,FOLLOW|WANTPARENT|AUDITVNPATH1,UIO_USERSPACE64,to,ctx);error=nameiat(&nd,tofd);
         if(!error){
 #ifdef CONFIG_IMGSRC_ACCESS
-            mount_t mp=fs->mp;vnode_t vp=nd.ni_vp;error=mount_begin_update(mp,ctx,0);
-            if(!error){
+            struct rd_mntns *base=rd_linux_mntns_hold(vfs_context_proc(ctx));
+            mount_t mp=fs->mp;vnode_t vp=nd.ni_vp;
+            if(base)error=rd_fs_attach_private(fs,(struct rd_mntview *)base,&nd,ctx);
+            else if(!(error=mount_begin_update(mp,ctx,0))){
                 error=prepare_coveredvp(vp,ctx,&nd.ni_cnd,rd_fs_types[fs->kind].native,0);
                 if(!error){
                     error=place_mount_and_checkdirs(mp,vp,ctx);
@@ -357,12 +389,36 @@ rd_fs_attach(struct rd_fscontext *fs,int tofd,user_addr_t to)
 #endif
                 }
             }
+            rd_linux_mntns_release(base);
 #else
             error=ENOTSUP;
 #endif
             vnode_put(nd.ni_vp);vnode_put(nd.ni_dvp);nameidone(&nd);
         }
     }
+    return error;
+}
+
+int
+rd_linux_mntview_tmpfs(proc_t p,user_addr_t to,user_addr_t options,uint64_t flags)
+{
+    const uint64_t supported=1|2|4|8|1024|0x1000000;
+    if(flags&~supported)return ENOTSUP;
+    if((flags&1024)&&(flags&0x1000000))return EINVAL;
+    struct rd_fscontext *fs=rd_fs_allocate(p);
+    if(!fs)return ENOMEM;
+    int error=rd_tmpfs_options(options,&fs->args.memory,&fs->attributes,01777);
+    if(!error)error=rd_fs_create(p,fs,NULLVP);
+    int native=0;
+    if(flags&1)native|=MNT_RDONLY;
+    if(flags&2)native|=MNT_NOSUID;
+    if(flags&4)native|=MNT_NODEV;
+    if(flags&8)native|=MNT_NOEXEC;
+    if(flags&1024)native|=MNT_NOATIME;
+    if(flags&0x1000000)native|=MNT_STRICTATIME;
+    if(!error&&native)error=rd_fs_update(fs,native);
+    if(!error)error=rd_fs_attach(fs,AT_FDCWD,to);
+    rd_fs_release(fs);
     return error;
 }
 
@@ -412,7 +468,7 @@ static int rd_linux_detach_leaf(proc_t p,mount_t mp)
     struct rd_fscontext *owner=rd_fs_allocate(p);if(!owner)return ENOMEM;
     int error=0;mount_lock(mp);
     if(mp->mnt_lflag&(MNT_LUNMOUNT|MNT_LMOUNT|MNT_LDEAD))error=EBUSY;
-    else if(rd_linux_mount_detached(p,mp)||(mp->mnt_flag&MNT_ROOTFS)||!mp->mnt_vnodecovered)error=EINVAL;
+    else if(rd_linux_mount_unpublished(mp)||(mp->mnt_flag&MNT_ROOTFS)||!mp->mnt_vnodecovered)error=EINVAL;
     if(!error)mp->mnt_lflag|=MNT_LMOUNT;mount_unlock(mp);
     if(error){rd_fs_release(owner);return error;}
     lck_rw_lock_exclusive(&mp->mnt_rwlock);

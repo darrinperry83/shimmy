@@ -158,7 +158,12 @@ rd_linux_bind_private(proc_t p, user_addr_t path)
         return error;
     vnode_t root = nd.ni_vp;
     mount_t mp = vnode_mount(root);
-    if (rd_mount_owner(mp) != rd_linux_domain_id(p))
+    if(rd_linux_has_mount_view(p)){
+        proc_dirs_lock_shared(p);
+        bool view_root=root==p->p_fd.fd_rdir&&vnode_isvroot(root);
+        proc_dirs_unlock_shared(p);
+        if(!view_root&&(!vnode_isvroot(root)||!rd_linux_mntview_contains(p,mp)))error=EINVAL;
+    }else if (rd_mount_owner(mp) != rd_linux_domain_id(p))
         error = EPERM;
     else if (!vnode_isvroot(root) || strcmp(mp->mnt_vfsstat.f_fstypename, "rdbindfs"))
         error = ENOTSUP;

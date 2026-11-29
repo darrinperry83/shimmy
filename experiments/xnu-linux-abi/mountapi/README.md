@@ -65,6 +65,28 @@ attachment's propagation mode. Namespace propagation groups, other backing
 filesystems, individual file binds, renames and memory mappings through the
 alias remain outside this batch.
 
+## Private mount views
+
+Private mount views are off by default while systemd's service sandboxing still
+requires additional mount semantics. The VM fixture temporarily enables
+`kern.rdxnu_linux_mount_namespaces` to exercise them. When enabled, a
+single-threaded process with Linux mount authority can use
+`unshare(CLONE_NEWNS)` to snapshot its domain's Linux-owned mount attachments.
+Ordinary fork shares that view, while another unshare takes an independent
+snapshot. New tmpfs and bind attachments in a private view stay out of XNU's
+global mount list and vnode mountpoint cache. Path lookup and proc mount
+reports select the caller's or target process's view as appropriate. The
+fixture synchronizes with a native Darwin process to verify that the private
+attachment is invisible during its lifetime.
+
+Native vnodes retain the shared filesystem data. Lazy unmount removes the
+attachment in the current view while open descriptors and other views keep
+their references. Native mounts inherited from the outer system remain
+available. Inherited Linux attachments currently share their native mount
+attributes and pin their roots, which can keep a parent mount busy. Mount
+namespace creation through clone or combined namespace flags, setns,
+per-view remount flags, propagation groups, and pivot_root remain pending.
+
 The service-login extension implements `umount2(MNT_DETACH)` for an owned leaf
 tmpfs or tmpfs clone, including the no-follow flag. It disconnects native publication and
 global enumeration, preserves old open files/cwd, and permits a replacement at

@@ -33,13 +33,18 @@ static void rd_mount_set_unpublished(mount_t mp,bool value)
         if(item->mp==mp){item->unpublished=value;break;}
     lck_mtx_unlock(&rd_mount_lock);
 }
-bool rd_linux_mount_detached(proc_t p,mount_t mp)
+bool rd_linux_mntview_contains(proc_t,mount_t);
+static bool rd_linux_mount_unpublished(mount_t mp)
 {
-    (void)p;bool detached=false;
+    bool detached=false;
     lck_mtx_lock(&rd_mount_lock);
     for(struct rd_mount_owner *item=rd_mount_owners;item;item=item->next)
         if(item->mp==mp){detached=item->unpublished;break;}
     lck_mtx_unlock(&rd_mount_lock);return detached;
+}
+bool rd_linux_mount_detached(proc_t p,mount_t mp)
+{
+    return rd_linux_mount_unpublished(mp)&&!rd_linux_mntview_contains(p,mp);
 }
 static uint64_t rd_mount_owner(mount_t mp)
 {
@@ -71,7 +76,8 @@ static void rd_mount_forget(mount_t mp)
         os_atomic_dec(&rd_owned_mounts_live,relaxed);
     }
 }
-struct rd_mount_report {vfs_context_t ctx;uint64_t domain;uio_t uio;off_t skip;bool info;int error;char *path,*escaped,*source_root,*line;};
+struct rd_mount_report {vfs_context_t ctx;proc_t target;uint64_t domain;uio_t uio;off_t skip;bool info;int error;char *path,*escaped,*source_root,*line;};
+static int rd_mntview_report(struct rd_mntns *,struct rd_mount_report *);
 static int rd_mount_escape(const char *source,char *out,size_t capacity)
 {
     size_t used=0;
@@ -136,13 +142,15 @@ static int rd_mount_report_one(mount_t mp,void *argument)
 done:
     vfs_unbusy(mp);return r->error||!uio_resid(r->uio)?VFS_RETURNED_DONE:VFS_RETURNED;
 }
-static int rd_mount_report_read(uio_t uio,vfs_context_t ctx,bool info)
+static int rd_mount_report_read(uio_t uio,vfs_context_t ctx,proc_t target,bool info)
 {
     if(uio_offset(uio)<0)return EINVAL;
     char *storage=kalloc_data(MAXPATHLEN*17+512,Z_WAITOK|Z_ZERO);if(!storage)return ENOMEM;
-    struct rd_mount_report r={.ctx=ctx,.domain=rd_linux_domain_id(vfs_context_proc(ctx)),
+    struct rd_mount_report r={.ctx=ctx,.target=target,.domain=rd_linux_domain_id(target),
         .uio=uio,.skip=uio_offset(uio),.info=info,.path=storage,
         .escaped=storage+MAXPATHLEN,.source_root=storage+MAXPATHLEN*5,.line=storage+MAXPATHLEN*9};
-    int error=vfs_iterate(0,rd_mount_report_one,&r);
+    struct rd_mntns *ns=rd_linux_mntns_hold(target);
+    int error=ns?rd_mntview_report(ns,&r):vfs_iterate(0,rd_mount_report_one,&r);
+    rd_linux_mntns_release(ns);
     kfree_data(storage,MAXPATHLEN*17+512);return error?error:r.error;
 }

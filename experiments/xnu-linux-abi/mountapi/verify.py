@@ -19,7 +19,7 @@ def main():
  if digest(archive)!=artifact['archive_sha256']:raise ValueError('root archive changed')
  command='mkdir /rdroot && tar -xpf /work/'+artifact['root_archive']+' -C /rdroot && cp /work/out/mountapi/dynamic /rdroot/usr/bin/mountapi-probe && chroot /rdroot /usr/bin/mountapi-probe'
  root=run(base[:3]+['--privileged']+base[3:]+['sh','-c',command])
- if any(root.count(marker+'\n')!=1 for marker in ('LINUX_MOUNTAPI_PASS','LINUX_BIND_SUBTREE_PASS')):raise ValueError('missing reference markers')
+ if any(root.count(marker+'\n')!=1 for marker in ('LINUX_MOUNTAPI_PASS','LINUX_BIND_SUBTREE_PASS','LINUX_PRIVATE_MOUNT_VIEW_PASS')):raise ValueError('missing reference markers')
  run(['xcrun','clang','-O2','-Wall','-Wextra','-Werror',str(HERE/'run.c'),'-o',str(OUT/'run')])
  (OUT/'linux-reference.log').write_text(root)
  report=dict(linux_reference_pass=True,linux_reference_kernel=run(base+['uname','-r']).strip(),linux_image=IMAGE,linux_elf_sha256=digest(OUT/'dynamic'),native_supervisor_sha256=digest(OUT/'run'),probe_source_sha256=digest(HERE/'probe.c'),supervisor_source_sha256=digest(HERE/'run.c'),reference_log_sha256=digest(OUT/'linux-reference.log'),native_runtime_pass=False)

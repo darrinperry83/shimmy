@@ -21,6 +21,7 @@ struct rd_linux_domain_binding {
     bool alive;
     struct rd_pidns *pid_ns, *pid_children;
     struct rd_utsns *uts;
+    struct rd_mntns *mntns;
     struct rd_cg_cpu_time cpu_baseline,cpu_observed;
 };
 static LIST_HEAD(rd_linux_domain_bucket,rd_linux_domain_binding) rd_linux_domain_bindings[128];
@@ -30,6 +31,35 @@ static LIST_HEAD(,rd_linux_domain) rd_linux_network_owners =
     LIST_HEAD_INITIALIZER(rd_linux_network_owners);
 
 #include "rdxnu_linux_pidns.inc"
+
+struct rd_mntns *
+rd_linux_mntns_hold(proc_t p)
+{
+    lck_spin_lock(&rd_linux_domain_lock);
+    struct rd_linux_domain_binding *entry=rd_domain_binding_locked(proc_uniqueid(p));
+    struct rd_mntns *ns=entry?entry->mntns:NULL;
+    if(ns)os_ref_retain(&ns->refs);
+    lck_spin_unlock(&rd_linux_domain_lock);
+    return ns;
+}
+
+void
+rd_linux_mntns_release(struct rd_mntns *ns)
+{
+    if(ns&&!os_ref_release(&ns->refs))ns->destroy(ns);
+}
+
+int
+rd_linux_mntns_replace(proc_t p,struct rd_mntns *expected,struct rd_mntns *fresh)
+{
+    lck_spin_lock(&rd_linux_domain_lock);
+    struct rd_linux_domain_binding *entry=rd_domain_binding_locked(proc_uniqueid(p));
+    int error=!entry?EPERM:entry->mntns!=expected?EAGAIN:0;
+    if(!error)entry->mntns=fresh;
+    lck_spin_unlock(&rd_linux_domain_lock);
+    if(!error)rd_linux_mntns_release(expected);
+    return error;
+}
 
 struct rd_utsns {
     os_refcnt_t refs;
@@ -143,6 +173,10 @@ static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,st
     if(!error&&source&&source->domain==domain){
         fresh->cgroup=source->cgroup;
         error=rd_pidns_inherit_locked(source,fresh);
+        if(!error&&source->mntns){
+            fresh->mntns=source->mntns;
+            os_ref_retain(&fresh->mntns->refs);
+        }
     }
     if(!error){
         struct rd_utsns *shared=source&&source->domain==domain?source->uts:domain->uts;
@@ -198,6 +232,7 @@ void rd_linux_domain_forget(struct proc *p)
         rd_pidns_release(entry->pid_children);
         rd_pidns_release(entry->pid_ns);
         rd_linux_uts_release(entry->uts);
+        rd_linux_mntns_release(entry->mntns);
         rd_linux_domain_release(entry->domain);
         kfree_type(struct rd_linux_domain_binding,entry);
     }

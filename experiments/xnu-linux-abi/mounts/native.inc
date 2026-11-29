@@ -7,6 +7,8 @@ SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_mount_trace,CTLFLAG_RD,&rd_mount_trace,"Last di
  */
 uint64_t rd_linux_domain_id(struct proc *);
 int rd_linux_mount_authorize(proc_t);
+bool rd_linux_has_mount_view(proc_t);
+bool rd_linux_cap_admin(proc_t);
 static int rd_rt_register(bool);
 static int rd_dev_register(bool);
 int rd_linux_mount_runtime(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags,bool sysfs)
@@ -76,6 +78,7 @@ int rd_linux_mount_authorize(proc_t p)
 {
     int error=suser(vfs_context_ucred(vfs_context_current()),NULL);
     if(error)return error;
+    if(rd_linux_has_mount_view(p)&&!rd_linux_cap_admin(p))return EPERM;
     return rd_linux_domain_id(p)&&p->p_fd.fd_rdir?0:EPERM;
 }
 int
@@ -170,6 +173,7 @@ int rd_linux_mount_pts(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags
     struct munmap_args unmap={.addr=scratch,.len=PAGE_SIZE};int32_t result;(void)munmap(p,&unmap,&result);return error;
 }
 static int rd_linux_detach_leaf(proc_t,mount_t);
+static int rd_mntview_detach(proc_t,mount_t);
 int rd_linux_unmount_tmpfs(proc_t p,user_addr_t path,uint64_t flags)
 {
     vfs_context_t ctx=vfs_context_current();int error=suser(vfs_context_ucred(ctx),NULL);
@@ -186,12 +190,19 @@ int rd_linux_unmount_tmpfs(proc_t p,user_addr_t path,uint64_t flags)
     else error=mac_mount_check_umount(ctx,mp);
 #endif
     if(error){vnode_put(vp);return error;}
+    if(rd_linux_has_mount_view(p)){
+        if(!rd_linux_cap_admin(p))error=EPERM;
+        else error=flags&2?rd_mntview_detach(p,mp):ENOTSUP;
+        vnode_put(vp);
+        return error;
+    }
     if(flags&2){error=rd_linux_detach_leaf(p,mp);vnode_put(vp);return error;}
     mount_ref(mp,0);vnode_put(vp);return safedounmount(mp,0,ctx);
 }
 int rd_linux_remount(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags)
 {
     int error=rd_linux_mount_authorize(p);if(error)return error;
+    if(rd_linux_has_mount_view(p))return ENOTSUP;
     if(!(flags&32)||(flags&~(32ULL|1|2|4|8|1024|4096|0x1000000)))return ENOTSUP;
     if((flags&1024)&&(flags&0x1000000))return EINVAL;
     char options[256]={};size_t length=0;

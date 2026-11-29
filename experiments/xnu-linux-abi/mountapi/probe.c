@@ -6,6 +6,7 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <linux/mount.h>
+#include <sched.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -83,11 +84,86 @@ static int bind_subtree(void)
     puts("LINUX_BIND_SUBTREE_PASS");
     return 0;
 }
-int main(void)
+static int mountinfo_has(const char *target)
+{
+    FILE *info=fopen("/proc/self/mountinfo","re");
+    if(!info)return -1;
+    char needle[128],line[1024];
+    snprintf(needle,sizeof(needle)," %s ",target);
+    int found=0;
+    while(fgets(line,sizeof(line),info))if(strstr(line,needle))found++;
+    fclose(info);
+    return found;
+}
+static int mount_view_child(int ready,int resume,int observe)
+{
+    CHECK(unshare(CLONE_NEWNS)==0);
+    CHECK(mount(NULL,"/tmp",NULL,MS_REC|MS_PRIVATE,NULL)==0);
+    CHECK(access("/tmp/view-private/under",F_OK)==0);
+    CHECK(mount("tmpfs","/tmp/view-private","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
+    CHECK(mountinfo_has("/tmp/view-private")==1);
+    int fd=open("/tmp/view-private/secret",O_CREAT|O_RDWR,0600);
+    CHECK(fd>=0&&write(fd,"private",7)==7);
+    CHECK(mount("/tmp/view-private","/tmp/view-alias",NULL,MS_BIND,NULL)==0);
+    CHECK(access("/tmp/view-alias/secret",F_OK)==0);
+    if(observe){
+        char answer;
+        CHECK(write(30,"r",1)==1&&read(31,&answer,1)==1&&answer=='y');
+    }
+    CHECK(write(ready,"r",1)==1);
+    char token;
+    CHECK(read(resume,&token,1)==1&&token=='g');
+    CHECK(mountinfo_has("/tmp/view-later")==0);
+    errno=0;CHECK(access("/tmp/view-later/added",F_OK)==-1&&errno==ENOENT);
+    pid_t descendant=fork();CHECK(descendant>=0);
+    if(!descendant){
+        if(unshare(CLONE_NEWNS)||umount2("/tmp/view-alias",MNT_DETACH)||
+            access("/tmp/view-private/secret",F_OK)||!access("/tmp/view-alias/secret",F_OK))_exit(202);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(descendant,&status,0)==descendant&&status==0);
+    CHECK(access("/tmp/view-alias/secret",F_OK)==0);
+    CHECK(umount2("/tmp/view-alias",MNT_DETACH)==0);
+    CHECK(umount2("/tmp/view-private",MNT_DETACH)==0);
+    CHECK(access("/tmp/view-private/under",F_OK)==0&&mountinfo_has("/tmp/view-private")==0);
+    char data[8]={};
+    CHECK(lseek(fd,0,SEEK_SET)==0&&read(fd,data,7)==7&&strcmp(data,"private")==0&&close(fd)==0);
+    return 0;
+}
+static int mount_view(int observe)
+{
+    CHECK(mkdir("/tmp/view-private",0700)==0);
+    CHECK(mkdir("/tmp/view-later",0700)==0&&mkdir("/tmp/view-alias",0700)==0);
+    int fd=open("/tmp/view-private/under",O_CREAT|O_WRONLY,0600);CHECK(fd>=0&&close(fd)==0);
+    int ready[2],resume[2];
+    CHECK(pipe(ready)==0&&pipe(resume)==0);
+    pid_t child=fork();CHECK(child>=0);
+    if(!child){
+        close(ready[0]);close(resume[1]);
+        _exit(mount_view_child(ready[1],resume[0],observe));
+    }
+    close(ready[1]);close(resume[0]);
+    char token;
+    CHECK(read(ready[0],&token,1)==1&&token=='r'&&close(ready[0])==0);
+    CHECK(mountinfo_has("/tmp/view-private")==0);
+    errno=0;CHECK(access("/tmp/view-private/secret",F_OK)==-1&&errno==ENOENT);
+    CHECK(access("/tmp/view-private/under",F_OK)==0);
+    CHECK(mount("tmpfs","/tmp/view-later","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
+    fd=open("/tmp/view-later/added",O_CREAT|O_WRONLY,0600);CHECK(fd>=0&&close(fd)==0);
+    CHECK(mountinfo_has("/tmp/view-later")==1&&write(resume[1],"g",1)==1&&close(resume[1])==0);
+    int status;
+    CHECK(waitpid(child,&status,0)==child&&status==0);
+    CHECK(umount("/tmp/view-later")==0&&access("/tmp/view-private/under",F_OK)==0);
+    puts("LINUX_PRIVATE_MOUNT_VIEW_PASS");
+    return 0;
+}
+int main(int argc,char **argv)
 {
     CHECK(mount("tmpfs","/tmp","tmpfs",MS_NOSUID|MS_NODEV,"mode=1777,size=8m")==0);
     CHECK(mount("proc","/proc","proc",MS_NOSUID|MS_NODEV,NULL)==0);
     CHECK(bind_subtree()==0);
+    CHECK(mount_view(argc==2&&!strcmp(argv[1],"native-observer"))==0);
     CHECK(mkdir("/tmp/attached",0700)==0);
     errno=0;CHECK(syscall(SYS_fsopen,NULL,0)==-1&&errno==EFAULT);
     errno=0;CHECK(syscall(SYS_fsopen,"tmpfs",2)==-1&&errno==EINVAL);

@@ -15,6 +15,10 @@ def overlay(root, edits):
         (HERE/'mountapi/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     text = replace_once(text, '    else if(nr==158||nr==159)',
         '    else if(nr==428||nr==429||nr==430||nr==431||nr==432||nr==442)value=rd_linux_mountapi_dispatch(p,state,nr);\n    else if(nr==158||nr==159)')
+    text = replace_once(text, 'static int64_t rd_linux_mountapi_dispatch(',
+        'int rd_linux_unshare_mounts(proc_t);\nstatic int64_t rd_linux_mountapi_dispatch(')
+    text = replace_once(text, 'int error=rd_linux_unshare(p,get_saved_state_reg(state,0));',
+        'uint64_t flags=get_saved_state_reg(state,0);int error=flags==0x20000?rd_linux_unshare_mounts(p):rd_linux_unshare(p,flags);')
     edits[path] = before, text.encode()
     path, before, text = read('bsd/sys/file_internal.h')
     text = replace_once(text, 'DTYPE_RDXNU_PIDFD = 17', 'DTYPE_RDXNU_PIDFD = 17,\n\tDTYPE_RDXNU_FSOPEN = 18')
@@ -31,20 +35,20 @@ static int
 rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detached)
 {''')
     text = replace_once(text, 'static int rd_dounmount(struct mount *,int,int,vfs_context_t,bool);',
-        'bool rd_linux_mount_detached(proc_t,mount_t);\nstatic int rd_dounmount(struct mount *,int,int,vfs_context_t,bool);')
+        'bool rd_linux_mount_detached(proc_t,mount_t);\nstatic bool rd_linux_mount_unpublished(mount_t);\nstatic int rd_dounmount(struct mount *,int,int,vfs_context_t,bool);')
     start = text.index('rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detached)\n{')
     end = text.index('\n/*\n * Unmount any mounts', start)
     body = text[start:end]
     body = replace_once(body, '\tmount_lock(mp);\n\n\t/*\n\t * If already an unmount', '''\tmount_lock(mp);
     /* Private cleanup owns an unpublished mount. A public unmount through
      * an old directory fd must not remove its already-unlisted mount twice. */
-    if(!detached&&rd_linux_mount_detached(vfs_context_proc(ctx),mp)){
+    if(!detached&&rd_linux_mount_unpublished(mp)){
         if(withref)mount_drop(mp,1);mount_unlock(mp);return EINVAL;
     }
 \t/*
 \t * If already an unmount''')
     for old, new in (
-        ('if (!(flags & MNT_FORCE)) {', 'if (!detached && !rd_linux_mount_detached(vfs_context_proc(ctx),mp) && !(flags & MNT_FORCE)) {'),
+        ('if (!(flags & MNT_FORCE)) {', 'if (!detached && !rd_linux_mount_unpublished(mp) && !(flags & MNT_FORCE)) {'),
         ('IOBSDMountChange(mp, kIOMountChangeUnmount);', 'if(!detached)IOBSDMountChange(mp, kIOMountChangeUnmount);'),
         ('\tmount_list_remove(mp);', '\tif(!detached)mount_list_remove(mp);'),
         ('if ((coveredvp = mp->mnt_vnodecovered) != NULLVP) {', 'if (!detached && (coveredvp = mp->mnt_vnodecovered) != NULLVP) {'),
@@ -62,6 +66,7 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
             f'if (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)\n'
             f'        rd_bind_statfs_identity(mp, {stats});\n    '+original)
     edits[path] = before, (text+'\n'+(HERE/'mountapi/bind.inc').read_text()+'\n'+
+                          (HERE/'mountapi/namespace.inc').read_text()+'\n'+
                           (HERE/'mountapi/native.inc').read_text()).encode()
     # Keep Apple's public bindfs registration at its stock configuration.
     # The Linux-only backend needs the vnode helpers on macOS as well.
@@ -91,7 +96,39 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
     edits[path] = before, text.encode()
     path, before, text = read('bsd/vfs/vfs_lookup.c')
     text = replace_once(text, 'int rd_linux_procfd_resolve(',
-                        'bool rd_linux_mount_detached(proc_t,mount_t);\nint rd_linux_procfd_resolve(')
+                        'bool rd_linux_mount_detached(proc_t,mount_t);\n'
+                        'bool rd_linux_has_mount_view(proc_t);\n'
+                        'bool rd_linux_mount_is_owned(mount_t);\n'
+                        'mount_t rd_linux_mntview_cross(proc_t,vnode_t);\nint rd_linux_procfd_resolve(')
+    start=text.index('\nlookup_traverse_mountpoints(struct nameidata')
+    end=text.index('\n/*',start+1)
+    body=text[start:end]
+    body=replace_once(body,'\tmounted_on_dp = dp;','\tproc_t rd_proc=vfs_context_proc(ctx);\n\tbool rd_private=rd_linux_has_mount_view(rd_proc);\n\tmounted_on_dp = dp;')
+    body=replace_once(body, '''\twhile (dp->v_mountedhere) {
+\t\tvnode_lock_spin(dp);
+\t\tif ((mp = dp->v_mountedhere)) {
+\t\t\tmp->mnt_crossref++;
+\t\t\tvnode_unlock(dp);
+\t\t} else {
+\t\t\tvnode_unlock(dp);
+\t\t\tbreak;
+\t\t}''','''\twhile (rd_private || dp->v_mountedhere) {
+        bool rd_view_mount=rd_private&&(mp=rd_linux_mntview_cross(rd_proc,dp));
+        if(!rd_view_mount){
+            vnode_lock_spin(dp);
+            mp=dp->v_mountedhere;
+            if(mp)mp->mnt_crossref++;
+            vnode_unlock(dp);
+            if(!mp)break;
+            if(rd_private&&rd_linux_mount_is_owned(mp)){
+                mount_dropcrossref(mp,dp,0);
+                break;
+            }
+        }''')
+    body=body.replace('mount_dropcrossref(mp, dp, 0);',
+        'if(rd_view_mount)mount_drop(mp,0);else mount_dropcrossref(mp, dp, 0);')
+    body=replace_once(body,'\tif (depth) {','\tif (depth && !rd_private) {')
+    text=text[:start]+body+text[end:]
     text = replace_once(text, '\tif ((cnp->cn_flags & ISDOTDOT)) {', '''\tif ((cnp->cn_flags & ISDOTDOT)) {
         proc_t rd_proc=vfs_context_proc(ctx);
         bool rd_detached=(os_atomic_load(&rd_proc->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&rd_linux_mount_detached(rd_proc,dp->v_mount);''')
@@ -109,12 +146,14 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
     path, before, text = read('bsd/vfs/vfs_cache.c')
     anchor = 'int\ncache_lookup_path(struct nameidata *ndp, struct componentname *cnp, vnode_t dp,\n    vfs_context_t ctx, int *dp_authorized, vnode_t last_dp)\n{'
     text = replace_once(text, anchor, '''bool rd_linux_mount_detached(proc_t,mount_t);
+bool rd_linux_has_mount_view(proc_t);
 '''+anchor+'''
     /* Snapshot only dotdot-capable paths before entering the name-cache
      * lock/SMR section. Never take the mount metadata mutex inside it. An
      * unpublished mount can become attached; slow lookup rechecks its state.
      * Crossing into another mount also defers dotdot to that native path. */
     proc_t rd_proc=vfs_context_proc(ctx);
+    bool rd_mount_view=rd_linux_has_mount_view(rd_proc);
     bool rd_dotdot=false;
     if(os_atomic_load(&rd_proc->p_ladvflag,relaxed)&P_RDXNU_LINUX)
         for(const char *rd_scan=cnp->cn_nameptr;*rd_scan;rd_scan++)
@@ -123,6 +162,8 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
     bool rd_private=rd_dotdot&&rd_linux_mount_detached(rd_proc,rd_start_mp);
 ''')
     text = replace_once(text, '\t\t\tif (cnp->cn_flags & ISDOTDOT) {', '''\t\t\tif (cnp->cn_flags & ISDOTDOT) {
-                if(rd_dotdot&&(rd_private||dp->v_mount!=rd_start_mp))break;''')
+                if(rd_mount_view||(rd_dotdot&&(rd_private||dp->v_mount!=rd_start_mp)))break;''')
+    text=replace_once(text,'\t\tif ((locked || can_check_v_mountedhere(vp)) &&',
+        '\t\tif(rd_mount_view)break;\n\t\tif ((locked || can_check_v_mountedhere(vp)) &&')
     edits[path] = before, text.encode()
     return edits

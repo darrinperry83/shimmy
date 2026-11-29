@@ -12,7 +12,7 @@ OUT=ABI/'out/mountapi'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def main():
  suffix=''
- markers=(b'LINUX_MOUNTAPI_PASS\n',b'LINUX_BIND_SUBTREE_PASS\n')
+ markers=(b'LINUX_MOUNTAPI_PASS\n',b'LINUX_BIND_SUBTREE_PASS\n',b'LINUX_PRIVATE_MOUNT_VIEW_PASS\n',b'NATIVE_PRIVATE_MOUNT_HIDDEN_PASS\n')
  uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
  candidates=[p.parent for p in (ABI/'out/vmapple').glob('*mounts/collection-result.json') if json.loads(p.read_text())['kernel_uuid']==uuid]
  if len(candidates)!=1:raise ValueError('live UUID must match exactly one current build')
@@ -27,16 +27,20 @@ def main():
   deploy(OUT/'dynamic',TARGET+'/usr/bin/mountapi-probe');deploy(OUT/'run','/Library/RDXNU-P0/mountapi-run')
   rpc('/bin/chmod','755',TARGET+'/usr/bin/mountapi-probe','/Library/RDXNU-P0/mountapi-run')
   env=os.environ.copy();env['TART_HOME']=str(ABI/'out/vm');cases=[]
-  for extra in ([],):
-   command=[str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80','/Library/RDXNU-P0/mountapi-run',TARGET,*extra]
+  knob='kern.rdxnu_linux_mount_namespaces'
+  previous=int(rpc('/usr/sbin/sysctl','-n',knob))
+  try:
+   rpc('/usr/sbin/sysctl',knob+'=1')
+   command=[str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80','/Library/RDXNU-P0/mountapi-run',TARGET]
    r=subprocess.run(command,env=env,capture_output=True,timeout=45);cases.append(r)
-   (OUT/('vm'+suffix+'-case-'+str(len(cases))+'.log')).write_bytes(r.stdout+r.stderr)
-   if r.returncode:break
+   (OUT/('vm'+suffix+'-case-1.log')).write_bytes(r.stdout+r.stderr)
+  finally:
+   rpc('/usr/sbin/sysctl',f'{knob}={previous}')
   stdout=OUT/('vm'+suffix+'-stdout.log');stderr=OUT/('vm'+suffix+'-stderr.log')
   stdout.write_bytes(b''.join(r.stdout for r in cases));stderr.write_bytes(b''.join(r.stderr for r in cases))
   samples=[];started=time.monotonic()
   while True:
-   resources={key:int(rpc('/usr/sbin/sysctl','-n','kern.'+key)) for key in ('rdxnu_fscontexts_live','rdxnu_detached_mounts','rdxnu_mount_cleanup_pending')}
+   resources={key:int(rpc('/usr/sbin/sysctl','-n','kern.'+key)) for key in ('rdxnu_fscontexts_live','rdxnu_detached_mounts','rdxnu_mount_cleanup_pending','rdxnu_mount_namespaces_live')}
    samples.append(dict(elapsed_seconds=time.monotonic()-started,**resources))
    if not any(resources.values()) or time.monotonic()-started>6:break
    time.sleep(.1)

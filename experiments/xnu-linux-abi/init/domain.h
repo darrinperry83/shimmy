@@ -5,6 +5,13 @@
 #define RD_LINUX_HOSTNAME_SIZE 65
 #define RD_CLONE_NEWUTS 0x04000000ULL
 struct rd_utsns;
+struct rd_mntns {
+    os_refcnt_t refs;
+    void (*destroy)(struct rd_mntns *);
+};
+struct rd_mntns *rd_linux_mntns_hold(proc_t);
+void rd_linux_mntns_release(struct rd_mntns *);
+int rd_linux_mntns_replace(proc_t,struct rd_mntns *,struct rd_mntns *);
 struct rd_linux_domain {
     os_refcnt_t references;
     uint64_t identity;
