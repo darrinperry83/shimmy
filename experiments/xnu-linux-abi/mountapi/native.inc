@@ -467,6 +467,58 @@ rd_fs_stage_attachment(struct rd_fscontext *fs,struct rd_mntentry **slot,
 }
 
 static int
+rd_fs_publish_private(struct rd_fscontext *fs,struct rd_mntview *view,vnode_t covered)
+{
+    struct rd_shared_attach {
+        struct rd_shared_attach *next;
+        struct rd_mntview *view;
+        struct rd_mntentry *entry;
+    } *pending=NULL;
+    struct rd_mntentry *entry=NULL;
+    mount_t parent=vnode_mount(covered);
+    uint64_t group=rd_mntview_peer_group(view,parent);
+    uint64_t child_group=group?++rd_mntview_next_peer:0;
+    int error=0;
+    lck_mtx_lock(&rd_mntviews_lock);
+    if(group){
+        struct rd_mntview *peer;
+        LIST_FOREACH(peer,&rd_mntviews,registry){
+            if(peer==view||rd_mntview_peer_group(peer,parent)!=group)continue;
+            struct rd_shared_attach *item=kalloc_type(struct rd_shared_attach,Z_WAITOK|Z_ZERO);
+            if(!item){error=ENOMEM;break;}
+            item->view=peer;item->next=pending;pending=item;
+            error=rd_mntentry_add(&item->entry,fs->mp,fs->root,covered,fs);
+            if(error)break;
+            item->entry->restrictions=fs->initial_view_restrictions;
+            item->entry->peer_group=child_group;
+        }
+    }
+    if(!error)error=rd_fs_stage_attachment(fs,&entry,covered);
+    if(!error){
+        entry->peer_group=child_group;
+        lck_mtx_lock(&view->lock);
+        entry->next=view->entries;
+        view->entries=entry;
+        lck_mtx_unlock(&view->lock);
+        for(struct rd_shared_attach *item=pending;item;item=item->next){
+            lck_mtx_lock(&item->view->lock);
+            item->entry->next=item->view->entries;
+            item->view->entries=item->entry;
+            item->entry=NULL;
+            lck_mtx_unlock(&item->view->lock);
+        }
+    }
+    lck_mtx_unlock(&rd_mntviews_lock);
+    while(pending){
+        struct rd_shared_attach *item=pending;
+        pending=item->next;
+        if(item->entry)rd_mntentry_release(item->entry);
+        kfree_type(struct rd_shared_attach,item);
+    }
+    return error;
+}
+
+static int
 rd_fs_attach_private(struct rd_fscontext *fs,struct rd_mntview *view,
     struct nameidata *nd,vfs_context_t ctx)
 {
@@ -485,14 +537,7 @@ rd_fs_attach_private(struct rd_fscontext *fs,struct rd_mntview *view,
 #endif
     }
     if(error)return error;
-    struct rd_mntentry *entry=NULL;
-    error=rd_fs_stage_attachment(fs,&entry,covered);
-    if(!error){
-        lck_mtx_lock(&view->lock);
-        entry->next=view->entries;
-        view->entries=entry;
-        lck_mtx_unlock(&view->lock);
-    }
+    error=rd_fs_publish_private(fs,view,covered);
     if(directory){
         vnode_lock_spin(covered);
         CLR(covered->v_flag,VMOUNT);
@@ -590,14 +635,18 @@ rd_linux_bind_mount(proc_t p,user_addr_t from,user_addr_t to)
     NDINIT(&nd,LOOKUP,OP_MOUNT,FOLLOW|AUDITVNPATH1,UIO_USERSPACE64,from,ctx);
     error=namei(&nd);
     if(error)return error;
+    struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
+    bool shared_source=view&&rd_mntview_peer_group(view,vnode_mount(nd.ni_vp));
+    if(view)rd_linux_mntns_release(&view->base);
     struct rd_fscontext *fs=rd_fs_allocate(p);
-    if(!fs)error=ENOMEM;
+    if(shared_source)error=ENOTSUP;
+    else if(!fs)error=ENOMEM;
     else{
         fs->kind=RD_FS_BIND;
         error=rd_fs_create(p,fs,nd.ni_vp);
         if(!error)error=rd_fs_attach(fs,AT_FDCWD,to);
-        rd_fs_release(fs);
     }
+    if(fs)rd_fs_release(fs);
     vnode_put(nd.ni_vp);
     nameidone(&nd);
     return error;

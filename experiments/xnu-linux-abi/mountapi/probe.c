@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #define CHECK(e) do{if(!(e)){fprintf(stderr,"MOUNTAPI_CHECK line=%d errno=%d: %s\n",__LINE__,errno,#e);return 201;}}while(0)
@@ -273,6 +274,62 @@ static int move_to_root(void)
     dprintf(STDOUT_FILENO,"LINUX_MOUNT_MOVE_ROOT_PASS\n");
     return 0;
 }
+static int shared_group(const char *target)
+{
+    FILE *info=fopen("/proc/self/mountinfo","re");
+    if(!info)return -1;
+    char line[1024],needle[128];
+    snprintf(needle,sizeof(needle)," %s ",target);
+    int group=0;
+    while(fgets(line,sizeof(line),info)){
+        char *match=strstr(line,needle);
+        if(!match)continue;
+        char *peer=strstr(match+strlen(needle)," shared:");
+        if(peer)group=atoi(peer+8);
+    }
+    fclose(info);
+    return group;
+}
+static int shared_mount_tree(void)
+{
+    const char *root="/tmp/shared-tree",*one="/tmp/shared-tree/one",*two="/tmp/shared-tree/two";
+    CHECK(mkdir(root,0700)==0&&mount("tmpfs",root,"tmpfs",0,"size=1m")==0);
+    CHECK(mkdir(one,0700)==0&&mount("tmpfs",one,"tmpfs",0,"size=1m")==0);
+    CHECK(mkdir(two,0700)==0&&mkdir("/tmp/shared-tree/one/nested",0700)==0);
+    CHECK(mount(NULL,root,NULL,MS_SHARED|MS_REC,NULL)==0);
+    int root_group=shared_group(root),one_group=shared_group(one);
+    CHECK(root_group>0&&one_group>0&&root_group!=one_group);
+    int tx[2],rx[2];CHECK(pipe(tx)==0&&pipe(rx)==0);
+    pid_t child=fork();CHECK(child>=0);
+    if(!child){
+        close(tx[1]);close(rx[0]);
+        CHECK(unshare(CLONE_NEWNS)==0);
+        CHECK(shared_group(root)==root_group&&shared_group(one)==one_group);
+        CHECK(write(rx[1],"s",1)==1);
+        char token;
+        CHECK(read(tx[0],&token,1)==1&&token=='a');
+        CHECK(mountinfo_has(two)==1&&shared_group(two)>0);
+        CHECK(mount("tmpfs","/tmp/shared-tree/one/nested","tmpfs",0,"size=1m")==0);
+        CHECK(write(rx[1],"b",1)==1&&read(tx[0],&token,1)==1&&token=='c');
+        CHECK(mountinfo_has(two)==0);
+        CHECK(mount(NULL,root,NULL,MS_PRIVATE|MS_REC,NULL)==0&&shared_group(root)==0&&shared_group(one)==0);
+        CHECK(write(rx[1],"p",1)==1&&read(tx[0],&token,1)==1&&token=='d');
+        CHECK(mountinfo_has(two)==0);
+        _exit(0);
+    }
+    close(tx[0]);close(rx[1]);char token;
+    CHECK(read(rx[0],&token,1)==1&&token=='s');
+    CHECK(mount("tmpfs",two,"tmpfs",0,"size=1m")==0&&write(tx[1],"a",1)==1);
+    CHECK(read(rx[0],&token,1)==1&&token=='b');
+    CHECK(mountinfo_has("/tmp/shared-tree/one/nested")==1);
+    CHECK(umount2(two,MNT_DETACH)==0&&write(tx[1],"c",1)==1);
+    CHECK(read(rx[0],&token,1)==1&&token=='p');
+    CHECK(mount("tmpfs",two,"tmpfs",0,"size=1m")==0&&write(tx[1],"d",1)==1);
+    int status;CHECK(waitpid(child,&status,0)==child&&status==0);
+    CHECK(close(tx[1])==0&&close(rx[0])==0&&umount2(root,MNT_DETACH)==0);
+    dprintf(STDOUT_FILENO,"LINUX_MOUNT_SHARED_PEERS_PASS\n");
+    return 0;
+}
 static int mount_view_child(int ready,int resume,int observe)
 {
     CHECK(unshare(CLONE_NEWNS)==0);
@@ -289,6 +346,7 @@ static int mount_view_child(int ready,int resume,int observe)
     CHECK(moved_mount_tree()==0);
     CHECK(readonly_mount_tree()==0);
     CHECK(move_to_root()==0);
+    CHECK(shared_mount_tree()==0);
     int fd=open("/tmp/view-private/secret",O_CREAT|O_RDWR,0600);
     CHECK(fd>=0&&write(fd,"private",7)==7);
     CHECK(mkdir("/tmp/view-private/kid",0700)==0);

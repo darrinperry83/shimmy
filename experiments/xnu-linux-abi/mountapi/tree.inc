@@ -92,7 +92,11 @@ rd_linux_bind_tree(proc_t p, user_addr_t from, user_addr_t to)
     error = namei(&dst);
     if (!error) {
         vnode_t covered = dst.ni_vp;
-        error = prepare_coveredvp(covered, ctx, &dst.ni_cnd, "rdbindfs", 0);
+        if (rd_mntview_peer_group(view, vnode_mount(covered)) ||
+            rd_mntview_peer_group(view, vnode_mount(src.ni_vp)))
+            error = ENOTSUP;
+        else
+            error = prepare_coveredvp(covered, ctx, &dst.ni_cnd, "rdbindfs", 0);
         if (!error) {
             error = rd_bind_stage_one(p, &staged, src.ni_vp, covered);
             vnode_lock_spin(covered);
@@ -131,6 +135,10 @@ rd_linux_bind_tree(proc_t p, user_addr_t from, user_addr_t to)
         for (struct rd_mntentry *entry = view->entries; entry && !error; entry = entry->next) {
             if (vnode_mount(entry->covered) != vnode_mount(source))
                 continue;
+            if (entry->peer_group) {
+                error = ENOTSUP;
+                break;
+            }
             error = rd_bind_stage_child(p, tail, entry, alias, source,
                 paths, prefix, path, ctx);
             if (*tail)

@@ -173,8 +173,10 @@ rd_bind_sync(mount_t mp, int waitfor, vfs_context_t ctx)
     return error;
 }
 
+static int rd_mntview_propagation(proc_t,vnode_t,uint64_t,bool);
+
 int
-rd_linux_bind_private(proc_t p, user_addr_t path)
+rd_linux_bind_propagation(proc_t p, user_addr_t path,uint64_t mode,bool recursive)
 {
     int error = rd_linux_mount_authorize(p);
     if (error)
@@ -192,12 +194,11 @@ rd_linux_bind_private(proc_t p, user_addr_t path)
         bool view_root=root==p->p_fd.fd_rdir&&vnode_isvroot(root);
         proc_dirs_unlock_shared(p);
         if(!view_root&&(!vnode_isvroot(root)||!rd_linux_mntview_contains(p,mp)))error=EINVAL;
+        if(!error)error=rd_mntview_propagation(p,root,mode,recursive);
     }else if (rd_mount_owner(mp) != rd_linux_domain_id(p))
         error = EPERM;
     else if (!vnode_isvroot(root) || strcmp(mp->mnt_vfsstat.f_fstypename, "rdbindfs"))
         error = ENOTSUP;
-    /* Mounts in a view have no peer groups or masters. Both MS_PRIVATE and
-     * MS_SLAVE leave such a subtree private, including a recursive request. */
     nameidone(&nd);
     vnode_put(root);
     return error;

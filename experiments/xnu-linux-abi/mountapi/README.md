@@ -110,9 +110,13 @@ mappings and read-only shared mappings. Remount restrictions limit both the
 requested protection and later `mprotect` calls. Writable shared mappings
 through binds still need write-mapping accounting for the attachment lifetime.
 
-`MS_PRIVATE` and `MS_SLAVE` accept private view mountpoints and the view root,
-including `MS_REC`. The view has no peer groups or propagation master, so a
-slave conversion leaves the mounts private, as on Linux for that topology.
+`MS_SHARED` assigns peer groups to private attachments, including descendants
+selected by `MS_REC`. Namespace snapshots join the same groups. A new mount or
+lazy unmount beneath a shared parent propagates to its peer attachments in
+other views. `MS_PRIVATE` disconnects the selected attachments. `MS_SLAVE`
+on a private mount leaves it private. Bind and move operations that would
+create additional peer attachments at different vnodes, and one-way
+propagation from a master mount, remain pending.
 
 Native vnodes retain the shared filesystem data. Lazy unmount removes the
 attachment in the current view while open descriptors and other views keep
@@ -120,7 +124,7 @@ their references. Native mounts inherited from the outer system remain
 available. Inherited Linux attachments currently share their native mount
 attributes and pin their roots, which can keep a parent mount busy. Mount
 namespace creation through clone or combined namespace flags, setns,
-per-view remount flags, propagation groups, and pivot_root remain pending.
+additional per-view remount flags, and pivot_root remain pending.
 
 The service-login extension implements `umount2(MNT_DETACH)` for an owned leaf
 tmpfs or tmpfs clone, including the no-follow flag. It disconnects native publication and

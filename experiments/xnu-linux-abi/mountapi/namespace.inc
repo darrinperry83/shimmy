@@ -11,17 +11,24 @@ struct rd_mntentry {
     vnode_t root,covered;
     struct rd_fscontext *owner;
     uint32_t restrictions;
+    uint64_t peer_group;
 };
 struct rd_mntview {
     struct rd_mntns base;
     lck_mtx_t lock;
     struct rd_mntentry *entries;
     uint64_t move_generation;
+    LIST_ENTRY(rd_mntview) registry;
 };
 int rd_build_path_in_mount_view(vnode_t,char *,int,int *,vfs_context_t,
     const void *,vnode_t);
 static uint64_t rd_mntviews_live;
 static int rd_mntviews_enabled;
+/* Mount commands serialize mutations. The registry lock pins the view
+ * storage during fanout, including a view whose last owner is exiting. */
+static LCK_MTX_DECLARE(rd_mntviews_lock,&rd_mount_group);
+static LIST_HEAD(,rd_mntview) rd_mntviews=LIST_HEAD_INITIALIZER(rd_mntviews);
+static uint64_t rd_mntview_next_peer;
 SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_mount_namespaces_live,CTLFLAG_RD,
     &rd_mntviews_live,"Live private Linux mount views");
 SYSCTL_INT(_kern,OID_AUTO,rdxnu_linux_mount_namespaces,CTLFLAG_RW,
@@ -39,6 +46,9 @@ static void
 rd_mntview_destroy(struct rd_mntns *base)
 {
     struct rd_mntview *view=(struct rd_mntview *)base;
+    lck_mtx_lock(&rd_mntviews_lock);
+    LIST_REMOVE(view,registry);
+    lck_mtx_unlock(&rd_mntviews_lock);
     while(view->entries){
         struct rd_mntentry *entry=view->entries;
         view->entries=entry->next;
@@ -109,6 +119,9 @@ rd_linux_unshare_mounts(proc_t p)
     fresh->base.destroy=rd_mntview_destroy;
     lck_mtx_init(&fresh->lock,&rd_mount_group,LCK_ATTR_NULL);
     os_atomic_inc(&rd_mntviews_live,relaxed);
+    lck_mtx_lock(&rd_mntviews_lock);
+    LIST_INSERT_HEAD(&rd_mntviews,fresh,registry);
+    lck_mtx_unlock(&rd_mntviews_lock);
     struct rd_mntview *old=(struct rd_mntview *)rd_linux_mntns_hold(p);
     rd_linux_mount_command_begin();
     if(old){
@@ -118,7 +131,10 @@ rd_linux_unshare_mounts(proc_t p)
         fresh->move_generation=old->move_generation;
         for(struct rd_mntentry *entry=old->entries;entry&&!error;entry=entry->next){
             error=rd_mntentry_add(&reverse,entry->mount,entry->root,entry->covered,entry->owner);
-            if(!error)reverse->restrictions=entry->restrictions;
+            if(!error){
+                reverse->restrictions=entry->restrictions;
+                reverse->peer_group=entry->peer_group;
+            }
         }
         while(reverse){
             struct rd_mntentry *entry=reverse;reverse=entry->next;
@@ -141,6 +157,14 @@ rd_mntview_path_restrictions(const void *snapshot,mount_t mount)
 {
     for(const struct rd_mntentry *entry=snapshot;entry;entry=entry->next)
         if(entry->mount==mount)return entry->restrictions;
+    return 0;
+}
+
+uint64_t
+rd_mntview_path_peer_group(const void *snapshot,mount_t mount)
+{
+    for(const struct rd_mntentry *entry=snapshot;entry;entry=entry->next)
+        if(entry->mount==mount)return entry->peer_group;
     return 0;
 }
 
@@ -184,7 +208,10 @@ rd_mntview_copy_locked(struct rd_mntview *view,struct rd_mntentry **copy)
     int error=0;
     for(struct rd_mntentry *entry=view->entries;entry&&!error;entry=entry->next){
         error=rd_mntentry_add(copy,entry->mount,entry->root,entry->covered,entry->owner);
-        if(!error)(*copy)->restrictions=entry->restrictions;
+        if(!error){
+            (*copy)->restrictions=entry->restrictions;
+            (*copy)->peer_group=entry->peer_group;
+        }
     }
     return error;
 }
@@ -274,6 +301,53 @@ rd_mntview_entry(struct rd_mntview *view,mount_t mount)
     return NULL;
 }
 
+static uint64_t
+rd_mntview_peer_group(struct rd_mntview *view,mount_t mount)
+{
+    struct rd_mntentry *entry=rd_mntview_entry(view,mount);
+    return entry?entry->peer_group:0;
+}
+
+static bool
+rd_mntview_under(struct rd_mntview *view,struct rd_mntentry *entry,mount_t mount,bool recursive)
+{
+    for(;entry;entry=rd_mntview_entry(view,vnode_mount(entry->covered))){
+        if(entry->mount==mount)return true;
+        if(!recursive)return false;
+        if(vnode_mount(entry->covered)==mount)return true;
+    }
+    return false;
+}
+
+enum {RD_MOUNT_PRIVATE=1<<18,RD_MOUNT_SLAVE=1<<19,RD_MOUNT_SHARED=1<<20};
+
+static int
+rd_mntview_propagation(proc_t p,vnode_t root,uint64_t mode,bool recursive)
+{
+    struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
+    if(!view)return ENOTSUP;
+    mount_t mount=vnode_mount(root);
+    struct rd_mntentry *target=rd_mntview_entry(view,mount);
+    int error=0;
+    if(!target&&mode==RD_MOUNT_SHARED)error=ENOTSUP;
+    lck_mtx_lock(&view->lock);
+    if(mode==RD_MOUNT_SLAVE){
+        /* One-way propagation requires a master relationship. */
+        for(struct rd_mntentry *entry=view->entries;entry&&!error;entry=entry->next)
+            if(entry->peer_group&&rd_mntview_under(view,entry,mount,recursive))error=ENOTSUP;
+    }
+    if(!error){
+        for(struct rd_mntentry *entry=view->entries;entry;entry=entry->next){
+            if(!rd_mntview_under(view,entry,mount,recursive))continue;
+            if(mode==RD_MOUNT_PRIVATE)entry->peer_group=0;
+            else if(mode==RD_MOUNT_SHARED&&!entry->peer_group)entry->peer_group=++rd_mntview_next_peer;
+        }
+    }
+    lck_mtx_unlock(&view->lock);
+    rd_linux_mntns_release(&view->base);
+    return error;
+}
+
 int
 rd_linux_move_mount_path(proc_t p,user_addr_t from,user_addr_t to)
 {
@@ -307,6 +381,8 @@ rd_linux_move_mount_path(proc_t p,user_addr_t from,user_addr_t to)
             lck_mtx_lock(&view->lock);
             struct rd_mntentry *entry=rd_mntview_entry(view,moving);
             if(!entry||entry->root!=source.ni_vp)error=EINVAL;
+            else if(rd_mntview_peer_group(view,vnode_mount(entry->covered)))error=EINVAL;
+            else if(rd_mntview_peer_group(view,vnode_mount(covered)))error=ENOTSUP;
             for(mount_t parent=vnode_mount(covered);parent&&!error;){
                 if(parent==moving){error=ELOOP;break;}
                 struct rd_mntentry *link=rd_mntview_entry(view,parent);
@@ -371,11 +447,9 @@ rd_linux_mount_is_owned(mount_t mp)
 {
     return rd_mount_owner(mp)!=0;
 }
-static int
-rd_mntview_detach(proc_t p,mount_t mp)
+static struct rd_mntentry *
+rd_mntview_extract(struct rd_mntview *view,mount_t mp)
 {
-    struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
-    if(!view)return EINVAL;
     struct rd_mntentry *removed=NULL;
     lck_mtx_lock(&view->lock);
     for(struct rd_mntentry **slot=&view->entries;*slot;slot=&(*slot)->next){
@@ -401,6 +475,36 @@ rd_mntview_detach(proc_t p,mount_t mp)
         }
     }
     lck_mtx_unlock(&view->lock);
+    return removed;
+}
+
+static int
+rd_mntview_detach(proc_t p,mount_t mp)
+{
+    struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
+    if(!view)return EINVAL;
+    struct rd_mntentry *entry=rd_mntview_entry(view,mp);
+    vnode_t covered=entry?entry->covered:NULLVP;
+    mount_t parent=covered?vnode_mount(covered):NULL;
+    uint64_t group=parent?rd_mntview_peer_group(view,parent):0;
+    struct rd_mntentry *removed=rd_mntview_extract(view,mp);
+    if(removed&&group){
+        lck_mtx_lock(&rd_mntviews_lock);
+        struct rd_mntview *peer;
+        LIST_FOREACH(peer,&rd_mntviews,registry){
+            if(peer==view||rd_mntview_peer_group(peer,parent)!=group)continue;
+            struct rd_mntentry *other=rd_mntview_entry(peer,mp);
+            if(!other||other->covered!=covered)continue;
+            struct rd_mntentry *branch=rd_mntview_extract(peer,mp);
+            if(branch){
+                struct rd_mntentry *last=branch;
+                while(last->next)last=last->next;
+                last->next=removed;
+                removed=branch;
+            }
+        }
+        lck_mtx_unlock(&rd_mntviews_lock);
+    }
     rd_linux_mntns_release(&view->base);
     if(!removed)return EINVAL;
     while(removed){
@@ -416,7 +520,6 @@ rd_mntview_report(struct rd_mntns *base,struct rd_mount_report *report)
 {
     struct rd_mntview *view=(struct rd_mntview *)base;
     mount_t root=report->target->p_fd.fd_rdir?vnode_mount(report->target->p_fd.fd_rdir):NULL;
-    if(root&&rd_mount_report_one(root,report)==VFS_RETURNED_DONE)return 0;
     /* Keep an independent copy during path construction and copyout. */
     struct rd_mntentry *entries=NULL;
     int error=0;
@@ -425,6 +528,7 @@ rd_mntview_report(struct rd_mntns *base,struct rd_mount_report *report)
     lck_mtx_unlock(&view->lock);
     bool done=error!=0;
     report->entries=entries;
+    if(!done&&root)done=rd_mount_report_one(root,report)==VFS_RETURNED_DONE;
     for(struct rd_mntentry *entry=entries;entry&&!done;entry=entry->next)
         if(entry->mount!=root)done=rd_mount_report_one(entry->mount,report)==VFS_RETURNED_DONE;
     report->entries=NULL;

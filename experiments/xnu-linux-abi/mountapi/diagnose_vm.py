@@ -12,11 +12,17 @@ OUT=ABI/'out/mountapi'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def main():
  suffix=''
- markers=(b'LINUX_MOUNTAPI_PASS\n',b'LINUX_BIND_SUBTREE_PASS\n',b'LINUX_PRIVATE_MOUNT_VIEW_PASS\n',b'LINUX_MOUNT_MOVE_ROOT_PASS\n',b'LINUX_BIND_FILE_MMAP_PASS\n',b'NATIVE_PRIVATE_MOUNT_HIDDEN_PASS\n')
+ markers=(b'LINUX_MOUNTAPI_PASS\n',b'LINUX_BIND_SUBTREE_PASS\n',b'LINUX_PRIVATE_MOUNT_VIEW_PASS\n',b'LINUX_MOUNT_MOVE_ROOT_PASS\n',b'LINUX_BIND_FILE_MMAP_PASS\n',b'LINUX_MOUNT_SHARED_PEERS_PASS\n',b'NATIVE_PRIVATE_MOUNT_HIDDEN_PASS\n')
  uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
- candidates=[p.parent for p in (ABI/'out/vmapple').glob('*mounts/collection-result.json') if json.loads(p.read_text())['kernel_uuid']==uuid]
- if len(candidates)!=1:raise ValueError('live UUID must match exactly one current build')
- source=audit(candidates[0]);fixture=json.loads((OUT/'verification.json').read_text())
+ vm_out=ABI/'out/vmapple'
+ candidate=vm_out/'staged'/uuid.lower()
+ if not candidate.exists():
+  candidates=[p.parent for p in vm_out.glob('*mounts/collection-result.json') if json.loads(p.read_text())['kernel_uuid']==uuid]
+  if len(candidates)!=1:raise ValueError('live UUID must match a staged or current build')
+  candidate=candidates[0]
+ source=audit(candidate)
+ if source['kernel_uuid']!=uuid:raise ValueError('source audit UUID does not match live kernel')
+ fixture=json.loads((OUT/'verification.json').read_text())
  if not fixture['linux_reference_pass']:raise ValueError('Linux reference missing')
  for name,key in [('probe.c','probe_source_sha256'),('run.c','supervisor_source_sha256')]:
   if digest(ABI/'mountapi'/name)!=fixture.get(key):raise ValueError('fixture source changed: '+name)

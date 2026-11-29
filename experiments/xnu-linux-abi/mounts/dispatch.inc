@@ -6,7 +6,7 @@ int rd_linux_terminal_ioctl(struct proc *,int,uint32_t,user_addr_t);
 void rd_linux_mount_error(struct proc *,uint64_t,int64_t,uint64_t);
 int rd_linux_getdents(struct proc *,int,user_addr_t,size_t,user_ssize_t *);
 int rd_linux_mount_authorize(struct proc *);
-int rd_linux_bind_private(proc_t,user_addr_t);
+int rd_linux_bind_propagation(proc_t,user_addr_t,uint64_t,bool);
 int rd_linux_bind_tree(proc_t,user_addr_t,user_addr_t);
 int rd_linux_move_mount_path(proc_t,user_addr_t,user_addr_t);
 int rd_linux_bind_mount(proc_t,user_addr_t,user_addr_t);
@@ -113,8 +113,8 @@ static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *s
         if((propagation&(propagation-1))||(flags&~(propagation|recursive)))return -22;
         bool private_view=rd_linux_has_mount_view(p);
         if((propagation!=make_private||flags&recursive)&&
-            !(private_view&&(propagation==make_private||propagation==make_slave)))return -95;
-        e=rd_linux_bind_private(p,a1);return e?-rd_linux_errno(e):0;
+            !(private_view&&(propagation==make_private||propagation==make_slave||propagation==make_shared)))return -95;
+        e=rd_linux_bind_propagation(p,a1,propagation,(flags&recursive)!=0);return e?-rd_linux_errno(e):0;
     }
     if(flags&32){e=rd_linux_remount(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}
     if(flags&4096){

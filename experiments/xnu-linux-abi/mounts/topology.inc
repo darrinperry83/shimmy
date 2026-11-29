@@ -81,6 +81,7 @@ int rd_build_path_in_mount_view(vnode_t,char *,int,int *,vfs_context_t,const voi
 int rd_linux_mount_build_path(proc_t,vnode_t,char *,int,int *,vfs_context_t,vnode_t);
 vnode_t rd_mntview_path_parent(const void *,mount_t);
 uint32_t rd_mntview_path_restrictions(const void *,mount_t);
+uint64_t rd_mntview_path_peer_group(const void *,mount_t);
 static int rd_mntview_report(struct rd_mntns *,struct rd_mount_report *);
 static int rd_mount_escape(const char *source,char *out,size_t capacity)
 {
@@ -139,8 +140,11 @@ static int rd_mount_report_one(mount_t mp,void *argument)
     dev_t device=bind?rd_bind_device(mp):mp->mnt_vfsstat.f_fsid.val[0];
     bool super_readonly=vfs_isrdonly(bind?rd_bind_storage_mount(mp):mp);
     int bytes;
-    if(r->info)bytes=snprintf(r->line,MAXPATHLEN*8+512,"%llu %llu %u:%u %s %s %s - %s %s %s\n",
-        id,parent,(unsigned)major(device),(unsigned)minor(device),source_root,r->escaped,options,type,type,super_readonly?"ro":"rw");
+    char propagation[40]={};
+    uint64_t group=rd_mntview_path_peer_group(r->entries,mp);
+    if(group)snprintf(propagation,sizeof(propagation)," shared:%llu",group);
+    if(r->info)bytes=snprintf(r->line,MAXPATHLEN*8+512,"%llu %llu %u:%u %s %s %s%s - %s %s %s\n",
+        id,parent,(unsigned)major(device),(unsigned)minor(device),source_root,r->escaped,options,propagation,type,type,super_readonly?"ro":"rw");
     else bytes=snprintf(r->line,MAXPATHLEN*8+512,"%s %s %s %s 0 0\n",type,r->escaped,type,options);
     if(bytes<0||bytes>=MAXPATHLEN*8+512){r->error=EOVERFLOW;goto done;}
     if(r->skip>=bytes){r->skip-=bytes;goto done;}
