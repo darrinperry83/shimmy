@@ -1,5 +1,12 @@
 /* Intercept only owned-domain identity operations; native Darwin and earlier
  * unbound Linux regression processes keep their existing native identities. */
+bool rd_linux_uts_clone_requested(proc_t p)
+{
+    if(p!=current_proc()||!current_uthread()->rd_linux_enabled)return false;
+    arm_saved_state_t *state=get_user_regs(current_thread());
+    return get_saved_state_reg(state,8)==220&&(get_saved_state_reg(state,0)&RD_CLONE_NEWUTS);
+}
+
 static bool rd_linux_pid_dispatch(struct proc *p,arm_saved_state_t *state,uint64_t nr,int64_t *value)
 {
     uint64_t a0=get_saved_state_reg(state,0),a1=get_saved_state_reg(state,1);
@@ -9,7 +16,11 @@ static bool rd_linux_pid_dispatch(struct proc *p,arm_saved_state_t *state,uint64
     if(nr==173){*value=rd_linux_pid_parent(p);return true;}
     if(nr==96){rd_linux_machine_set_clear_tid(current_thread(),a0);*value=rd_linux_pid_public(p,proc_getpid(p));return true;}
     if(nr==220){
-        if(!rd_linux_fork_flags(a0,a1)){*value=(a0&0x20000)?-22:-95;return true;}
+        bool new_uts=(a0&RD_CLONE_NEWUTS)!=0;
+        if(!rd_linux_fork_flags(a0&~RD_CLONE_NEWUTS,a1)||(new_uts&&(a0&0x100))){
+            *value=(a0&0x20000)?-22:-95;return true;
+        }
+        if(new_uts&&(error=rd_linux_uts_authorize(p))){*value=-rd_linux_errno(error);return true;}
         if(rd_linux_domain_closing(p)){*value=-3;return true;}
         error=rd_pidns_fork_error(p);
         if(error){*value=-rd_linux_errno(error);return true;}

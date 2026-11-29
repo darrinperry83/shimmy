@@ -108,6 +108,8 @@ rd_linux_unshare(proc_t p, uint64_t flags)
     const uint64_t newpid = 0x20000000;
     if (!flags)
         return 0;
+    if (flags == RD_CLONE_NEWUTS)
+        return rd_linux_uts_unshare(p);
     if (flags != newpid)
         return ENOTSUP;
     if (suser(kauth_cred_get(), NULL))

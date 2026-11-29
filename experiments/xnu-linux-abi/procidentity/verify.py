@@ -16,7 +16,7 @@ def main():
  run(['ld.lld','-m','aarch64elf','-z','max-page-size=16384','--build-id=none','-static','-e','_start',OUT/'probe.o','-o',OUT/'probe'])
  run(['xcrun','clang','-O2','-Wall','-Wextra','-Werror',ABI/'cgroup/run.c','-o',OUT/'run'])
  log=run(['docker','run','--rm','--privileged','--network','none','-v',f'{ABI}:/work:ro',IMAGE,'sh','-c','cc -O2 -Wall -Wextra -Werror /work/cgroup/run.c -o /tmp/proc-run && unshare --uts /tmp/proc-run /work/out/procidentity/probe'])
- if any(log.count(marker+'\n')!=1 for marker in ('LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS','LINUX_PROC_HOSTNAME_PASS','LINUX_PROC_CAPABILITY_STATUS_PASS')):raise ValueError(log)
+ if any(log.count(marker+'\n')!=1 for marker in ('LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS','LINUX_PROC_HOSTNAME_PASS','LINUX_PROC_CAPABILITY_STATUS_PASS','LINUX_UTS_NAMESPACE_PASS')):raise ValueError(log)
  (OUT/'linux-reference.log').write_text(log)
  report=dict(linux_reference_pass=True,linux_image=IMAGE,linux_reference_kernel=run(['docker','run','--rm','--network','none',IMAGE,'uname','-r']).strip(),linux_elf_sha256=digest(OUT/'probe'),native_supervisor_sha256=digest(OUT/'run'),probe_source_sha256=digest(ABI/'procidentity/probe.c'),supervisor_source_sha256=digest(ABI/'cgroup/run.c'),reference_log_sha256=digest(OUT/'linux-reference.log'),native_runtime_pass=False)
  (OUT/'verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(log)

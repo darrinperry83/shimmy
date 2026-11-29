@@ -8,7 +8,7 @@ static long sc(U n,U a,U b,U c,U d,U e,U f){
 #define CHECK(e) do{if(!(e)){static const char text[]="PROC_IDENTITY_CHECK " #e "\n";S(64,2,text,sizeof(text)-1,0,0,0);return 204;}}while(0)
 static int equal(const char *a,const char *b,unsigned n){for(unsigned i=0;i<n;i++)if(a[i]!=b[i])return 0;return 1;}
 static const char hostname_path[] = "/proc/sys/kernel/hostname";
-static struct { char system[65], node[65], other[260]; } uts;
+static struct { char system[65], node[65], release[65], version[65], machine[65], domain[65]; } uts;
 
 static int check_capability_status(void)
 {
@@ -133,11 +133,98 @@ static int inspect(const char expected[37]){
  }
  CHECK(found==3&&S(57,fd,0,0,0,0,0)==0);return 0;
 }
+static const char uts_path[]="/proc/self/ns/uts";
+static const char uts_domain_path[]="/proc/sys/kernel/domainname";
+static const char base_domain[]="rdxnu-test-domain";
+static const char private_node[]="rdxnu-private-host";
+static const char private_domain[]="rdxnu-private-domain";
+static const char grandchild_node[]="rdxnu-inherited-host";
+static const U newuts=0x04000000;
+static U namespace_ino(long fd)
+{
+ union { U words[32]; char buffer[256]; } result;
+ if(S(291,fd,"",0x1000,0x100,result.buffer,0))return 0;
+ return result.words[4];
+}
+static int child_passed(long pid)
+{
+ int status=-1;
+ return S(260,pid,&status,0,0,0,0)==pid&&status==0;
+}
+static void exit_probe(int result)
+{
+ S(94,result,0,0,0,0,0);
+ for(;;){}
+}
+static int expect_uts(const char *node,const char *domain,unsigned domain_size)
+{
+ CHECK(S(160,&uts,0,0,0,0,0)==0);
+ unsigned length=0;
+ while(node[length])length++;
+ CHECK(equal(uts.node,node,length+1)&&equal(uts.domain,domain,domain_size));
+ long host=S(56,-100,hostname_path,0,0,0,0);
+ CHECK(host>=0&&check_hostname(host)==0&&S(57,host,0,0,0,0,0)==0);
+ long fd=S(56,-100,uts_domain_path,0,0,0,0);
+ char value[66];
+ CHECK(fd>=0&&S(63,fd,value,sizeof(value),0,0,0)==domain_size);
+ CHECK(equal(value,domain,domain_size-1)&&value[domain_size-1]=='\n');
+ CHECK(S(57,fd,0,0,0,0,0)==0);
+ return 0;
+}
+static int child_uts(long basefd,U base_ino,const char *base_node,int via_clone)
+{
+ CHECK(expect_uts(base_node,base_domain,sizeof(base_domain))==0);
+ if(!via_clone)CHECK(S(97,newuts,0,0,0,0,0)==0);
+ long privatefd=S(56,-100,uts_path,0x80000,0,0,0);
+ CHECK(privatefd>=0);
+ U private_ino=namespace_ino(privatefd);
+ CHECK(private_ino&&private_ino!=base_ino&&namespace_ino(basefd)==base_ino);
+ CHECK(S(161,private_node,sizeof(private_node)-1,0,0,0,0)==0);
+ CHECK(S(162,private_domain,sizeof(private_domain)-1,0,0,0,0)==0);
+ CHECK(expect_uts(private_node,private_domain,sizeof(private_domain))==0);
+ long child=S(220,17,0,0,0,0,0);
+ CHECK(child>=0);
+ if(!child){
+  long fd=S(56,-100,uts_path,0x80000,0,0,0);
+  int same=fd>=0&&namespace_ino(fd)==private_ino;
+  exit_probe(same&&S(161,grandchild_node,sizeof(grandchild_node)-1,0,0,0,0)==0?0:1);
+ }
+ CHECK(child_passed(child));
+ CHECK(expect_uts(grandchild_node,private_domain,sizeof(private_domain))==0);
+ CHECK(S(268,basefd,0,0,0,0,0)==0&&expect_uts(base_node,base_domain,sizeof(base_domain))==0);
+ /* Only the open FD pins the old namespace here. Join it again by handle. */
+ CHECK(S(268,privatefd,newuts,0,0,0,0)==0);
+ CHECK(expect_uts(grandchild_node,private_domain,sizeof(private_domain))==0);
+ CHECK(S(57,privatefd,0,0,0,0,0)==0);
+ return 0;
+}
+static int inspect_uts_namespaces(void)
+{
+ CHECK(S(160,&uts,0,0,0,0,0)==0);
+ char base_node[65];for(unsigned i=0;i<sizeof(base_node);i++)base_node[i]=uts.node[i];
+ CHECK(S(162,base_domain,sizeof(base_domain)-1,0,0,0,0)==0);
+ long basefd=S(56,-100,uts_path,0x80000,0,0,0);
+ CHECK(basefd>=0);
+ U base_ino=namespace_ino(basefd);
+ CHECK(base_ino&&S(268,basefd,0x20000000,0,0,0,0)==-22);
+ int pipe[2];
+ CHECK(S(59,pipe,0,0,0,0,0)==0&&S(268,pipe[0],newuts,0,0,0,0)==-22);
+ CHECK(S(57,pipe[0],0,0,0,0,0)==0&&S(57,pipe[1],0,0,0,0,0)==0);
+ for(int via_clone=0;via_clone<=1;via_clone++){
+  long child=S(220,(via_clone?newuts:0)|17,0,0,0,0,0);
+  CHECK(child>=0);
+  if(!child)exit_probe(child_uts(basefd,base_ino,base_node,via_clone));
+  CHECK(child_passed(child)&&expect_uts(base_node,base_domain,sizeof(base_domain))==0);
+ }
+ CHECK(S(57,basefd,0,0,0,0,0)==0);
+ return 0;
+}
 static int probe(void){
  CHECK(S(53,-100,"/",0755,0,0,0)==0);
  CHECK(S(40,"proc","/proc","proc",0,0,0)==0);
  CHECK(check_capability_status()==0);
  CHECK(inspect_hostname()==0);
+ CHECK(inspect_uts_namespaces()==0);
  char boot[37],again[37];CHECK(read_id("/proc/sys/kernel/random/boot_id",boot)==0&&inspect(boot)==0);
  CHECK(S(64,1,"PROC_BOOT_ID=",13,0,0,0)==13&&S(64,1,boot,37,0,0,0)==37);
  CHECK(S(39,"/proc",0,0,0,0,0)==0&&S(40,"proc","/proc","proc",0,0,0)==0);
@@ -151,9 +238,12 @@ static int probe(void){
   long fd=S(56,-100,hostname_path,0,0,0,0);
   CHECK(fd>=0&&check_hostname(fd)==0&&S(57,fd,0,0,0,0,0)==0);
   CHECK(S(161,"blocked",7,0,0,0,0)==-1);
+  CHECK(S(97,newuts,0,0,0,0,0)==-1&&S(220,newuts|17,0,0,0,0,0)==-1);
+  fd=S(56,-100,uts_path,0,0,0,0);
+  CHECK(fd>=0&&S(268,fd,newuts,0,0,0,0)==-1&&S(57,fd,0,0,0,0,0)==0);
   int result=inspect(boot);S(94,result,0,0,0,0,0);for(;;){}
  }
  int status=-1;CHECK(S(260,child,&status,0,0,0,0)==child&&status==0);
  CHECK(S(39,"/proc",0,0,0,0,0)==0);return 0;
 }
-void _start(void){int result=probe();if(!result){static const char pass[]="LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS\nLINUX_PROC_HOSTNAME_PASS\nLINUX_PROC_CAPABILITY_STATUS_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}S(94,result,0,0,0,0,0);for(;;){}}
+void _start(void){int result=probe();if(!result){static const char pass[]="LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS\nLINUX_PROC_HOSTNAME_PASS\nLINUX_PROC_CAPABILITY_STATUS_PASS\nLINUX_UTS_NAMESPACE_PASS\n";S(64,1,pass,sizeof(pass)-1,0,0,0);}exit_probe(result);}

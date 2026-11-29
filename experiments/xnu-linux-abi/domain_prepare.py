@@ -20,7 +20,9 @@ def overlay(root,edits):
     text=replace_once(text,'extern char hostname[];extern lck_mtx_t hostname_lock;extern char version[];',
                       'extern char version[];')
     text=replace_once(text,'    lck_mtx_lock(&hostname_lock);strlcpy(info.node,hostname,sizeof(info.node));lck_mtx_unlock(&hostname_lock);',
-                      '    struct rd_linux_domain *domain=rd_linux_domain_hold(p);\n    rd_linux_domain_hostname(domain,info.node);\n    rd_linux_domain_release(domain);')
+                      '    rd_linux_uts_names(p,NULL,info.node,info.domain);')
+    text=replace_once(text,'strlcpy(info.machine,"aarch64",sizeof(info.machine));strlcpy(info.domain,"(none)",sizeof(info.domain));',
+                      'strlcpy(info.machine,"aarch64",sizeof(info.machine));')
     text=replace_once(text,'rd_linux_uname(a0)','rd_linux_uname(p,a0)')
     text=replace_once(text,'    if(nr==220){',
                       '    if(nr==220){\n        if(rd_linux_domain_closing(p))return -3;')
@@ -53,7 +55,7 @@ def overlay(root,edits):
 
     path=root/'bsd/kern/kern_fork.c';before,data=edits[path];text=data.decode()
     text=replace_once(text,'bad:\n\treturn child_proc;',
-                      'bad:\n\tif(child_proc&&!in_exec&&rd_linux_domain_inherit(parent_proc,child_proc)){forkproc_free(child_proc);child_proc=NULL;}\n\treturn child_proc;')
+                      'bad:\n\tif(child_proc&&!in_exec&&rd_linux_domain_inherit(parent_proc,child_proc,in_fork&&rd_linux_uts_clone_requested(parent_proc))){forkproc_free(child_proc);child_proc=NULL;}\n\treturn child_proc;')
     text=replace_once(text,'\trd_linux_state_free(p);\n\tzfree(proc_stats_zone, p->p_stats);',
                       '\trd_linux_domain_forget(p);\n\trd_linux_state_free(p);\n\tzfree(proc_stats_zone, p->p_stats);')
     edits[path]=(before,text.encode())

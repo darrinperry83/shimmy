@@ -20,6 +20,7 @@ struct rd_linux_domain_binding {
     uint64_t cgroup;
     bool alive;
     struct rd_pidns *pid_ns, *pid_children;
+    struct rd_utsns *uts;
     struct rd_cg_cpu_time cpu_baseline,cpu_observed;
 };
 static LIST_HEAD(rd_linux_domain_bucket,rd_linux_domain_binding) rd_linux_domain_bindings[128];
@@ -30,9 +31,108 @@ static LIST_HEAD(,rd_linux_domain) rd_linux_network_owners =
 
 #include "rdxnu_linux_pidns.inc"
 
-static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,struct proc *parent)
+struct rd_utsns {
+    os_refcnt_t refs;
+    uint64_t ino;
+    char node[RD_LINUX_HOSTNAME_SIZE], domain[RD_LINUX_HOSTNAME_SIZE];
+};
+static uint64_t rd_uts_next;
+static uint64_t rd_uts_live;
+SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_uts_namespaces_live,CTLFLAG_RD,
+    &rd_uts_live,"Live Linux UTS namespaces");
+
+static struct rd_utsns *
+rd_uts_alloc(void)
+{
+    struct rd_utsns *ns=kalloc_type(struct rd_utsns,Z_WAITOK|Z_ZERO);
+    if(ns){
+        os_ref_init(&ns->refs,NULL);
+        ns->ino=(1ULL<<62)|os_atomic_inc_orig(&rd_uts_next,relaxed);
+        os_atomic_inc(&rd_uts_live,relaxed);
+    }
+    return ns;
+}
+
+void
+rd_linux_uts_release(struct rd_utsns *ns)
+{
+    if(ns&&!os_ref_release(&ns->refs)){
+        kfree_type(struct rd_utsns,ns);
+        os_atomic_dec(&rd_uts_live,relaxed);
+    }
+}
+
+uint64_t
+rd_linux_uts_ino(struct rd_utsns *ns)
+{
+    return ns->ino;
+}
+
+struct rd_utsns *
+rd_linux_uts_hold(proc_t p)
+{
+    lck_spin_lock(&rd_linux_domain_lock);
+    struct rd_linux_domain_binding *entry=rd_domain_binding_locked(proc_uniqueid(p));
+    struct rd_utsns *ns=entry?entry->uts:NULL;
+    if(ns)os_ref_retain(&ns->refs);
+    lck_spin_unlock(&rd_linux_domain_lock);
+    return ns;
+}
+
+static void
+rd_uts_copy(struct rd_utsns *dest,const struct rd_utsns *source)
+{
+    memcpy(dest->node,source->node,sizeof(dest->node));
+    memcpy(dest->domain,source->domain,sizeof(dest->domain));
+}
+
+int
+rd_linux_uts_authorize(proc_t p)
+{
+    return rd_linux_domain_id(p)?suser(kauth_cred_get(),NULL):EPERM;
+}
+
+int
+rd_linux_uts_unshare(proc_t p)
+{
+    int error=rd_linux_uts_authorize(p);
+    if(error)return error;
+    struct rd_utsns *fresh=rd_uts_alloc();
+    if(!fresh)return ENOMEM;
+    lck_spin_lock(&rd_linux_domain_lock);
+    struct rd_linux_domain_binding *entry=rd_domain_binding_locked(proc_uniqueid(p));
+    struct rd_utsns *old=entry?entry->uts:NULL;
+    if(old){
+        rd_uts_copy(fresh,old);
+        entry->uts=fresh;
+    }
+    lck_spin_unlock(&rd_linux_domain_lock);
+    rd_linux_uts_release(old?old:fresh);
+    return old?0:EPERM;
+}
+
+int
+rd_linux_uts_join(proc_t p,struct rd_utsns *ns)
+{
+    int error=rd_linux_uts_authorize(p);
+    if(error)return error;
+    lck_spin_lock(&rd_linux_domain_lock);
+    struct rd_linux_domain_binding *entry=rd_domain_binding_locked(proc_uniqueid(p));
+    struct rd_utsns *old=entry?entry->uts:NULL;
+    if(entry){
+        os_ref_retain(&ns->refs);
+        entry->uts=ns;
+    }
+    lck_spin_unlock(&rd_linux_domain_lock);
+    rd_linux_uts_release(old);
+    return entry?0:EPERM;
+}
+
+static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,struct proc *parent,bool new_uts)
 {
     struct rd_linux_domain_binding *fresh=kalloc_type(struct rd_linux_domain_binding,Z_WAITOK|Z_ZERO|Z_NOFAIL);
+    struct rd_utsns *private=new_uts?rd_uts_alloc():NULL;
+    if(new_uts&&!private){kfree_type(struct rd_linux_domain_binding,fresh);return ENOMEM;}
     fresh->identity=proc_uniqueid(p);fresh->domain=domain;
     fresh->pid=proc_getpid(p);fresh->alive=true;
     struct rd_linux_domain_bucket *bucket=&rd_linux_domain_bindings[fresh->identity&127];
@@ -45,11 +145,15 @@ static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,st
         error=rd_pidns_inherit_locked(source,fresh);
     }
     if(!error){
+        struct rd_utsns *shared=source&&source->domain==domain?source->uts:domain->uts;
+        if(private)rd_uts_copy(private,shared);
+        else os_ref_retain(&shared->refs);
+        fresh->uts=private?private:shared;
         LIST_INSERT_HEAD(bucket,fresh,link);
         changed=rd_cg_membership_change_locked(tree,UINT64_MAX,fresh->cgroup);
     }
     rd_cg_membership_unlock(tree);rd_cg_membership_notify(domain,changed);
-    if(error){kfree_type(struct rd_linux_domain_binding,fresh);return error;}
+    if(error){rd_linux_uts_release(private);kfree_type(struct rd_linux_domain_binding,fresh);return error;}
     return 0; /* Binding takes the caller's owned domain reference. */
 }
 
@@ -64,11 +168,11 @@ struct rd_linux_domain *rd_linux_domain_hold(struct proc *p)
     lck_spin_unlock(&rd_linux_domain_lock);
     return d;
 }
-int rd_linux_domain_inherit(struct proc *parent,struct proc *child)
+int rd_linux_domain_inherit(struct proc *parent,struct proc *child,bool new_uts)
 {
     struct rd_linux_domain *domain=rd_linux_domain_hold(parent);
     if(!domain)return 0;
-    int error=rd_linux_domain_bind(child,domain,parent);
+    int error=rd_linux_domain_bind(child,domain,parent,new_uts);
     if(error)rd_linux_domain_release(domain);
     return error;
 }
@@ -93,6 +197,7 @@ void rd_linux_domain_forget(struct proc *p)
     if(entry){
         rd_pidns_release(entry->pid_children);
         rd_pidns_release(entry->pid_ns);
+        rd_linux_uts_release(entry->uts);
         rd_linux_domain_release(entry->domain);
         kfree_type(struct rd_linux_domain_binding,entry);
     }
@@ -102,6 +207,7 @@ void rd_linux_domain_release(struct rd_linux_domain *d)
 {
     if(d&&os_ref_release(&d->references)==0){
         os_atomic_dec(&rd_linux_domains_live,relaxed);
+        rd_linux_uts_release(d->uts);
         rd_cg_tree_destroy(d->cgroup);
         if (d->network_interface) {
             lck_spin_lock(&rd_linux_domain_lock);
@@ -120,26 +226,33 @@ uint64_t rd_linux_domain_id(struct proc *p)
     uint64_t identity=d?d->identity:0;rd_linux_domain_release(d);return identity;
 }
 
-void rd_linux_domain_hostname(struct rd_linux_domain *domain, char name[RD_LINUX_HOSTNAME_SIZE])
+void rd_linux_uts_names(proc_t p,struct rd_linux_domain *fallback,char *node,char *domain)
 {
-    if (domain) {
-        lck_spin_lock(&rd_linux_domain_lock);
-        memcpy(name, domain->nodename, RD_LINUX_HOSTNAME_SIZE);
-        lck_spin_unlock(&rd_linux_domain_lock);
-    } else {
+    lck_spin_lock(&rd_linux_domain_lock);
+    struct rd_linux_domain_binding *entry=p?rd_domain_binding_locked(proc_uniqueid(p)):NULL;
+    struct rd_utsns *ns=entry?entry->uts:fallback?fallback->uts:NULL;
+    if(ns){
+        if(node)memcpy(node,ns->node,RD_LINUX_HOSTNAME_SIZE);
+        if(domain)memcpy(domain,ns->domain,RD_LINUX_HOSTNAME_SIZE);
+    }
+    lck_spin_unlock(&rd_linux_domain_lock);
+    if(!ns&&node){
         extern char hostname[];
         extern lck_mtx_t hostname_lock;
         lck_mtx_lock(&hostname_lock);
-        strlcpy(name, hostname, RD_LINUX_HOSTNAME_SIZE);
+        strlcpy(node, hostname, RD_LINUX_HOSTNAME_SIZE);
         lck_mtx_unlock(&hostname_lock);
     }
+    if(!ns&&domain)strlcpy(domain,"(none)",RD_LINUX_HOSTNAME_SIZE);
 }
 
-void rd_linux_domain_set_hostname(struct rd_linux_domain *domain, const char name[RD_LINUX_HOSTNAME_SIZE])
+int rd_linux_uts_set_name(proc_t p,bool domain,const char name[RD_LINUX_HOSTNAME_SIZE])
 {
     lck_spin_lock(&rd_linux_domain_lock);
-    memcpy(domain->nodename, name, RD_LINUX_HOSTNAME_SIZE);
+    struct rd_linux_domain_binding *entry=rd_domain_binding_locked(proc_uniqueid(p));
+    if(entry)memcpy(domain?entry->uts->domain:entry->uts->node,name,RD_LINUX_HOSTNAME_SIZE);
     lck_spin_unlock(&rd_linux_domain_lock);
+    return entry?0:EPERM;
 }
 /* Command 1 preserves the original controlling-terminal capture policy.
  * Command 2 explicitly selects an already-open read/write terminal on fd 0;
@@ -248,11 +361,13 @@ static int rd_linux_domain_sysctl SYSCTL_HANDLER_ARGS
         if(rd_linux_domain_id(p))return EBUSY;
         struct rd_linux_domain *d=kalloc_type(struct rd_linux_domain,Z_WAITOK|Z_ZERO|Z_NOFAIL);
         os_ref_init(&d->references,NULL);d->identity=proc_uniqueid(p);d->leader_pid=proc_getpid(p);
-        rd_linux_domain_hostname(NULL,d->nodename);
+        d->uts=rd_uts_alloc();
+        if(!d->uts){(void)os_ref_release(&d->references);kfree_type(struct rd_linux_domain,d);return ENOMEM;}
+        rd_linux_uts_names(NULL,NULL,d->uts->node,d->uts->domain);
         error=rd_linux_domain_capture_console(p,d,command==2);
-        if(error){(void)os_ref_release(&d->references);kfree_type(struct rd_linux_domain,d);return error;}
+        if(error){rd_linux_uts_release(d->uts);(void)os_ref_release(&d->references);kfree_type(struct rd_linux_domain,d);return error;}
         os_atomic_inc(&rd_linux_domains_live,relaxed);
-        error=rd_linux_domain_bind(p,d,NULL);
+        error=rd_linux_domain_bind(p,d,NULL,false);
         if(error){rd_linux_domain_release(d);return error;}
     }
     uint64_t identity=rd_linux_domain_id(p);

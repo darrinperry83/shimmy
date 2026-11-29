@@ -36,6 +36,10 @@ def overlay(root,edits):
         return true;
     }''')
  edits[path]=(before,s.encode())
+ path=Path(root)/'bsd/kern/kern_sig.c';before,data=edits[path];s=data.decode()
+ s=replace_once(s,'int\nrd_linux_uts_authorize(proc_t p)\n{\n    return rd_linux_domain_id(p)?suser(kauth_cred_get(),NULL):EPERM;\n}',
+  'bool rd_linux_cap_admin(proc_t);\nint\nrd_linux_uts_authorize(proc_t p)\n{\n    return rd_linux_cap_admin(p)?0:EPERM;\n}')
+ edits[path]=(before,s.encode())
  path=Path(root)/'bsd/kern/kern_prot.c';before,data=edits.get(path,(path.read_bytes(),path.read_bytes()))
  s=replace_once(data.decode(),'suser(kauth_cred_t cred, u_short *acflag)\n{\n\tif (kauth_cred_getuid(cred) == 0) {',
   'suser(kauth_cred_t cred, u_short *acflag)\n{\n\tif (kauth_cred_issuser(cred)) {')

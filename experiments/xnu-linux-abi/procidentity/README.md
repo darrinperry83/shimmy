@@ -10,11 +10,17 @@ mask. The Linux reference runs in a private UTS namespace. Its native
 supervisor reuses the isolated cgroup fixture runner and never mounts over the
 host or installed Arch root.
 
+The UTS cases cover hostname and NIS domain-name isolation, namespace creation
+through both `unshare` and `clone`, inheritance across fork, joining through
+a retained descriptor, and denial after dropping privileges. The procfs UTS
+entry is a native vnode handle with the namespace's inode number. Linux-style
+magic-link text and nsfs ioctls are separate ABI work.
+
 `diagnose_vm.py` requires an audited matching live candidate, verifies source
 and artifact hashes, runs two independent domains and compares both reported
 boot IDs with native `kern.bootsessionuuid`. It verifies that the Darwin
 hostname stays unchanged and that native resource counts, including proc
-observers, settle at zero. Linux-only preparation does not promote the
+observers and UTS namespaces, settle at zero. Linux-only preparation does not promote the
 native runtime gate.
 
 The runtime backend in `mounts/runtime.inc` uses native boot-session identity

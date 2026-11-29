@@ -30,14 +30,14 @@ def main():
    results.append(result.returncode)
    if result.returncode:break
   hostname_unchanged=rpc('/bin/hostname')==native_hostname
-  keys=['rdxnu_linux_domains_live','rdxnu_memfd_live','rdxnu_socket_live','rdxnu_abstract_live','rdxnu_linux_mm_live','rdxnu_linux_vfork_live','rdxnu_pidfd_live','rdxnu_fscontexts_live','rdxnu_detached_mounts','rdxnu_mount_cleanup_pending','rdxnu_mountinfo_live']
+  keys=['rdxnu_linux_domains_live','rdxnu_memfd_live','rdxnu_socket_live','rdxnu_abstract_live','rdxnu_linux_mm_live','rdxnu_linux_vfork_live','rdxnu_pidfd_live','rdxnu_fscontexts_live','rdxnu_detached_mounts','rdxnu_mount_cleanup_pending','rdxnu_mountinfo_live','rdxnu_uts_namespaces_live']
   counts={key:int(rpc('/usr/sbin/sysctl','-n','kern.'+key)) for key in keys}
  logs=[(OUT/f'vm-{i}-stdout.log').read_text() for i in range(len(results))]
  ids=[re.findall(r'^PROC_BOOT_ID=([0-9a-f-]{36})$',log,re.M) for log in logs]
  passed=results==[0,0] and ids==[[native_boot],[native_boot]] and hostname_unchanged and all(
-  all(log.count(marker+'\n')==1 for marker in ('LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS','LINUX_PROC_HOSTNAME_PASS','LINUX_PROC_CAPABILITY_STATUS_PASS','NATIVE_CGROUP_CONTROL_PASS'))
+  all(log.count(marker+'\n')==1 for marker in ('LINUX_PROC_BOOT_RANDOM_IDENTITY_PASS','LINUX_PROC_HOSTNAME_PASS','LINUX_PROC_CAPABILITY_STATUS_PASS','LINUX_UTS_NAMESPACE_PASS','NATIVE_CGROUP_CONTROL_PASS'))
   for log in logs) and not any(counts.values())
- report=dict(kernel_uuid=uuid,source_audit=source,fixture=fixture,statuses=results,native_boot_session_uuid=native_boot,linux_domain_boot_ids=ids,native_proc_boot_random_identity_pass=passed,native_proc_hostname_pass=passed,darwin_hostname_unchanged=hostname_unchanged,cleanup_counts=counts,logs_sha256={p.name:digest(p) for p in OUT.glob('vm-*-*.log')},full_init_boot_pass=False)
+ report=dict(kernel_uuid=uuid,source_audit=source,fixture=fixture,statuses=results,native_boot_session_uuid=native_boot,linux_domain_boot_ids=ids,native_proc_boot_random_identity_pass=passed,native_proc_hostname_pass=passed,native_uts_namespace_pass=passed,darwin_hostname_unchanged=hostname_unchanged,cleanup_counts=counts,logs_sha256={p.name:digest(p) for p in OUT.glob('vm-*-*.log')},full_init_boot_pass=False)
  (OUT/'runtime-verification.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
  for i,log in enumerate(logs):print(log);print((OUT/f'vm-{i}-stderr.log').read_text())
  if not passed:raise SystemExit(1)

@@ -40,22 +40,21 @@ static void rd_mountinfo_notify(uint64_t domain)
     lck_mtx_unlock(&rd_mountinfo_registry_lock);
 }
 
-int rd_linux_sethostname(proc_t p, user_addr_t address, int length)
+int rd_linux_set_uts_name(proc_t p, user_addr_t address, int length, bool domainname)
 {
-    if (kauth_cred_getuid(kauth_cred_get()) != 0) return EPERM;
+    int error=rd_linux_uts_authorize(p);
+    if(error)return error;
     if (length < 0 || length >= RD_LINUX_HOSTNAME_SIZE) return EINVAL;
     char name[RD_LINUX_HOSTNAME_SIZE] = {};
-    int error = length ? copyin(address, name, (size_t)length) : 0;
+    error = length ? copyin(address, name, (size_t)length) : 0;
     if (error) return error;
 
-    struct rd_linux_domain *domain = rd_linux_domain_hold(p);
-    if (!domain) return EPERM;
+    uint64_t domain=rd_linux_domain_id(p);
     lck_mtx_lock(&rd_mountinfo_registry_lock);
-    rd_linux_domain_set_hostname(domain, name);
-    rd_proc_notify_locked(domain->identity, true);
+    error=rd_linux_uts_set_name(p,domainname,name);
+    if(!error&&!domainname)rd_proc_notify_locked(domain,true);
     lck_mtx_unlock(&rd_mountinfo_registry_lock);
-    rd_linux_domain_release(domain);
-    return 0;
+    return error;
 }
 void rd_linux_mountinfo_ack(proc_t p,int fd,uint64_t generation)
 {

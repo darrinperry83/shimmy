@@ -65,5 +65,5 @@ rd_linux_waitid_identity(proc_t q,struct waitid_nocancel_args *uap,
     }
     if(node->pid){target=rd_rt_target(node);''')
  s=replace_once(s,'{"fd",RD_RT_FD_DIR}};','{"fd",RD_RT_FD_DIR},{"fdinfo",RD_RT_FDINFO_DIR}};')
- s=replace_once(s,'children[i].key==RD_RT_FD_DIR?DT_DIR:DT_REG','(children[i].key==RD_RT_FD_DIR||children[i].key==RD_RT_FDINFO_DIR)?DT_DIR:DT_REG')
+ s=replace_once(s,'key==RD_RT_FD_DIR||key==RD_RT_NS_DIR?DT_DIR:DT_REG','key==RD_RT_FD_DIR||key==RD_RT_FDINFO_DIR||key==RD_RT_NS_DIR?DT_DIR:DT_REG')
  edits[path]=(before,s.encode());return edits
