@@ -97,6 +97,16 @@ inventory, device hotplug, cgroup controllers or EFI/security features. These
 require their respective backends. The full-root systemd diagnostic is captured
 separately in ../installer/evidence.json and retains a failed full-init gate.
 
+Network device links under `/sys/class/net` resolve to device directories
+backed by live XNU interfaces. The interface index, link type, hardware address,
+flags, MTU and carrier state use the same native interfaces as rtnetlink.
+Writing an `add` or `change` action to the device's `uevent` file emits a
+domain-local netlink event. The event carries the interface properties and the
+synthetic UUID supplied by stock `udevadm trigger`.
+
+Run `python3 mounts/net_sysfs_probe.py INTERFACE --coldplug` inside a disposable
+Arch environment with sysfs mounted and the selected interface up. The probe
+compares sysfs with stock `ip` and `udevadm` and checks the resulting event.
 
 ## Core devices and terminal mounts
 

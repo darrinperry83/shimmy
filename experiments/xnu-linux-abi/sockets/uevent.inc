@@ -258,14 +258,19 @@ static int rd_sock_receive_name(struct socket *so,struct sockaddr *from,struct m
  return rd_uevent_copy_address(&source,output,size);
 }
 
-/* Called from kernel object backends with kernel-owned action/path data. */
-int
-rd_linux_uevent_publish(uint64_t domain,const char *action,const char *path,const char *subsystem)
+static int
+rd_uevent_publish(uint64_t domain,const char *action,const char *path,
+    const char *subsystem,const char *interface,uint32_t index,const char *synth_uuid)
 {
- char event[MHLEN];
+ char event[384];
  lck_mtx_lock(&rd_uevent_lock);
  int length=snprintf(event,sizeof(event),"%s@%s%cACTION=%s%cDEVPATH=%s%cSUBSYSTEM=%s%cSEQNUM=%llu",
      action,path,0,action,0,path,0,subsystem,0,++rd_uevent_sequence);
+ if(interface&&length>=0&&(size_t)length<sizeof(event)){
+  int added=snprintf(event+length,sizeof(event)-length,"%cINTERFACE=%s%cIFINDEX=%u%cSYNTH_UUID=%s",
+      0,interface,0,index,0,synth_uuid?synth_uuid:"0");
+  length=added<0?added:length+added;
+ }
  if(length<0||(size_t)length>=sizeof(event)){
   lck_mtx_unlock(&rd_uevent_lock);return EOVERFLOW;
  }
@@ -280,17 +285,15 @@ rd_linux_uevent_publish(uint64_t domain,const char *action,const char *path,cons
   struct mbuf *data=m_gethdr(M_DONTWAIT,MT_DATA);
   struct mbuf *control=credentials?sbcreatecontrol((caddr_t)&kernel_cred,sizeof(kernel_cred),SCM_CREDS,SOL_SOCKET):NULL;
   int error=ENOBUFS;
-  if(data&&(!credentials||control)){
-   data->m_len=data->m_pkthdr.len=length+1;
-   memcpy(mtod(data,void *),event,(size_t)data->m_len);
-   unsigned accepted=(unsigned)data->m_len;
+  if(data&&(!credentials||control)&&!mbuf_copyback(data,0,length+1,event,MBUF_DONTWAIT)){
+   unsigned accepted=(unsigned)length+1;
    if(endpoint->filter){
     struct bpf_packet packet={.bpfp_type=BPF_PACKET_TYPE_MBUF,.bpfp_mbuf=data,.bpfp_total_length=accepted};
     unsigned filtered=bpf_filter(endpoint->filter,endpoint->filter_count,(u_char *)&packet,accepted,0);
     accepted=MIN(accepted,filtered);
    }
    if(accepted){
-    data->m_len=data->m_pkthdr.len=(int)accepted;
+    m_adj(data,(int)accepted-(length+1));
     if(sbappendaddr(&so->so_rcv,&source,data,control,&error)){sorwakeup(so);control=NULL;}
     data=NULL; /* sbappendaddr consumes the payload even if it rejects it. */
    }else error=0;
@@ -305,4 +308,23 @@ rd_linux_uevent_publish(uint64_t domain,const char *action,const char *path,cons
  }
  lck_mtx_unlock(&rd_uevent_lock);
  return 0;
+}
+
+/* Called from kernel object backends with kernel-owned action/path data. */
+int
+rd_linux_uevent_publish(uint64_t domain,const char *action,const char *path,const char *subsystem)
+{
+ return rd_uevent_publish(domain,action,path,subsystem,NULL,0,NULL);
+}
+
+int rd_linux_net_uevent(uint64_t,const char *,const char *,uint32_t,const char *);
+
+int
+rd_linux_net_uevent(uint64_t domain,const char *action,const char *interface,uint32_t index,
+    const char *synth_uuid)
+{
+ char path[80];
+ int length=snprintf(path,sizeof(path),"/devices/virtual/net/%s",interface);
+ if(length<0||(size_t)length>=sizeof(path))return EOVERFLOW;
+ return rd_uevent_publish(domain,action,path,"net",interface,index,synth_uuid);
 }

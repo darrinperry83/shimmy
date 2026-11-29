@@ -81,8 +81,10 @@ rd_route_header(struct rd_route_dump *dump, size_t base, uint16_t message)
     memcpy(dump->bytes + base, &header, sizeof(header));
 }
 
-static int
-rd_route_ifname(ifnet_t interface, char name[IFNAMSIZ])
+int rd_linux_ifname(ifnet_t, char [IFNAMSIZ]);
+
+int
+rd_linux_ifname(ifnet_t interface, char name[IFNAMSIZ])
 {
     const char *base = ifnet_name(interface);
     if (!base) return ENODEV;
@@ -117,7 +119,7 @@ rd_linux_interface_ioctl(proc_t p, int fd, uint32_t request, user_addr_t address
     error=ENODEV;
     for (uint32_t i=0;i<count;i++) {
         char name[IFNAMSIZ]={};
-        if (rd_route_ifname(interfaces[i],name)) continue;
+        if (rd_linux_ifname(interfaces[i],name)) continue;
         uint32_t index=ifnet_index(interfaces[i]);
         if (request==0x8910) { /* SIOCGIFNAME */
             if (index!=(uint32_t)ifreq.index) continue;
@@ -133,8 +135,10 @@ rd_linux_interface_ioctl(proc_t p, int fd, uint32_t request, user_addr_t address
     return error?error:copyout(&ifreq,address,sizeof(ifreq));
 }
 
-static struct rd_route_link
-rd_route_link_info(ifnet_t interface)
+void rd_linux_if_info(ifnet_t, uint16_t *, uint32_t *);
+
+void
+rd_linux_if_info(ifnet_t interface, uint16_t *link_type, uint32_t *link_flags)
 {
     uint16_t flags = ifnet_flags(interface);
     uint16_t type = ifnet_type(interface);
@@ -150,17 +154,27 @@ rd_route_link_info(ifnet_t interface)
     if (flags & IFF_PROMISC) link.flags|=0x100;
     if (flags & IFF_MULTICAST) link.flags|=0x1000;
 
+    *link_type=link.type;
+    *link_flags=link.flags;
+}
+
+static struct rd_route_link
+rd_route_link_info(ifnet_t interface)
+{
+    struct rd_route_link link={.index=ifnet_index(interface)};
+    rd_linux_if_info(interface,&link.type,&link.flags);
     return link;
 }
 
-static void
-rd_route_link_message(struct rd_route_dump *dump, struct rd_route_link link,
-    const char *name, uint32_t mtu, ifnet_t interface, uint16_t message)
+uint8_t rd_linux_if_operstate(ifnet_t, const char *, uint32_t);
+
+uint8_t
+rd_linux_if_operstate(ifnet_t interface, const char *name, uint32_t flags)
 {
     uint8_t state=RD_OPER_UNKNOWN;
-    if (!(link.flags&IFF_UP) || message==17) {
+    if (!(flags&IFF_UP)) {
         state=RD_OPER_DOWN;
-    } else if (link.flags&IFF_LOOPBACK) {
+    } else if (flags&IFF_LOOPBACK) {
         state=RD_OPER_UP;
     } else if (interface) {
         struct ifmediareq64 media={};
@@ -170,6 +184,14 @@ rd_route_link_message(struct rd_route_dump *dump, struct rd_route_link link,
             state=(media.ifm_status&IFM_ACTIVE)?RD_OPER_UP:RD_OPER_DOWN;
         }
     }
+    return state;
+}
+
+static void
+rd_route_link_message(struct rd_route_dump *dump, struct rd_route_link link,
+    const char *name, uint32_t mtu, ifnet_t interface, uint16_t message)
+{
+    uint8_t state=message==17?RD_OPER_DOWN:rd_linux_if_operstate(interface,name,link.flags);
     uint8_t carrier=state==RD_OPER_UP;
     if (carrier) link.flags|=RD_LINK_LOWER_UP;
     size_t base = dump->used;
@@ -261,7 +283,7 @@ rd_route_interface_snapshot(struct rd_route_dump *dump, bool links, uint8_t fami
     for (uint32_t i=0; i<count && !dump->error; i++) {
         ifnet_t interface=interfaces[i];
         char name[IFNAMSIZ];
-        if ((error=rd_route_ifname(interface,name))) break;
+        if ((error=rd_linux_ifname(interface,name))) break;
         if (links) {
             struct rd_route_link link=rd_route_link_info(interface);
             rd_route_link_message(dump,link,name,ifnet_mtu(interface),interface,16);
@@ -475,7 +497,7 @@ rd_route_parse_getlink(const uint8_t *bytes, struct rd_route_link_query *query)
     if (query->header.length<offset) return EINVAL;
     struct rd_route_link link;
     memcpy(&link,bytes+sizeof(query->header),sizeof(link));
-    if (link.family!=0 || link.index>INT32_MAX) return EINVAL;
+    if ((link.family!=0 && link.family!=17) || link.index>INT32_MAX) return EINVAL;
     query->index=link.index;
     while (offset<query->header.length) {
         size_t remaining=query->header.length-offset;
@@ -582,7 +604,7 @@ rd_route_getlink(struct rd_uevent *endpoint, const struct rd_route_link_query *q
         for (uint32_t i=0;i<count;i++) {
             ifnet_t interface=interfaces[i];
             char name[IFNAMSIZ];
-            if (rd_route_ifname(interface,name)) continue;
+            if (rd_linux_ifname(interface,name)) continue;
             struct rd_route_link link=rd_route_link_info(interface);
             if (query->index ? link.index!=query->index : strcmp(name,query->name)) continue;
             rd_route_link_message(&dump,link,name,ifnet_mtu(interface),interface,RD_RTM_NEWLINK);
@@ -797,7 +819,7 @@ rd_linux_rtnl_link(ifnet_t interface, bool removed)
         .link=rd_route_link_info(interface),.mtu=ifnet_mtu(interface),
         .group=RD_ROUTE_LINK_GROUP,.message=removed?17:16,
     };
-    if (event.link.index && !rd_route_ifname(interface,event.name)) rd_route_post(&event);
+    if (event.link.index && !rd_linux_ifname(interface,event.name)) rd_route_post(&event);
 }
 
 void
@@ -810,7 +832,7 @@ rd_linux_rtnl_address(ifnet_t interface, bool removed, const struct sockaddr *lo
         .group=local->sa_family==AF_INET?RD_ROUTE_IPV4_ADDR_GROUP:RD_ROUTE_IPV6_ADDR_GROUP,
         .message=removed?21:20,
     };
-    if (!event.link.index || rd_route_ifname(interface,event.name)) return;
+    if (!event.link.index || rd_linux_ifname(interface,event.name)) return;
     memcpy(&event.local,local,MIN(local->sa_len,sizeof(event.local)));
     memcpy(&event.mask,mask,MIN(mask->sa_len,sizeof(event.mask)));
     if (peer) memcpy(&event.peer,peer,MIN(peer->sa_len,sizeof(event.peer)));
