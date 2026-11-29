@@ -221,11 +221,14 @@ interface's XNU routing scope. Darwin supplies connected routes and selects
 one route per prefix and scope. Linux route dumps and notifications preserve
 the protocol, scope, metric and preferred source supplied for that native
 route. Netlink delivers the change before the acknowledgement on subscribed
-sockets. The DHCP client manages lease timing.
+sockets. Administrative link-down removes the IPv4 routes managed through
+Linux rtnetlink on that interface before publishing the link event. The DHCP
+client manages lease timing.
 
 `sockets/ipv4_config_probe.py MODE INTERFACE PEER` checks authority,
 exclusive address creation, scoped route replacement and deletion, and the
-route attributes in both multicast notifications and dumps.
+route attributes in both multicast notifications and dumps. After `install`,
+`down` checks route removal and rejection of route creation on the down link.
 
 `sockets/link_admin_probe.py` checks netlink acknowledgements, link
 notifications, denial of access to the second interface, and denial after

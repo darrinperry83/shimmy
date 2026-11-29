@@ -284,6 +284,20 @@ dlil_input_packet_list_common(''')
 \t\t/* find which protocol family this packet is for */''')
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/net/if.c')
+ s=replace_once(s,'''__private_extern__ void
+if_updown(struct ifnet *ifp, int up)''','''void rd_linux_if_down_routes(struct ifnet *);
+
+__private_extern__ void
+if_updown(struct ifnet *ifp, int up)''')
+ s=replace_once(s,'''\t\trt_ifmsg(ifp);
+
+\t\tifnet_lock_exclusive(ifp);''','''        /* Publish native route removal before the administrative link event. */
+        if (!up) {
+            rd_linux_if_down_routes(ifp);
+        }
+\t\trt_ifmsg(ifp);
+
+\t\tifnet_lock_exclusive(ifp);''')
  anchor='/*\n * Interface ioctls.'
  s=replace_once(s,anchor,'''/*
  * Keep the driver notification and Darwin link-change notification in the

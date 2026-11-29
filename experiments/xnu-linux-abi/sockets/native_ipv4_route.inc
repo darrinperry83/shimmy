@@ -6,6 +6,7 @@ void rd_linux_rtnl_route(uint32_t, int, int, const struct sockaddr *,
 int rd_linux_rtnl_route_row(void *, uint32_t, int, const struct sockaddr *,
     const struct sockaddr *, const struct sockaddr *, const struct rd_ipv4_route_metadata *);
 int rd_linux_rtnl_walk_routes(int, void *);
+void rd_linux_if_down_routes(struct ifnet *);
 
 /* Protected by rnh_lock. Only Linux-configured routes allocate attributes.
  * The native delete path unlinks them before an rtentry can be reused. */
@@ -16,6 +17,33 @@ struct rd_route_attributes {
 };
 
 static struct rd_route_attributes *rd_route_attributes[64];
+
+void
+rd_linux_if_down_routes(struct ifnet *ifp)
+{
+    lck_mtx_lock(rnh_lock);
+    for (unsigned i = 0; i < sizeof(rd_route_attributes) / sizeof(rd_route_attributes[0]); i++) {
+        struct rd_route_attributes **slot = &rd_route_attributes[i];
+        while (*slot) {
+            struct rtentry *route = (*slot)->route;
+            RT_LOCK(route);
+            int flags = route->rt_flags;
+            bool matches = route->rt_ifp == ifp &&
+                (flags & (RTF_UP | RTF_IFSCOPE)) == (RTF_UP | RTF_IFSCOPE);
+            RT_UNLOCK(route);
+            /* rnh_lock pins the radix key across deletion, as in rt_fixdelete. */
+            if (matches && rtrequest_locked(RTM_DELETE, rt_key(route), NULL,
+                rt_mask(route), flags, NULL) == 0) {
+                /* The native delete hook removed the metadata. Deletion can
+                 * walk the subtree, so resume from the current bucket head. */
+                slot = &rd_route_attributes[i];
+            } else {
+                slot = &(*slot)->next;
+            }
+        }
+    }
+    lck_mtx_unlock(rnh_lock);
+}
 
 static struct rd_route_attributes **
 rd_route_attributes_slot(struct rtentry *route)
@@ -143,6 +171,10 @@ rd_linux_if_ipv4_route(struct ifnet *ifp, uint64_t generation, uint32_t index,
         spare->data = *metadata;
     }
     lck_mtx_lock(rnh_lock);
+    if (operation != 0 && !(ifnet_flags(ifp) & IFF_UP)) {
+        error = ENETDOWN;
+        goto unlock;
+    }
     struct rtentry *existing = rt_lookup(TRUE, (struct sockaddr *)&dst, net,
         rt_tables[AF_INET], index);
     if (existing != NULL) {

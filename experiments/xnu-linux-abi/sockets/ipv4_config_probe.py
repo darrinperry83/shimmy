@@ -13,6 +13,8 @@ from netlink_setup_probe import (
 )
 
 RTM_NEWADDR, RTM_DELADDR, RTM_NEWROUTE, RTM_DELROUTE = 20, 21, 24, 25
+RTM_SETLINK = 19
+IFF_UP = 1
 REQUEST_ACK, CREATE_EXCLUSIVE, CREATE_REPLACE = 5, 0x600, 0x500
 CREATE_APPEND = 0xC00
 REPLACE = 0x100
@@ -91,6 +93,28 @@ def check_route_dump(sock, index):
                     del expected[direct]
 
 
+def check_link_down(sock, index):
+    sequence = 1
+    payload = struct.pack('=BBHIII', socket.AF_UNSPEC, 0, 0, index, 0, IFF_UP)
+    send(sock, RTM_SETLINK, sequence, payload, REQUEST_ACK)
+    pending = {True: METRIC, False: METRIC * 2}
+    for _ in range(32):
+        packet, sender = sock.recvfrom(8192)
+        (kind, _, seq, port, body), = messages(packet)
+        if sender == (0, 0):
+            assert (kind, seq, port) == (NLMSG_ERROR, sequence, sock.getsockname()[0])
+            assert struct.unpack_from('=i', body)[0] == 0
+            assert not pending, pending
+            return
+        assert sender == (0, 1 << (IPV4_ROUTE_GROUP - 1))
+        if kind != RTM_DELROUTE:
+            continue
+        for direct, metric in tuple(pending.items()):
+            if check_route_fields(body, index, direct, metric):
+                del pending[direct]
+    raise AssertionError('missing administrative link-down acknowledgement')
+
+
 def check_address_event(sock, index, expected_kind):
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
@@ -112,7 +136,7 @@ def check_address_event(sock, index, expected_kind):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('unassigned', 'install', 'remove'))
+    parser.add_argument('mode', choices=('unassigned', 'install', 'down', 'remove'))
     parser.add_argument('interface')
     parser.add_argument('peer')
     args = parser.parse_args()
@@ -140,6 +164,13 @@ def main():
             sock.setsockopt(SOL_NETLINK, DROP_MEMBERSHIP, IPV4_ROUTE_MEMBERSHIP)
             with bind(socket.NETLINK_ROUTE) as snapshot:
                 check_route_dump(snapshot, interface)
+        elif args.mode == 'down':
+            sock.setsockopt(SOL_NETLINK, ADD_MEMBERSHIP, IPV4_ROUTE_MEMBERSHIP)
+            check_link_down(sock, interface)
+            check(sock, 2, RTM_DELROUTE, route(interface, False, METRIC * 2), 0, errno.ESRCH)
+            check(sock, 3, RTM_DELROUTE, route(interface, True), 0, errno.ESRCH)
+            check(sock, 4, RTM_NEWROUTE, route(interface, True), CREATE_APPEND, errno.ENETDOWN)
+            check(sock, 5, RTM_NEWROUTE, route(interface, False), CREATE_REPLACE, errno.ENETDOWN)
         else:
             sock.setsockopt(SOL_NETLINK, ADD_MEMBERSHIP, IPV4_ROUTE_MEMBERSHIP)
             check(sock, 1, RTM_DELROUTE, route(interface, False, METRIC * 2), 0,
