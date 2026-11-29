@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <sys/mount.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
@@ -200,6 +201,22 @@ static int readonly_mount_tree(void)
         errno=0;CHECK(access(path,X_OK)==-1&&errno==EACCES);
         char *args[]={(char *)path,NULL},*env[]={NULL};
         errno=0;CHECK(execve(path,args,env)==-1&&errno==EACCES);
+        int mapped=open(path,O_RDONLY);
+        CHECK(mapped>=0);
+        size_t pagesize=(size_t)sysconf(_SC_PAGESIZE);
+        errno=0;CHECK(mmap(NULL,pagesize,PROT_READ|PROT_EXEC,MAP_PRIVATE,mapped,0)==MAP_FAILED&&errno==EPERM);
+        char *shared=mmap(NULL,pagesize,PROT_READ,MAP_SHARED,mapped,0);
+        char *copy=mmap(NULL,pagesize,PROT_READ|PROT_WRITE,MAP_PRIVATE,mapped,0);
+        CHECK(shared!=MAP_FAILED&&copy!=MAP_FAILED&&close(mapped)==0);
+        CHECK(!memcmp(shared,"data",4)&&!memcmp(copy,"data",4));
+        copy[0]='c';
+        CHECK(shared[0]=='d'&&copy[0]=='c');
+        errno=0;CHECK(mprotect(copy,pagesize,PROT_READ|PROT_EXEC)==-1&&errno==EACCES);
+        errno=0;CHECK(mprotect(shared,pagesize,PROT_READ|PROT_WRITE)==-1&&errno==EACCES);
+        int original=open("/tmp/attr-source/kid/data",O_RDWR);
+        CHECK(original>=0&&pwrite(original,"M",1,0)==1&&close(original)==0);
+        CHECK(shared[0]=='M'&&copy[0]=='c');
+        CHECK(munmap(shared,pagesize)==0&&munmap(copy,pagesize)==0);
         CHECK(access("/tmp/attr-source/kid/data",X_OK)==0);
         CHECK(mount(NULL,"/tmp/attr-alias/kid",NULL,MS_REMOUNT|MS_BIND|MS_NOSUID|MS_NODEV,NULL)==0);
         CHECK(statfs(path,&state)==0&&!(state.f_flags&ST_NOEXEC)&&access(path,X_OK)==0);
@@ -219,6 +236,7 @@ static int readonly_mount_tree(void)
     file=open("/tmp/attr-alias/kid/data",O_WRONLY);
     CHECK(file>=0&&close(file)==0);
     CHECK(umount2(alias,MNT_DETACH)==0&&umount2("/tmp/attr-source/kid",MNT_DETACH)==0);
+    dprintf(STDOUT_FILENO,"LINUX_BIND_FILE_MMAP_PASS\n");
     return 0;
 }
 static int move_to_root(void)

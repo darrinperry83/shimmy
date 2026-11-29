@@ -12,7 +12,7 @@ OUT=ABI/'out/mountapi'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def main():
  suffix=''
- markers=(b'LINUX_MOUNTAPI_PASS\n',b'LINUX_BIND_SUBTREE_PASS\n',b'LINUX_PRIVATE_MOUNT_VIEW_PASS\n',b'LINUX_MOUNT_MOVE_ROOT_PASS\n',b'NATIVE_PRIVATE_MOUNT_HIDDEN_PASS\n')
+ markers=(b'LINUX_MOUNTAPI_PASS\n',b'LINUX_BIND_SUBTREE_PASS\n',b'LINUX_PRIVATE_MOUNT_VIEW_PASS\n',b'LINUX_MOUNT_MOVE_ROOT_PASS\n',b'LINUX_BIND_FILE_MMAP_PASS\n',b'NATIVE_PRIVATE_MOUNT_HIDDEN_PASS\n')
  uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
  candidates=[p.parent for p in (ABI/'out/vmapple').glob('*mounts/collection-result.json') if json.loads(p.read_text())['kernel_uuid']==uuid]
  if len(candidates)!=1:raise ValueError('live UUID must match exactly one current build')

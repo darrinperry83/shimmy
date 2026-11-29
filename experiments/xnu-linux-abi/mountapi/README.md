@@ -105,6 +105,11 @@ in mountinfo and statfs. A sibling view retains its own flags. The native
 remount path also supports a private tmpfs when its attachment owns the
 filesystem exclusively.
 
+Regular files opened through a bind use the original vnode pager for private
+mappings and read-only shared mappings. Remount restrictions limit both the
+requested protection and later `mprotect` calls. Writable shared mappings
+through binds still need write-mapping accounting for the attachment lifetime.
+
 `MS_PRIVATE` and `MS_SLAVE` accept private view mountpoints and the view root,
 including `MS_REC`. The view has no peer groups or propagation master, so a
 slave conversion leaves the mounts private, as on Linux for that topology.

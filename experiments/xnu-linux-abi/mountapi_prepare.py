@@ -72,6 +72,43 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
                           (HERE/'mountapi/namespace.inc').read_text()+'\n'+
                           (HERE/'mountapi/native.inc').read_text()+'\n'+
                           (HERE/'mountapi/tree.inc').read_text()).encode()
+    path, before, text = read('bsd/kern/kern_mman.c')
+    text = replace_once(text, 'int\nmmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)',
+        'int rd_linux_bind_mmap_backing(proc_t, vnode_t, vnode_t *, uint32_t *);\n\n'
+        'int\nmmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)')
+    anchor = '\t\t\terror = VNOP_MMAP_CHECK(vp, (flags & MAP_PRIVATE) ?'
+    text = replace_once(text, anchor, '''            if (os_atomic_load(&p->p_ladvflag, relaxed) & P_RDXNU_LINUX) {
+                vnode_t backing = NULLVP;
+                uint32_t restrictions = 0;
+                error = rd_linux_bind_mmap_backing(p, vp, &backing, &restrictions);
+                if (!error && backing) {
+                    if (restrictions & MNT_NOEXEC) {
+                        maxprot &= ~VM_PROT_EXECUTE;
+                        if (prot & PROT_EXEC)
+                            error = EPERM;
+                    }
+                    /* Shared write mappings need per-attachment accounting
+                     * through remount, unmap and descriptor close. */
+                    if (!error && (flags & MAP_SHARED)) {
+                        if (prot & PROT_WRITE)
+                            error = (restrictions & MNT_RDONLY) ? EROFS : ENOTSUP;
+                        maxprot &= ~VM_PROT_WRITE;
+                    }
+                    if (!error) {
+                        vnode_put(vp);
+                        vp = backing;
+                        handle = (void *)vp;
+                    } else {
+                        vnode_put(backing);
+                    }
+                }
+                if (error) {
+                    vnode_put(vp);
+                    goto bad;
+                }
+            }
+'''+anchor)
+    edits[path] = before, text.encode()
     # Keep Apple's public bindfs registration at its stock configuration.
     # The Linux-only backend needs the vnode helpers on macOS as well.
     path, before, text = read('bsd/conf/files')

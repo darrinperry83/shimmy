@@ -267,6 +267,28 @@ rd_bind_mmap_check(__unused struct vnop_mmap_check_args *args)
     return ENODEV;
 }
 
+/* Keep the alias as the open file, but page through the original vnode.
+ * Each bind node holds its lower vnode, including intermediate aliases. */
+int
+rd_linux_bind_mmap_backing(proc_t p, vnode_t alias, vnode_t *backing, uint32_t *restrictions)
+{
+    if (alias->v_op != rd_bind_vnode_ops)
+        return 0;
+
+    vnode_t vp = alias;
+    while (vp->v_op == rd_bind_vnode_ops) {
+        mount_t mount = vnode_mount(vp);
+        *restrictions |= vnode_vfsvisflags(vp) | rd_linux_mntview_restrictions(p, mount);
+        vp = BINDVPTOLOWERVP(vp);
+    }
+    int error = vnode_getwithref(vp);
+    if (error)
+        return error;
+    *restrictions |= vnode_vfsvisflags(vp);
+    *backing = vp;
+    return 0;
+}
+
 static int
 rd_bind_read(struct vnop_read_args *args)
 {
