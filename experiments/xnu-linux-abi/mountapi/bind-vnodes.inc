@@ -5,13 +5,13 @@
 #include <sys/file.h>
 
 vop_t *rd_bind_vnode_ops;
-bool rd_linux_mntview_readonly(proc_t,mount_t);
+uint32_t rd_linux_mntview_restrictions(proc_t,mount_t);
 
 static bool
 rd_bind_readonly(vnode_t vnode,vfs_context_t ctx)
 {
     mount_t mount=vnode_mount(vnode);
-    return vfs_isrdonly(mount)||rd_linux_mntview_readonly(vfs_context_proc(ctx),mount);
+    return vfs_isrdonly(mount)||(rd_linux_mntview_restrictions(vfs_context_proc(ctx),mount)&MNT_RDONLY);
 }
 
 bool

@@ -3,7 +3,7 @@
 static int rd_linux_signal_native(unsigned);
 int rd_linux_getcwd(struct proc *,user_addr_t,uint64_t,user_ssize_t *);
 int rd_linux_terminal_ioctl(struct proc *,int,uint32_t,user_addr_t);
-void rd_linux_mount_error(struct proc *,uint64_t,int64_t);
+void rd_linux_mount_error(struct proc *,uint64_t,int64_t,uint64_t);
 int rd_linux_getdents(struct proc *,int,user_addr_t,size_t,user_ssize_t *);
 int rd_linux_mount_authorize(struct proc *);
 int rd_linux_bind_private(proc_t,user_addr_t);

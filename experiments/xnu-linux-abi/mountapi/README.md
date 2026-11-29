@@ -97,10 +97,10 @@ own mountpoints, and name lookup, mountinfo, getcwd and proc fd paths follow
 the current view. Moves that replace the process root and attached
 descriptor-based moves remain pending.
 
-Private bind attachments support recursive read-only attributes through
-`mount_setattr` and individual read-only changes through bind remounts.
-The attribute belongs to the mount view and appears in mountinfo and statfs.
-The underlying filesystem and sibling views remain writable. The native
+Private bind attachments support recursive read-only and no-execute
+attributes through `mount_setattr`, and individual changes through bind
+remounts. XNU checks both restrictions for the current view and reports them
+in mountinfo and statfs. A sibling view retains its own flags. The native
 remount path also supports a private tmpfs when its attachment owns the
 filesystem exclusively.
 

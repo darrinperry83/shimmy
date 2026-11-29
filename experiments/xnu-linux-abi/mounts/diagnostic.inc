@@ -1,17 +1,20 @@
-/* Opt-in batch diagnostics only. No guest paths or argument contents are
- * captured. Successful I/O does not call this recorder. */
-struct rd_mount_error { uint64_t sequence,domain,pid,nr;int64_t result; };
+/* Capture only scalar mount operation flags, without paths or user pointers.
+ * Successful I/O does not call this recorder. */
+struct rd_mount_error { uint64_t sequence,domain,pid,nr,flags;int64_t result; };
 struct rd_mount_error_ring {uint64_t sequence;struct rd_mount_error entries[128];};
 static struct rd_mount_error_ring rd_mount_errors;
 static LCK_GRP_DECLARE(rd_mount_error_group,"rd_mount_errors");
 static LCK_SPIN_DECLARE(rd_mount_error_lock,&rd_mount_error_group);
-void rd_linux_mount_error(proc_t p,uint64_t nr,int64_t result)
+void rd_linux_mount_error(proc_t p,uint64_t nr,int64_t result,uint64_t flags)
 {
     uint64_t domain=rd_linux_domain_id(p);
     if(!domain)return;
     lck_spin_lock(&rd_mount_error_lock);
     uint64_t sequence=++rd_mount_errors.sequence;
-    rd_mount_errors.entries[(sequence-1)%128]=(struct rd_mount_error){sequence,domain,(uint64_t)proc_getpid(p),nr,result};
+    rd_mount_errors.entries[(sequence-1)%128]=(struct rd_mount_error){
+        .sequence=sequence,.domain=domain,.pid=(uint64_t)proc_getpid(p),
+        .nr=nr,.flags=flags,.result=result
+    };
     lck_spin_unlock(&rd_mount_error_lock);
 }
 static int rd_mount_errors_sysctl SYSCTL_HANDLER_ARGS
@@ -28,7 +31,8 @@ static int rd_mount_errors_sysctl SYSCTL_HANDLER_ARGS
     uint64_t first=snapshot->sequence>128?snapshot->sequence-127:1;
     for(uint64_t sequence=first;sequence<=snapshot->sequence&&used<16384;sequence++){
         const struct rd_mount_error *e=&snapshot->entries[(sequence-1)%128];
-        int bytes=snprintf(text+used,16384-used,"MOUNT_ABI_ERROR seq=%llu domain=%llu native_pid=%llu nr=%llu result=%lld\n",e->sequence,e->domain,e->pid,e->nr,e->result);
+        int bytes=snprintf(text+used,16384-used,"MOUNT_ABI_ERROR seq=%llu domain=%llu native_pid=%llu nr=%llu result=%lld flags=%#llx\n",
+            e->sequence,e->domain,e->pid,e->nr,e->result,e->flags);
         if(bytes<0||(size_t)bytes>=16384-used){used=16383;break;}used+=(size_t)bytes;
     }
     int error=SYSCTL_OUT(req,text,used+1);

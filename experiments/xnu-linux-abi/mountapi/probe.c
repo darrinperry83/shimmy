@@ -174,7 +174,7 @@ static int readonly_mount_tree(void)
     CHECK(mkdir(source,0700)==0&&mkdir(alias,0700)==0);
     CHECK(mkdir("/tmp/attr-source/kid",0700)==0);
     CHECK(mount("tmpfs","/tmp/attr-source/kid","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
-    int file=open("/tmp/attr-source/kid/data",O_CREAT|O_WRONLY,0600);
+    int file=open("/tmp/attr-source/kid/data",O_CREAT|O_WRONLY,0700);
     CHECK(file>=0&&write(file,"data",4)==4&&close(file)==0);
     CHECK(mount(source,alias,NULL,MS_BIND|MS_REC,NULL)==0);
     pid_t child=fork();CHECK(child>=0);
@@ -195,7 +195,14 @@ static int readonly_mount_tree(void)
         errno=0;CHECK(mkdir("/tmp/attr-alias/kid/forbidden",0700)==-1&&errno==EROFS);
         file=open("/tmp/attr-source/kid/data",O_WRONLY);
         CHECK(file>=0&&close(file)==0);
+        CHECK(mount(NULL,"/tmp/attr-alias/kid",NULL,MS_REMOUNT|MS_BIND|MS_NOSUID|MS_NODEV|MS_RDONLY|MS_NOEXEC,NULL)==0);
+        CHECK(statfs(path,&state)==0&&(state.f_flags&(ST_RDONLY|ST_NOEXEC))==(ST_RDONLY|ST_NOEXEC));
+        errno=0;CHECK(access(path,X_OK)==-1&&errno==EACCES);
+        char *args[]={(char *)path,NULL},*env[]={NULL};
+        errno=0;CHECK(execve(path,args,env)==-1&&errno==EACCES);
+        CHECK(access("/tmp/attr-source/kid/data",X_OK)==0);
         CHECK(mount(NULL,"/tmp/attr-alias/kid",NULL,MS_REMOUNT|MS_BIND|MS_NOSUID|MS_NODEV,NULL)==0);
+        CHECK(statfs(path,&state)==0&&!(state.f_flags&ST_NOEXEC)&&access(path,X_OK)==0);
         file=open(path,O_WRONLY);
         CHECK(file>=0&&close(file)==0);
         CHECK(statfs(alias,&state)==0&&(state.f_flags&ST_RDONLY));
@@ -208,6 +215,7 @@ static int readonly_mount_tree(void)
     int status;
     CHECK(waitpid(child,&status,0)==child&&status==0);
     CHECK(mkdir("/tmp/attr-alias/writable",0700)==0);
+    CHECK(access("/tmp/attr-alias/kid/data",X_OK)==0);
     file=open("/tmp/attr-alias/kid/data",O_WRONLY);
     CHECK(file>=0&&close(file)==0);
     CHECK(umount2(alias,MNT_DETACH)==0&&umount2("/tmp/attr-source/kid",MNT_DETACH)==0);

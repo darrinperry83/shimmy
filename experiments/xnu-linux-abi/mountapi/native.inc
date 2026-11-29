@@ -27,7 +27,7 @@ struct rd_fscontext {
     char source[MAXPATHLEN];
     bool has_source;
     mount_t mp;vnode_t root,anchor;thread_call_t cleanup;
-    bool initial_view_readonly;
+    uint32_t initial_view_restrictions;
     bool mounted,mount_fd,attached,private_attached;int flags;bool pending_ro;
 };
 static void rd_fs_retain(struct rd_fscontext *fs){os_ref_retain(&fs->refs);}
@@ -143,7 +143,7 @@ static int rd_fs_create(proc_t p,struct rd_fscontext *fs,vnode_t source)
         if(!error)error=vnode_ref(root);
         if(!error){
             fs->root=root;
-            fs->initial_view_readonly=source&&rd_linux_mntview_readonly(p,vnode_mount(source));
+            fs->initial_view_restrictions=source?rd_linux_mntview_restrictions(p,vnode_mount(source)):0;
             (void)VFS_START(mp,0,ctx);
         }
         if(root)vnode_put(root);
@@ -203,7 +203,7 @@ rd_mntview_attr_selected(struct rd_mntview *view,struct rd_mntentry *entry,
 /* The mount command lock keeps the attachments stable through validation.
  * Publish a recursive bind update together, after checking every mount. */
 static int
-rd_mntview_set_readonly(proc_t p,vnode_t vnode,bool recursive,bool readonly)
+rd_mntview_set_restrictions(proc_t p,vnode_t vnode,bool recursive,uint32_t set,uint32_t clear)
 {
     struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
     if(!view)return ENOTSUP;
@@ -217,24 +217,25 @@ rd_mntview_set_readonly(proc_t p,vnode_t vnode,bool recursive,bool readonly)
          * the sole attachment and no mount descriptor shares it. */
         if(recursive||!fs||fs->kind!=RD_FS_TMPFS||os_ref_get_count(&fs->refs)!=1){
             error=ENOTSUP;
-        }else if(readonly!=vfs_isrdonly(root->mount)){
-            if(readonly)error=rd_mntview_check_writers(root->mount);
-            if(!error){
-                int flags=root->mount->mnt_flag&rd_bind_inherited_flags;
-                error=rd_fs_update(fs,readonly?flags|MNT_RDONLY:flags&~MNT_RDONLY);
-            }
+        }else{
+            uint32_t current=root->mount->mnt_flag&rd_bind_inherited_flags;
+            uint32_t desired=(current&~clear)|set;
+            if((desired&~current)&MNT_RDONLY)error=rd_mntview_check_writers(root->mount);
+            if(!error&&desired!=current)error=rd_fs_update(fs,desired);
         }
     }else{
         for(struct rd_mntentry *entry=view->entries;entry&&!error;entry=entry->next){
             if(!rd_mntview_attr_selected(view,entry,root,recursive))continue;
             if(strcmp(entry->mount->mnt_vfsstat.f_fstypename,"rdbindfs"))error=ENOTSUP;
-            else if(readonly&&!entry->readonly&&!vfs_isrdonly(entry->mount))
+            else if((clear&~set&MNT_NOEXEC)&&(entry->mount->mnt_flag&MNT_NOEXEC))error=ENOTSUP;
+            else if((set&MNT_RDONLY)&&!(entry->restrictions&MNT_RDONLY)&&!vfs_isrdonly(entry->mount))
                 error=rd_mntview_check_writers(entry->mount);
         }
         if(!error){
             lck_mtx_lock(&view->lock);
             for(struct rd_mntentry *entry=view->entries;entry;entry=entry->next)
-                if(rd_mntview_attr_selected(view,entry,root,recursive))entry->readonly=readonly;
+                if(rd_mntview_attr_selected(view,entry,root,recursive))
+                    entry->restrictions=(entry->restrictions&~clear)|set;
             lck_mtx_unlock(&view->lock);
         }
     }
@@ -246,15 +247,18 @@ static int
 rd_mntview_remount(proc_t p,vnode_t vnode,uint64_t flags)
 {
     if(!(flags&4096))return ENOTSUP;
-    const uint32_t preserved=MNT_NOSUID|MNT_NODEV|MNT_NOEXEC|MNT_NOATIME|MNT_STRICTATIME;
+    const uint32_t preserved=MNT_NOSUID|MNT_NODEV|MNT_NOATIME|MNT_STRICTATIME;
     uint32_t desired=0;
     if(flags&2)desired|=MNT_NOSUID;
     if(flags&4)desired|=MNT_NODEV;
-    if(flags&8)desired|=MNT_NOEXEC;
     if(flags&1024)desired|=MNT_NOATIME;
     if(flags&0x1000000)desired|=MNT_STRICTATIME;
     if((vnode_mount(vnode)->mnt_flag&preserved)!=desired)return ENOTSUP;
-    return rd_mntview_set_readonly(p,vnode,false,(flags&1)!=0);
+    uint32_t restrictions=0;
+    if(flags&1)restrictions|=MNT_RDONLY;
+    if(flags&8)restrictions|=MNT_NOEXEC;
+    return rd_mntview_set_restrictions(p,vnode,false,restrictions,
+        (MNT_RDONLY|MNT_NOEXEC)&~restrictions);
 }
 
 int rd_linux_fsconfig(proc_t p,int fd,uint64_t cmd,user_addr_t key,user_addr_t value,int64_t aux)
@@ -398,15 +402,17 @@ rd_linux_mount_setattr(proc_t p,int fd,user_addr_t path,uint64_t flags,
         if((flags&~(nofollow|recursive))||!rd_linux_has_mount_view(p))return ENOTSUP;
         int error=copyin(address,&attr,sizeof(attr));
         if(error)return error;
-        if(attr.userns||attr.propagation||((attr.set|attr.clear)&~1ULL))return ENOTSUP;
+        if(attr.userns||attr.propagation||((attr.set|attr.clear)&~9ULL))return ENOTSUP;
         error=rd_linux_mount_authorize(p);if(error)return error;
         struct nameidata nd;
         NDINIT(&nd,LOOKUP,OP_MOUNT,flags&nofollow?NOFOLLOW:FOLLOW,UIO_USERSPACE64,
             path,vfs_context_current());
         error=nameiat(&nd,fd==-100?AT_FDCWD:fd);
         if(!error){
-            if(attr.set|attr.clear)
-                error=rd_mntview_set_readonly(p,nd.ni_vp,(flags&recursive)!=0,(attr.set&1)!=0);
+            uint32_t set=(attr.set&1?MNT_RDONLY:0)|(attr.set&8?MNT_NOEXEC:0);
+            uint32_t clear=(attr.clear&1?MNT_RDONLY:0)|(attr.clear&8?MNT_NOEXEC:0);
+            if(set|clear)
+                error=rd_mntview_set_restrictions(p,nd.ni_vp,(flags&recursive)!=0,set,clear);
             else if(!vnode_isvroot(nd.ni_vp))error=EINVAL;
             vnode_put(nd.ni_vp);
             nameidone(&nd);
@@ -456,7 +462,7 @@ rd_fs_stage_attachment(struct rd_fscontext *fs,struct rd_mntentry **slot,
     fs->anchor=covered;
     fs->mp->mnt_vnodecovered=covered;
     fs->attached=fs->private_attached=true;
-    (*slot)->readonly=fs->initial_view_readonly;
+    (*slot)->restrictions=fs->initial_view_restrictions;
     return 0;
 }
 

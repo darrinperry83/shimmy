@@ -10,7 +10,7 @@ struct rd_mntentry {
     mount_t mount;
     vnode_t root,covered;
     struct rd_fscontext *owner;
-    bool readonly;
+    uint32_t restrictions;
 };
 struct rd_mntview {
     struct rd_mntns base;
@@ -118,7 +118,7 @@ rd_linux_unshare_mounts(proc_t p)
         fresh->move_generation=old->move_generation;
         for(struct rd_mntentry *entry=old->entries;entry&&!error;entry=entry->next){
             error=rd_mntentry_add(&reverse,entry->mount,entry->root,entry->covered,entry->owner);
-            if(!error)reverse->readonly=entry->readonly;
+            if(!error)reverse->restrictions=entry->restrictions;
         }
         while(reverse){
             struct rd_mntentry *entry=reverse;reverse=entry->next;
@@ -136,25 +136,25 @@ rd_linux_unshare_mounts(proc_t p)
     return error;
 }
 
-bool
-rd_mntview_path_readonly(const void *snapshot,mount_t mount)
+uint32_t
+rd_mntview_path_restrictions(const void *snapshot,mount_t mount)
 {
     for(const struct rd_mntentry *entry=snapshot;entry;entry=entry->next)
-        if(entry->mount==mount)return entry->readonly;
-    return false;
+        if(entry->mount==mount)return entry->restrictions;
+    return 0;
 }
 
-bool
-rd_linux_mntview_readonly(proc_t p,mount_t mount)
+uint32_t
+rd_linux_mntview_restrictions(proc_t p,mount_t mount)
 {
-    if(!p||!mount||!(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX))return false;
+    if(!p||!mount||!(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX))return 0;
     struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
-    if(!view)return false;
+    if(!view)return 0;
     lck_mtx_lock(&view->lock);
-    bool readonly=rd_mntview_path_readonly(view->entries,mount);
+    uint32_t restrictions=rd_mntview_path_restrictions(view->entries,mount);
     lck_mtx_unlock(&view->lock);
     rd_linux_mntns_release(&view->base);
-    return readonly;
+    return restrictions;
 }
 
 /* A pinned map is passed into XNU's path builder. Its name-cache lock
@@ -184,7 +184,7 @@ rd_mntview_copy_locked(struct rd_mntview *view,struct rd_mntentry **copy)
     int error=0;
     for(struct rd_mntentry *entry=view->entries;entry&&!error;entry=entry->next){
         error=rd_mntentry_add(copy,entry->mount,entry->root,entry->covered,entry->owner);
-        if(!error)(*copy)->readonly=entry->readonly;
+        if(!error)(*copy)->restrictions=entry->restrictions;
     }
     return error;
 }
