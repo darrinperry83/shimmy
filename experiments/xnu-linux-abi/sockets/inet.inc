@@ -67,8 +67,13 @@ rd_sock_encode_inet_address(const struct sockaddr *sa, unsigned char *bytes, uin
 enum {
     RD_SOL_SOCKET=1,
     RD_SO_PRIORITY=12,
-    RD_IP_TOS=1, RD_IP_TTL=2, RD_IP_PKTINFO=8, RD_IP_RECVTTL=12, RD_IP_FREEBIND=15,
+    RD_IP_TOS=1, RD_IP_TTL=2, RD_IP_PKTINFO=8, RD_IP_MTU_DISCOVER=10,
+    RD_IP_RECVTTL=12, RD_IP_FREEBIND=15,
+    RD_IP_MULTICAST_IF=32, RD_IP_MULTICAST_TTL=33, RD_IP_MULTICAST_LOOP=34,
+    RD_IP_ADD_MEMBERSHIP=35, RD_IP_DROP_MEMBERSHIP=36,
     RD_IP_UNICAST_IF=50, RD_IPV6_UNICAST_IF=76,
+    RD_IPV6_MULTICAST_IF=17, RD_IPV6_MULTICAST_HOPS=18, RD_IPV6_MULTICAST_LOOP=19,
+    RD_IPV6_JOIN_GROUP=20, RD_IPV6_LEAVE_GROUP=21, RD_IPV6_V6ONLY=26,
     RD_IPV6_UNICAST_HOPS=16, RD_IPV6_RECVPKTINFO=49, RD_IPV6_RECVHOPLIMIT=51,
     RD_IPV6_PKTINFO=50, RD_IPV6_HOPLIMIT=52,
     RD_SO_BINDTODEVICE=25, RD_SO_BINDTOIFINDEX=62,
@@ -83,13 +88,25 @@ rd_inet_native_option(int family, uint64_t level, uint64_t name)
         case RD_IP_TOS: return IP_TOS;
         case RD_IP_TTL: return IP_TTL;
         case RD_IP_PKTINFO: return IP_PKTINFO;
+        case RD_IP_MTU_DISCOVER: return IP_DONTFRAG;
         case RD_IP_RECVTTL: return IP_RECVTTL;
+        case RD_IP_MULTICAST_IF: return IP_MULTICAST_IF;
+        case RD_IP_MULTICAST_TTL: return IP_MULTICAST_TTL;
+        case RD_IP_MULTICAST_LOOP: return IP_MULTICAST_LOOP;
+        case RD_IP_ADD_MEMBERSHIP: return IP_ADD_MEMBERSHIP;
+        case RD_IP_DROP_MEMBERSHIP: return IP_DROP_MEMBERSHIP;
         default: return 0;
         }
     }
     if (level==IPPROTO_IPV6 && family==AF_INET6) {
         switch (name) {
         case RD_IPV6_UNICAST_HOPS: return IPV6_UNICAST_HOPS;
+        case RD_IPV6_MULTICAST_IF: return IPV6_MULTICAST_IF;
+        case RD_IPV6_MULTICAST_HOPS: return IPV6_MULTICAST_HOPS;
+        case RD_IPV6_MULTICAST_LOOP: return IPV6_MULTICAST_LOOP;
+        case RD_IPV6_JOIN_GROUP: return IPV6_JOIN_GROUP;
+        case RD_IPV6_LEAVE_GROUP: return IPV6_LEAVE_GROUP;
+        case RD_IPV6_V6ONLY: return IPV6_V6ONLY;
         case RD_IPV6_RECVHOPLIMIT: return IPV6_RECVHOPLIMIT;
         case RD_IPV6_RECVPKTINFO: return IPV6_RECVPKTINFO;
         default: return 0;
@@ -122,8 +139,51 @@ rd_inet_option(proc_t p, struct socket *so, bool set, int name, const uint64_t a
         .sopt_dir=set?SOPT_SET:SOPT_GET,.sopt_level=(int)args[1],.sopt_name=name,
         .sopt_val=args[3],.sopt_valsize=length,.sopt_p=p,
     };
+    bool ipv4=option.sopt_level==IPPROTO_IP;
+    struct group_req group={};
+    int scalar=0;
+    bool mtu_discovery=ipv4&&name==IP_DONTFRAG;
+    if (mtu_discovery) {
+        /* DONT has a native equivalent. The other Linux PMTU policies
+         * have route-cache semantics that the native DF bit cannot express. */
+        if (length<sizeof(scalar)) return EINVAL;
+        if (set && copyin(args[3],&scalar,sizeof(scalar))) return EFAULT;
+        if (scalar) return scalar<0||scalar>5?EINVAL:ENOTSUP;
+        option.sopt_val=CAST_USER_ADDR_T(&scalar);
+        option.sopt_valsize=sizeof(scalar);
+        option.sopt_p=kernproc;
+    } else if (ipv4 && set && (name==IP_ADD_MEMBERSHIP||name==IP_DROP_MEMBERSHIP) &&
+        length>=sizeof(struct ip_mreqn)) {
+        struct ip_mreqn request;
+        if (copyin(args[3],&request,sizeof(request))) return EFAULT;
+        if (request.imr_ifindex<0) return ENODEV;
+        if (request.imr_ifindex) {
+            /* Darwin's legacy membership takes an address only. The RFC
+             * 3678 form preserves Linux's explicit interface index. */
+            struct sockaddr_in address={.sin_len=sizeof(address),.sin_family=AF_INET,
+                .sin_addr=request.imr_multiaddr};
+            group.gr_interface=(uint32_t)request.imr_ifindex;
+            memcpy(&group.gr_group,&address,sizeof(address));
+            option.sopt_name=name==IP_ADD_MEMBERSHIP?MCAST_JOIN_GROUP:MCAST_LEAVE_GROUP;
+            option.sopt_val=CAST_USER_ADDR_T(&group);
+            option.sopt_valsize=sizeof(group);
+            option.sopt_p=kernproc;
+        }
+    } else if (ipv4 && set && (name==IP_MULTICAST_TTL||name==IP_MULTICAST_LOOP)) {
+        if (!length) return EINVAL;
+        if (copyin(args[3],&scalar,length<sizeof(scalar)?1:sizeof(scalar))) return EFAULT;
+        if (name==IP_MULTICAST_LOOP) scalar=!!scalar;
+        else if (scalar==-1) scalar=IP_DEFAULT_MULTICAST_TTL;
+        option.sopt_val=CAST_USER_ADDR_T(&scalar);
+        option.sopt_valsize=sizeof(scalar);
+        option.sopt_p=kernproc;
+    }
     int error=rd_inet_check_option(so,&option);
     if (!error) error=set?sosetoptlock(so,&option,1):sogetoptlock(so,&option,1);
+    if (!error && !set && mtu_discovery) {
+        if (scalar) return ENOTSUP;
+        if (copyout(&scalar,args[3],sizeof(scalar))) return EFAULT;
+    }
     length=(uint32_t)option.sopt_valsize;
     return error||set?error:copyout(&length,args[4],sizeof(length));
 }
