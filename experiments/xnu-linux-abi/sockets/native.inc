@@ -83,6 +83,18 @@ bool rd_linux_socket_domain(struct socket *so,uint64_t *domain)
  lck_spin_lock(&rd_sock_lock);struct rd_sock *s=rd_sock_find_locked(so);
  bool owned=s!=NULL;if(owned)*domain=s->domain;lck_spin_unlock(&rd_sock_lock);return owned;
 }
+bool rd_linux_udp_reuseaddr(struct socket *so,struct socket *peer,bool wildcard)
+{
+ if(SOCK_PROTO(so)!=IPPROTO_UDP||SOCK_PROTO(peer)!=IPPROTO_UDP)return false;
+ lck_spin_lock(&rd_sock_lock);
+ struct rd_sock *source=rd_sock_find_locked(so),*existing=rd_sock_find_locked(peer);
+ /* Inside a Linux domain both UDP endpoints opt in with SO_REUSEADDR.
+  * For a native wildcard peer, require its explicit Darwin port sharing. */
+ bool share=source&&(existing?source->domain==existing->domain&&
+     (peer->so_options&SO_REUSEADDR):wildcard&&(peer->so_options&SO_REUSEPORT));
+ lck_spin_unlock(&rd_sock_lock);
+ return share;
+}
 int rd_linux_socket_state_kqfilter(struct fileproc *,struct knote *,struct kevent_qos_s *);
 static int rd_sock_ioctl(struct fileproc *,u_long,caddr_t,vfs_context_t);
 static void rd_sock_register(struct rd_sock *);
@@ -501,7 +513,7 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
    else{struct sockopt option={.sopt_dir=SOPT_GET,.sopt_level=SOL_SOCKET,.sopt_name=SO_ERROR,.sopt_val=CAST_USER_ADDR_T(&native_error),.sopt_valsize=sizeof(native_error),.sopt_p=kernproc};
     error=sogetoptlock(so,&option,1);
     if(!error){int translated=rd_linux_socket_errno(native_error);uint32_t copied=MIN(length,4U);error=copied?copyout(&translated,a[3],copied):0;if(!error)error=copyout(&copied,a[4],4);}}
-  }else{int native=a[2]==2?SO_REUSEADDR:a[2]==3?SO_TYPE:a[2]==4?SO_ERROR:a[2]==7?SO_SNDBUF:a[2]==8?SO_RCVBUF:0;
+  }else{int native=a[2]==2?SO_REUSEADDR:a[2]==3?SO_TYPE:a[2]==4?SO_ERROR:a[2]==7?SO_SNDBUF:a[2]==8?SO_RCVBUF:a[2]==15?SO_REUSEPORT:0;
    if(!native)error=ENOPROTOOPT;
    else{uint32_t length=(uint32_t)a[4];if(nr==209&&copyin(a[4],&length,4))error=EFAULT;
     if(!error){struct sockopt option={.sopt_dir=nr==208?SOPT_SET:SOPT_GET,.sopt_level=SOL_SOCKET,.sopt_name=native,.sopt_val=a[3],.sopt_valsize=length,.sopt_p=p};

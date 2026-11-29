@@ -432,6 +432,8 @@ int rd_inp_ipv4_scope(const struct inpcb *, struct in_addr, unsigned int *);''')
 #define INP2_RDXNU_BIND_IF              0x01000000 /* Linux ingress interface binding */
 #define INP2_RDXNU_FREEBIND             0x02000000 /* Linux IPv4 bind before address assignment */''').encode())
  p,before,s=read('bsd/netinet/in_pcb.c')
+ s=replace_once(s,'int\nin_pcbbind(struct inpcb *inp,',
+     'bool rd_linux_udp_reuseaddr(struct socket *,struct socket *,bool);\nint\nin_pcbbind(struct inpcb *inp,')
  start=s.index('\nin_pcbbind(struct inpcb *inp,')
  end=s.index('\n}',start)+2
  binding=s[start:end]
@@ -450,6 +452,17 @@ int rd_inp_ipv4_scope(const struct inpcb *, struct in_addr, unsigned int *);''')
 \t\t\t\t * Opportunistically determine the outbound''','''\t\t\t} else if (ifa != NULL) {
 \t\t\t\t/*
 \t\t\t\t * Opportunistically determine the outbound''')
+ binding=replace_once(binding,'\tint reuseport = (so->so_options & SO_REUSEPORT);',
+     '\tint reuseport = (so->so_options & SO_REUSEPORT);\n'
+     '\tbool reuseaddr = (so->so_options & SO_REUSEADDR) != 0;')
+ binding=replace_once(binding,'''\t\t\t\t    INPLOOKUP_WILDCARD)) != NULL &&
+\t\t\t    (SIN(nam)->sin_addr.s_addr != INADDR_ANY ||''','''\t\t\t\t    INPLOOKUP_WILDCARD)) != NULL &&
+\t\t\t    !(reuseaddr && rd_linux_udp_reuseaddr(so, t->inp_socket,
+\t\t\t    SIN(nam)->sin_addr.s_addr == INADDR_ANY && t->inp_laddr.s_addr == INADDR_ANY)) &&
+\t\t\t    (SIN(nam)->sin_addr.s_addr != INADDR_ANY ||''')
+ binding=replace_once(binding,'''\t\t\t    (reuseport & t->inp_socket->so_options) == 0 &&''','''\t\t\t    (reuseport & t->inp_socket->so_options) == 0 &&
+\t\t\t    !(reuseaddr && rd_linux_udp_reuseaddr(so, t->inp_socket,
+\t\t\t    SIN(nam)->sin_addr.s_addr == INADDR_ANY && t->inp_laddr.s_addr == INADDR_ANY)) &&''')
  s=s[:start]+binding+s[end:]
  anchor='\nint\nin_pcbladdr(struct inpcb *inp,'
  s=replace_once(s,anchor,'''
@@ -491,6 +504,28 @@ rd_inp_ipv4_scope(const struct inpcb *inp, struct in_addr dst, unsigned int *sco
     if (ifp && (inp->inp_flags2 & INP2_RDXNU_BIND_IF) && inp->inp_boundifp != ifp) {
         return TRUE;
     }""").encode())
+ p,before,s=read('bsd/netinet6/in6_pcb.c')
+ s=replace_once(s,'int\nin6_pcbbind(struct inpcb *inp,',
+     'bool rd_linux_udp_reuseaddr(struct socket *,struct socket *,bool);\nint\nin6_pcbbind(struct inpcb *inp,')
+ start=s.index('\nin6_pcbbind(struct inpcb *inp,')
+ end=s.index('\n}',start)+2
+ binding=s[start:end]
+ binding=replace_once(binding,'\tint wild = 0, reuseport = (so->so_options & SO_REUSEPORT);',
+     '\tint wild = 0, reuseport = (so->so_options & SO_REUSEPORT);\n'
+     '\tbool reuseaddr = (so->so_options & SO_REUSEADDR) != 0;')
+ v6_share='''!(reuseaddr && rd_linux_udp_reuseaddr(so, t->inp_socket,
+                    IN6_IS_ADDR_UNSPECIFIED(&sin6.sin6_addr) &&
+                    IN6_IS_ADDR_UNSPECIFIED(&t->in6p_laddr))) &&'''
+ binding=replace_once(binding,'\t\t\t\tif (t != NULL &&\n\t\t\t\t    (!IN6_IS_ADDR_UNSPECIFIED',
+     '\t\t\t\tif (t != NULL &&\n\t\t\t\t    '+v6_share+'\n\t\t\t\t    (!IN6_IS_ADDR_UNSPECIFIED')
+ binding=replace_once(binding,'\t\t\t    (reuseport & t->inp_socket->so_options) == 0 &&',
+     '\t\t\t    (reuseport & t->inp_socket->so_options) == 0 &&\n\t\t\t    '+v6_share)
+ v4_share='!(reuseaddr && rd_linux_udp_reuseaddr(so, t->inp_socket, t->inp_laddr.s_addr == INADDR_ANY)) &&'
+ binding=replace_once(binding,'\t\t\t\t\tif (t != NULL &&\n\t\t\t\t\t    !(t->inp_socket->so_options & SO_REUSEPORT)',
+     '\t\t\t\t\tif (t != NULL &&\n\t\t\t\t\t    '+v4_share+'\n\t\t\t\t\t    !(t->inp_socket->so_options & SO_REUSEPORT)')
+ binding=replace_once(binding,'t->inp_socket->so_options) == 0 &&\n\t\t\t\t    (t->inp_laddr.s_addr',
+     't->inp_socket->so_options) == 0 &&\n\t\t\t\t    '+v4_share+'\n\t\t\t\t    (t->inp_laddr.s_addr')
+ edits[p]=(before,(s[:start]+binding+s[end:]).encode())
  p,before,s=read('bsd/netinet/tcp_input.c')
  anchor="\t/* Get listener's no-cellular information, if any */"
  s=replace_once(s,anchor,"    bool head_linux_bound=(oinp->inp_flags2 & INP2_RDXNU_BIND_IF)!=0;\n"+anchor)
