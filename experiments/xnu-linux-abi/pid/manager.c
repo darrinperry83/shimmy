@@ -32,6 +32,15 @@ static int drain_console(int fd){
  return got==0||errno==EAGAIN||errno==EWOULDBLOCK||errno==EIO?0:-1;
 }
 static void timeout(int signal){(void)signal;expired=1;if(child>0)kill(-child,SIGKILL);static const char message[]="PID1_MANAGER_TIMEOUT\n";write(2,message,sizeof(message)-1);}
+static int wait_for_private_mount_cleanup(void){
+ for(unsigned attempt=0;attempt<60;attempt++){
+  uint64_t pending=0;size_t size=sizeof(pending);
+  if(sysctlbyname("kern.rdxnu_mount_cleanup_pending",&pending,&size,NULL,0))return -1;
+  if(!pending)return 0;
+  usleep(100000);
+ }
+ errno=EBUSY;return -1;
+}
 /* Disposable native diagnostic cleanup only. This does not implement Linux
  * namespace/domain mount lifetime. Never unmount the root or unrelated mounts. */
 static int cleanup_mounts(const char *root){
@@ -54,8 +63,9 @@ static int cleanup_mounts(const char *root){
  return 0;
 }
 int main(int argc,char **argv){
- if((argc<2||argc>4)||geteuid()!=0)return 2;
+ if((argc<2||argc>5)||geteuid()!=0)return 2;
  bool capture=argc>=3&&!strcmp(argv[2],"console");if(argc>=3&&!capture)return 2;
+ const char *receipt=argc==5?argv[4]:NULL;
 #ifdef RD_EXERCISE_LOGIN
  if(!capture)return 2;
 #endif
@@ -67,7 +77,7 @@ int main(int argc,char **argv){
 #ifdef RD_EXERCISE_LOGIN
  alarm(45);
 #else
- alarm(20);
+ alarm(receipt?35:20);
 #endif
  fflush(NULL);pid_t parent=getpid();child=fork();if(child<0)return 2;
  if(!child){
@@ -76,19 +86,26 @@ int main(int argc,char **argv){
   if(capture){close(master);if(dup2(slave,0)<0||dup2(slave,1)<0||dup2(slave,2)<0)_exit(120);if(slave>2)close(slave);}
   if(chroot(argv[1])||chdir("/")||
      sysctlbyname("kern.rdxnu_linux_domain",&key,&size,&command,sizeof(command))||!key){perror("PID1_MANAGER_SETUP_ERROR");_exit(120);}
-  if(argc==4&&sysctlbyname("kern.rdxnu_linux_cmdline",NULL,NULL,argv[3],strlen(argv[3])+1)){perror("PID1_MANAGER_CMDLINE_ERROR");_exit(120);}
+  if(argc>=4&&sysctlbyname("kern.rdxnu_linux_cmdline",NULL,NULL,argv[3],strlen(argv[3])+1)){perror("PID1_MANAGER_CMDLINE_ERROR");_exit(120);}
   char *args[]={"/usr/bin/pid-probe","manager",NULL},*env[]={NULL};execve(args[0],args,env);perror("PID1_MANAGER_EXEC_ERROR");_exit(121);
  }
- int status=0;pid_t got;
+ int status=0;pid_t got;bool complete=false;
  if(capture){close(slave);for(;;){
    if(drain_console(master))goto capture_error;
 #ifdef RD_EXERCISE_LOGIN
    if(rd_login_progress(master))goto capture_error;
 #endif
    got=waitpid(child,&status,WNOHANG);if(got==child)break;if(got<0&&errno!=EINTR)goto capture_error;
+   if(receipt&&!complete&&access(receipt,F_OK)==0){
+    complete=true;
+    if(kill(child,SIGKILL)<0&&errno!=ESRCH)goto capture_error;
+   }
    struct pollfd event={.fd=master,.events=POLLIN};if(poll(&event,1,100)<0&&errno!=EINTR)goto capture_error;
   }}else do{got=waitpid(child,&status,0);}while(got<0&&errno==EINTR);
  alarm(0);child=0;if(got<0||getpid()!=parent)return 1;
+ if(receipt&&wait_for_private_mount_cleanup()){
+  perror("PID1_MANAGER_PRIVATE_MOUNT_CLEANUP_ERROR");return 1;
+ }
  if(cleanup_mounts(root))return 1;
  if(capture){if(drain_console(master)){perror("PID1_MANAGER_FINAL_DRAIN_ERROR");return 1;}close(master);puts("PID1_MANAGER_NATIVE_CONSOLE_CAPTURE_PASS");}
  puts("PID1_MANAGER_MOUNT_CLEANUP_PASS");
@@ -98,6 +115,8 @@ int main(int argc,char **argv){
  if(rd_login_pass()&&!expired){puts("XNU_SYSTEMD_GETTY_LOGIN_RESTART_PASS");return 0;}
  return expired?124:1;
 #else
+ if(receipt&&!expired&&complete)puts("PID1_MANAGER_TEST_COMPLETE");
+ if(receipt&&!expired&&!complete)return 1;
  return expired?124:0;
 #endif
  capture_error:

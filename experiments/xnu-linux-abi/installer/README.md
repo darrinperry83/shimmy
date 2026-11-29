@@ -161,6 +161,26 @@ The installed root uses its own systemd default target. To open the recovery
 root, stop the console and restart it without `--installed`. Both commands
 require the verified disposable VM.
 
+### Run a service check without the display
+
+Once the candidate kernel is running and the trial APFS root is mounted,
+run a Linux shell fixture directly through systemd in the same VM. Stop the
+interactive console first so the diagnostic owns the trial root. Set
+`kernel_uuid` to the UUID of the running candidate.
+
+```sh
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --stop
+python3 experiments/xnu-linux-abi/installer/qualify_systemd_vm.py \
+  --kernel "$kernel_uuid" --mount-namespaces ./check-service.sh
+```
+
+Give the fixture a Linux shebang and have it return its check's exit status.
+The launcher saves console output, fixture output, and mount diagnostics
+under `out/checkpoints/<kernel-uuid>/`. Omit `--mount-namespaces` when the
+fixture uses the default mount configuration. The diagnostic uses systemd's
+kernel-command-line target for the fixture. Use the separate installed-volume
+boot to qualify the normal target and interactive console.
+
 ## Install from VM recovery onto a fresh volume
 
 Prepare a fresh trial volume in the same APFS container and start the recovery
