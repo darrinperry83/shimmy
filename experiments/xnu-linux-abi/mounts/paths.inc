@@ -5,6 +5,7 @@ int rd_linux_fsync(proc_t, int, bool);
 int rd_linux_chroot(proc_t, user_addr_t);
 int rd_linux_mknodat(proc_t, int, user_addr_t, mode_t);
 int rd_linux_record_lock(proc_t, int, unsigned, user_addr_t);
+int rd_linux_dupfd_query(proc_t,int,int,int32_t *);
 int rd_linux_interval_timer(proc_t, bool, unsigned, user_addr_t, user_addr_t);
 int rd_linux_utimensat(int, user_addr_t, user_addr_t, uint32_t);
 static int64_t rd_linux_mount_paths(struct proc *p,arm_saved_state_t *state,uint64_t nr)
@@ -39,7 +40,10 @@ static int64_t rd_linux_mount_paths(struct proc *p,arm_saved_state_t *state,uint
         if (nr == 54) a4 &= ~0x1000ULL;
         else a3 &= ~0x1000ULL;
     }
-    if(nr==25){
+    if(nr==25&&a1==1027){
+        error=rd_linux_dupfd_query(p,(int)a0,(int)a2,&result);
+        return error?-rd_linux_errno(error):result;
+    }else if(nr==25){
         error=rd_linux_record_lock(p,(int)a0,(unsigned)a1,a2);
     }else if(nr==82||nr==83){
         error=rd_linux_fsync(p,(int)a0,nr==83);

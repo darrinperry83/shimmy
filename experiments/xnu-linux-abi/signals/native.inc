@@ -28,6 +28,20 @@ static uint64_t rd_sig_linux_mask(sigset_t native)
     for(unsigned i=1;i<NSIG;i++){int n=rd_sig_linux(i);if(n&&(native&sigmask(i)))result|=1ULL<<(n-1);}
     return result;
 }
+void rd_linux_signal_status(proc_t p,uint64_t *blocked,uint64_t *ignored,uint64_t *caught)
+{
+    sigset_t explicit_ignore=0;
+    proc_lock(p);
+    for(unsigned signal=1;signal<NSIG;signal++)
+        if(SIGACTION(p,signal)==(user_addr_t)SIG_IGN)explicit_ignore|=sigmask(signal);
+    sigset_t installed=p->p_sigcatch;
+    struct uthread *leader=TAILQ_FIRST(&p->p_uthlist);
+    *blocked=leader?(leader->rd_linux_mask&~rd_sig_linux_mask(~(sigset_t)0))|
+        rd_sig_linux_mask(leader->uu_sigmask):0;
+    proc_unlock(p);
+    *ignored=rd_sig_linux_mask(explicit_ignore);
+    *caught=rd_sig_linux_mask(installed);
+}
 static sigset_t rd_sig_native_mask(uint64_t linux)
 {
     sigset_t result=0;

@@ -23,6 +23,9 @@ def overlay(root,edits):
         '    else if(nr==161||nr==162){int error=rd_linux_set_uts_name(p,get_saved_state_reg(state,0),(int)get_saved_state_reg(state,1),nr==162);value=error?-rd_linux_errno(error):0;}\n    else if(nr==268){int error=rd_linux_setns(p,(int)get_saved_state_reg(state,0),(int)get_saved_state_reg(state,1));value=error?-rd_linux_errno(error):0;}\n    else if (nr == 291) value=rd_linux_statx(p,state);')
     s=replace_once(s,'    else if (nr == 291) value=rd_linux_statx(p,state);',
         '    else if(nr==29){int e=rd_linux_terminal_ioctl(p,(int)get_saved_state_reg(state,0),(uint32_t)get_saved_state_reg(state,1),get_saved_state_reg(state,2));value=e?-rd_linux_errno(e):0;}\n    else if((nr==25&&((get_saved_state_reg(state,1)>=5&&get_saved_state_reg(state,1)<=7)||(get_saved_state_reg(state,1)>=36&&get_saved_state_reg(state,1)<=38)))||nr==32||nr==33||nr==34||nr==36||nr==37||nr==38||nr==49||nr==50||nr==51||(nr>=52&&nr<=55)||nr==82||nr==83||nr==88||nr==102||nr==103||nr==276||nr==452)value=rd_linux_mount_paths(p,state,nr);\n    else if(nr==179||nr==148||nr==150||nr==169||nr==72||nr==17||nr==35||nr==39||nr==40||nr==43||nr==44||nr==46||nr==47||nr==61)value=rd_linux_mount_dispatch(p,state,nr);\n    else if (nr == 291) value=rd_linux_statx(p,state);')
+    s=replace_once(s,'    else if((nr==25&&((get_saved_state_reg(state,1)>=5',
+        '    else if(nr==25&&get_saved_state_reg(state,1)==1027)value=rd_linux_mount_paths(p,state,nr);\n'
+        '    else if((nr==25&&((get_saved_state_reg(state,1)>=5')
     # MAP_STACK is a Linux hint, not Darwin's similarly numbered flag.
     s=replace_once(s,'if ((flags & ~0x1832ULL) || !(flags & 2)) return -95;',
         'if ((flags & ~0x21833ULL) || ((flags & 3)!=1 && (flags & 3)!=2) || ((flags & 1)&&(flags & 0x20))) return -95;')
@@ -41,6 +44,19 @@ def overlay(root,edits):
         s=s.replace('uint64_t rd_linux_mount_id=0;', 'uint64_t rd_linux_mount_id=0;bool rd_linux_mount_root=false;')
         s=s.replace('rd_linux_statx_copyout(&source.sb64, ub, rd_linux_mount_id)', 'rd_linux_statx_copyout(&source.sb64, ub, rd_linux_mount_id, rd_linux_mount_root)')
         if relative.startswith('bsd/kern'):
+            s=replace_once(s,'bool\nfg_sendable(struct fileglob *fg)', '''int
+rd_linux_dupfd_query(proc_t p,int first,int second,int32_t *result)
+{
+    proc_fdlock(p);
+    struct fileproc *a=fp_get_noref_locked(p,first);
+    struct fileproc *b=fp_get_noref_locked(p,second);
+    if(a&&b)*result=a->fp_glob==b->fp_glob;
+    proc_fdunlock(p);
+    return a&&b?0:EBADF;
+}
+
+bool
+fg_sendable(struct fileglob *fg)''')
             start=s.index('int\nsys_fcntl_nocancel(')
             first_lock=s.index('\n\tcase F_SETLKWTIMEOUT:',start)
             last_lock=s.index('\n\tcase F_PREALLOCATE:',first_lock)

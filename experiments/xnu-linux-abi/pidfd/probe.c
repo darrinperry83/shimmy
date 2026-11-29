@@ -16,6 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 #define CHECK(e) do{if(!(e)){fprintf(stderr,"PIDFD_CHECK line=%d errno=%d: %s\n",__LINE__,errno,#e);return 1;}}while(0)
+#ifndef F_DUPFD_QUERY
+#define F_DUPFD_QUERY 1027
+#endif
 static int pidopen(pid_t pid,unsigned flags){return (int)syscall(SYS_pidfd_open,pid,flags);}
 static int pidsignal(int fd,int sig){return (int)syscall(SYS_pidfd_send_signal,fd,sig,NULL,0);}
 static int fdinfo(int fd,pid_t pid){
@@ -52,7 +55,16 @@ int main(int argc,char **argv){
  CHECK(pidsignal(self,0)==0);CHECK(pidsignal(-1,0)==-1&&errno==EBADF);CHECK(pidsignal(0,0)==-1&&errno==EBADF);
  char byte;CHECK(read(self,&byte,1)==-1&&errno==EINVAL);CHECK(write(self,"x",1)==-1&&errno==EINVAL);
  struct stat st;struct statfs fs;CHECK(fstat(self,&st)==0&&st.st_ino!=0);CHECK(fstatfs(self,&fs)==0);printf("PIDFD_FS=%lx mode=%o\n",(unsigned long)fs.f_type,st.st_mode);
- int again=pidopen(getpid(),0);struct stat other;CHECK(again>=0&&fstat(again,&other)==0&&st.st_ino==other.st_ino&&st.st_dev==other.st_dev);close(again);
+ int again=pidopen(getpid(),0);struct stat other;CHECK(again>=0&&fstat(again,&other)==0&&st.st_ino==other.st_ino&&st.st_dev==other.st_dev);
+ int self_alias=dup(self);CHECK(self_alias>=0);
+ int query=fcntl(self,F_DUPFD_QUERY,self_alias);
+ if(query<0){CHECK(errno==EINVAL);puts("LINUX_F_DUPFD_QUERY_UNAVAILABLE");}
+ else{
+  CHECK(query==1&&fcntl(self,F_DUPFD_QUERY,again)==0);
+  CHECK(fcntl(-1,F_DUPFD_QUERY,self)==-1&&errno==EBADF);
+  puts("LINUX_F_DUPFD_QUERY_PASS");
+ }
+ close(self_alias);close(again);
  CHECK(verify_identity(self,getpid())==0);
  CHECK(fdinfo(self,getpid()));siginfo_t info={0};CHECK(waitid(P_PIDFD,self,&info,WEXITED|WNOHANG)==-1&&errno==ECHILD);
  int sync[2];CHECK(pipe(sync)==0);pid_t child=fork();CHECK(child>=0);
@@ -63,11 +75,22 @@ int main(int argc,char **argv){
  int alias=dup(fd);CHECK(alias>=0);close(fd);fd=alias;
  struct pollfd poller={fd,POLLIN,0};CHECK(poll(&poller,1,0)==0);
  int ep=epoll_create1(EPOLL_CLOEXEC);struct epoll_event event={.events=EPOLLIN,.data.u64=0x123456};CHECK(ep>=0&&epoll_ctl(ep,EPOLL_CTL_ADD,fd,&event)==0);
+ int store=epoll_create1(EPOLL_CLOEXEC);struct epoll_event stored={.events=0,.data.u64=0x123457};
+ CHECK(store>=0&&epoll_ctl(store,EPOLL_CTL_ADD,fd,&stored)==0);
+ CHECK(epoll_wait(store,&stored,1,0)==0);
  CHECK(write(sync[1],"*",1)==1);close(sync[1]);CHECK(epoll_wait(ep,&event,1,5000)==1&&event.data.u64==0x123456&&(event.events&EPOLLIN));
  CHECK(poll(&poller,1,0)==1&&(poller.revents&POLLIN));
  CHECK(waitid(P_PIDFD,fd,&info,WEXITED|WNOWAIT)==0&&info.si_pid==child&&info.si_code==CLD_EXITED&&info.si_status==37);
+ CHECK(epoll_wait(store,&stored,1,0)==0);
  CHECK(fdinfo(fd,child));int zombie=pidopen(child,0);CHECK(zombie>=0);CHECK(pidsignal(zombie,0)==0);
  CHECK(waitid(P_PIDFD,fd,&info,WEXITED)==0&&info.si_pid==child&&info.si_status==37);
+ int stored_ready=epoll_wait(store,&stored,1,1000);
+ if(stored_ready==0)puts("LINUX_PIDFD_REAP_HUP_UNAVAILABLE"); /* Linux 6.8 */
+ else{
+  CHECK(stored_ready==1&&stored.data.u64==0x123457&&stored.events==EPOLLHUP);
+  puts("LINUX_PIDFD_REAP_ONLY_PASS");
+ }
+ CHECK(epoll_ctl(store,EPOLL_CTL_DEL,fd,NULL)==0&&close(store)==0);
  CHECK(fdinfo(fd,-1)&&fdinfo(zombie,-1));poller.revents=0;CHECK(poll(&poller,1,0)==1&&(poller.revents&POLLIN));printf("PIDFD_REAP_POLL=%x\n",poller.revents);
  CHECK(pidsignal(fd,0)==-1&&errno==ESRCH);CHECK(waitid(P_PIDFD,fd,&info,WEXITED|WNOHANG)==-1&&errno==ECHILD);
  close(zombie);close(ep);close(fd);

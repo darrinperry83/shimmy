@@ -10,6 +10,7 @@ def overlay(root,edits):
 #define CRF_RDXNU_ID_RESTRICTED    0x00000100
 #define CRF_RDXNU_KEEP_CAPS        0x00000200
 #define CRF_RDXNU_NO_ROOT_OVERRIDE 0x02000000
+#define RD_LINUX_CAP_LAST          40U
 #define RDXNU_CAP_NET_BIND_SERVICE (1U << 10)
 #define RDXNU_CAP_NET_RAW          (1U << 13)
 #define RDXNU_CAP_NET_ADMIN        (1U << 12)

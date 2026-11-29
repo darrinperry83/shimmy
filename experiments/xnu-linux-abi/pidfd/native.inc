@@ -47,20 +47,27 @@ static int rd_pidfd_ready(struct knote *kn,struct kevent_qos_s *kev)
 {
     struct rd_pidfd *h=knote_kn_hook_get_raw(kn);
     if(h->reaped)kn->kn_flags|=EV_EOF;
-    if(h->exited&&kev)knote_fill_kevent(kn,kev,1);return h->exited;
+    bool ready=(kn->kn_sfflags&RD_PIDFD_REAP_ONLY)?h->reaped:h->exited;
+    if(ready&&kev)knote_fill_kevent(kn,kev,1);return ready;
 }
 static int rd_pidfd_event(struct knote *kn,long hint){(void)hint;return rd_pidfd_ready(kn,NULL);}
 static void rd_pidfd_detach(struct knote *kn)
 {struct rd_pidfd *h=knote_kn_hook_get_raw(kn);lck_mtx_lock(&h->lock);KNOTE_DETACH(&h->select.si_note,kn);lck_mtx_unlock(&h->lock);}
 static int rd_pidfd_process(struct knote *kn,struct kevent_qos_s *kev)
 {struct rd_pidfd *h=knote_kn_hook_get_raw(kn);lck_mtx_lock(&h->lock);int ready=rd_pidfd_ready(kn,kev);lck_mtx_unlock(&h->lock);return ready;}
-static int rd_pidfd_touch(struct knote *kn,struct kevent_qos_s *kev){(void)kev;return rd_pidfd_process(kn,NULL);}
+static int rd_pidfd_touch(struct knote *kn,struct kevent_qos_s *kev)
+{
+    struct rd_pidfd *h=knote_kn_hook_get_raw(kn);lck_mtx_lock(&h->lock);
+    kn->kn_sfflags=kev->fflags;
+    int ready=rd_pidfd_ready(kn,NULL);lck_mtx_unlock(&h->lock);return ready;
+}
 SECURITY_READ_ONLY_EARLY(struct filterops) rd_pidfd_filtops={.f_isfd=1,.f_detach=rd_pidfd_detach,
     .f_event=rd_pidfd_event,.f_touch=rd_pidfd_touch,.f_process=rd_pidfd_process};
 static int rd_pidfd_kqfilter(struct fileproc *fp,struct knote *kn,struct kevent_qos_s *kev)
 {
-    (void)kev;if(kn->kn_filter!=EVFILT_READ){knote_set_error(kn,EINVAL);return 0;}
+    if(kn->kn_filter!=EVFILT_READ){knote_set_error(kn,EINVAL);return 0;}
     struct rd_pidfd *h=fp_get_data(fp);lck_mtx_lock(&h->lock);
+    kn->kn_sfflags=kev->fflags;
     kn->kn_filtid=EVFILTID_RDXNU_PIDFD;knote_kn_hook_set_raw(kn,h);KNOTE_ATTACH(&h->select.si_note,kn);
     int ready=rd_pidfd_ready(kn,NULL);lck_mtx_unlock(&h->lock);return ready;
 }

@@ -12,7 +12,9 @@ OUT=ABI/'out/pidfd'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def main():
  suffix=''
- marker=b'LINUX_PIDFD_LIFECYCLE_PASS\n'
+ markers=(b'LINUX_PIDFD_LIFECYCLE_PASS\n',b'LINUX_PIDFD_INFO_PASS\n',
+          b'LINUX_PIDFD_REAP_ONLY_PASS\n',b'LINUX_F_DUPFD_QUERY_PASS\n',
+          b'NATIVE_PIDFD_COW_CONTROL_PASS\n')
  uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
  candidates=[p.parent for p in (ABI/'out/vmapple').glob('*mounts/collection-result.json') if json.loads(p.read_text())['kernel_uuid']==uuid]
  if len(candidates)!=1:raise ValueError('live UUID must match exactly one current build')
@@ -35,7 +37,7 @@ def main():
   live=int(rpc('/usr/sbin/sysctl','-n','kern.rdxnu_linux_domains_live'))
   mm_live=int(rpc('/usr/sbin/sysctl','-n','kern.rdxnu_linux_mm_live'))
   pidfd_live=int(rpc('/usr/sbin/sysctl','-n','kern.rdxnu_pidfd_live'))
- passed=len(cases)==2 and all(r.returncode==0 and r.stdout.count(marker)==1 and r.stdout.count(b'LINUX_PIDFD_INFO_PASS\n')==1 and r.stdout.count(b'NATIVE_PIDFD_COW_CONTROL_PASS\n')==1 for r in cases) and live==0 and mm_live==0 and pidfd_live==0
+ passed=len(cases)==2 and all(r.returncode==0 and all(r.stdout.count(marker)==1 for marker in markers) for r in cases) and live==0 and mm_live==0 and pidfd_live==0
  report=dict(kernel_uuid=uuid,source_audit=source,fixture=fixture,statuses=[r.returncode for r in cases],linux_pidfd_lifecycle_pass=passed,native_domains_after_cleanup=live,native_mm_objects_after_cleanup=mm_live,native_pidfd_objects_after_cleanup=pidfd_live,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),full_init_boot_pass=False)
  (OUT/('runtime'+suffix+'-verification.json')).write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(stdout.read_text());print(stderr.read_text())
  if not passed:raise SystemExit(1)

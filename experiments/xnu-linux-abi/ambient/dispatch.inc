@@ -134,7 +134,7 @@ static int64_t rd_linux_ambient(proc_t p,arm_saved_state_t *state)
 {
  uint64_t operation=get_saved_state_reg(state,1),capability=get_saved_state_reg(state,2);
  uint64_t extra=get_saved_state_reg(state,3)|get_saved_state_reg(state,4);
- if(operation<1||operation>4||extra||capability>40||(operation==4&&capability))return -22;
+ if(operation<1||operation>4||extra||capability>RD_LINUX_CAP_LAST||(operation==4&&capability))return -22;
  int result=rd_linux_cap_ambient(p,(unsigned)operation,(unsigned)capability);
  return result<0?-rd_linux_errno(-result):result;
 }
@@ -146,13 +146,13 @@ static int64_t rd_linux_cap_prctl(proc_t p,arm_saved_state_t *state)
  if(option==7)return (flags&CRF_RDXNU_KEEP_CAPS)!=0;
  if(option==27)return (flags&CRF_RDXNU_KEEP_CAPS)?16:0;
  if(option==23){
-  if(value>40)return -22;
+  if(value>RD_LINUX_CAP_LAST)return -22;
   unsigned effective,permitted,bound;
   rd_linux_cap_status(cred,&effective,&permitted,&bound,NULL,NULL);
   return (bound&(1ULL<<value))!=0;
  }
  if(option==24){
-  if(value>40)return -22;
+  if(value>RD_LINUX_CAP_LAST)return -22;
   int error=rd_linux_cap_drop_bound(p,(unsigned)value);
   return error?-rd_linux_errno(error):0;
  }

@@ -3,11 +3,14 @@
  * populated to resemble procfs. Additional backends share this lifecycle. */
 #include <sys/vnode_if.h>
 #include <sys/dirent.h>
+#include <sys/file_internal.h>
 #include <sys/user.h>
 #include <net/if.h>
 #include <net/kpi_interface.h>
 #include <uuid/uuid.h>
 extern uuid_string_t bootsessionuuid_string;
+extern int thread_max;
+void rd_linux_signal_status(proc_t,uint64_t *,uint64_t *,uint64_t *);
 int rd_linux_cpu_list(char *,size_t,bool);
 int rd_linux_uevent_publish(uint64_t,const char *,const char *,const char *);
 void rd_linux_cap_status(kauth_cred_t,unsigned *,unsigned *,unsigned *,unsigned *,unsigned *);
@@ -22,6 +25,8 @@ enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_RT_MOUNTINFO,RD_RT_MOUNTS,RD_RT_FD_DIR,RD_RT_FD_LINK,RD_RT_CGROUP,RD_RT_CMDLINE,RD_RT_STAT,
     RD_RT_SYS,RD_RT_KERNEL,RD_RT_RANDOM,RD_RT_BOOT_ID,RD_RT_UUID,RD_RT_HOSTNAME,
     RD_RT_EXE,RD_RT_OVERFLOWUID,RD_RT_OVERFLOWGID,RD_RT_DOMAINNAME,RD_RT_NS_DIR,RD_RT_UTS_NS,
+    RD_RT_SYS_FS,RD_RT_FILE_MAX,RD_RT_NR_OPEN,RD_RT_FILE_NR,RD_RT_PID_MAX,RD_RT_THREADS_MAX,
+    RD_RT_CAP_LAST,
     RD_SYS_FS=100,RD_SYS_CGROUP,RD_SYS_DEVICES,RD_SYS_SYSTEM,RD_SYS_CPU,
     RD_SYS_ONLINE,RD_SYS_POSSIBLE,RD_SYS_PRESENT,RD_SYS_KERNEL,RD_SYS_DEV,
     RD_SYS_CHAR,RD_SYS_BLOCK,RD_SYS_CLASS,RD_SYS_BUS,RD_SYS_CPU0,RD_SYS_CPU0_UEVENT,
@@ -31,7 +36,7 @@ enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_SYS_NET_MTU,RD_SYS_NET_OPERSTATE,RD_SYS_NET_CARRIER};
 #define RD_SYS_LAST RD_SYS_VIRTUAL_NET
 #define RD_SYS_NODE_COUNT (RD_SYS_LAST-RD_SYS_FS+1)
-#define RD_RT_STATIC_COUNT (RD_SYS_NODE_COUNT+RD_RT_OVERFLOWGID-RD_RT_SYS+1)
+#define RD_RT_STATIC_COUNT (RD_SYS_NODE_COUNT+RD_RT_CAP_LAST-RD_RT_SYS+1)
 static LCK_GRP_DECLARE(rd_rt_nodes_group,"rd_linux_runtime_nodes");
 struct rd_rt_mount {lck_mtx_t nodes_lock;vnode_t sysnodes[RD_RT_STATIC_COUNT];uint32_t sysvid[RD_RT_STATIC_COUNT];mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;struct rd_pidns *pid_view;bool sysfs;struct timespec created;};
 struct rd_rt_node {struct rd_rt_mount *fs;enum rd_rt_key key;pid_t pid;uint64_t unique,ino;enum vtype type;mode_t mode;int fd;
@@ -53,10 +58,24 @@ static const struct rd_sys_entry rd_proc_sys_entries[]={
     {RD_RT_KERNEL,RD_RT_OVERFLOWUID,"overflowuid",true},
     {RD_RT_KERNEL,RD_RT_OVERFLOWGID,"overflowgid",true},
     {RD_RT_KERNEL,RD_RT_DOMAINNAME,"domainname",true},
+    {RD_RT_KERNEL,RD_RT_PID_MAX,"pid_max",true},
+    {RD_RT_KERNEL,RD_RT_THREADS_MAX,"threads-max",true},
+    {RD_RT_KERNEL,RD_RT_CAP_LAST,"cap_last_cap",true},
+    {RD_RT_SYS,RD_RT_SYS_FS,"fs",false},
+    {RD_RT_SYS_FS,RD_RT_FILE_MAX,"file-max",true},
+    {RD_RT_SYS_FS,RD_RT_NR_OPEN,"nr_open",true},
+    {RD_RT_SYS_FS,RD_RT_FILE_NR,"file-nr",true},
     {RD_RT_RANDOM,RD_RT_BOOT_ID,"boot_id",true},
     {RD_RT_RANDOM,RD_RT_UUID,"uuid",true}};
 static bool rd_rt_static_node(struct rd_rt_mount *fs,enum rd_rt_key key)
-{return fs->sysfs?(key>=RD_SYS_FS&&key<=RD_SYS_LAST):((key>=RD_RT_SYS&&key<=RD_RT_RANDOM)||key==RD_RT_HOSTNAME||key==RD_RT_OVERFLOWUID||key==RD_RT_OVERFLOWGID);}
+{
+    if(fs->sysfs)return key>=RD_SYS_FS&&key<=RD_SYS_LAST;
+    for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++)
+        if(rd_proc_sys_entries[i].key==key)return true;
+    return false;
+}
+static bool rd_rt_sys_dir(enum rd_rt_key key)
+{return key==RD_RT_SYS||key==RD_RT_KERNEL||key==RD_RT_RANDOM||key==RD_RT_SYS_FS;}
 static unsigned rd_rt_static_slot(struct rd_rt_mount *fs,enum rd_rt_key key)
 {return fs->sysfs?(unsigned)(key-RD_SYS_FS):RD_SYS_NODE_COUNT+(unsigned)(key-RD_RT_SYS);}
 static int (**rd_rt_vnode_ops)(void *);
@@ -200,7 +219,7 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
             proc_t p=rd_pidns_resolve(parent->fs->owner,parent->fs->pid_view,(pid_t)number);if(!p)return ENOENT;
             pid=(pid_t)number;unique=proc_uniqueid(p);proc_rele(p);key=RD_RT_PROCESS;
         }
-    }else if(parent->key==RD_RT_SYS||parent->key==RD_RT_KERNEL||parent->key==RD_RT_RANDOM){
+    }else if(rd_rt_sys_dir(parent->key)){
         for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++)
             if(rd_proc_sys_entries[i].parent==parent->key&&rd_rt_name(ap->a_cnp,rd_proc_sys_entries[i].name)){key=rd_proc_sys_entries[i].key;break;}
     }else if(parent->key==RD_RT_PROCESS){
@@ -412,7 +431,7 @@ static int rd_rt_readdir(struct vnop_readdir_args *ap)
         }
         if(ap->a_eofflag)*ap->a_eofflag=1;goto done;
     }
-    if(node->key==RD_RT_SYS||node->key==RD_RT_KERNEL||node->key==RD_RT_RANDOM){
+    if(rd_rt_sys_dir(node->key)){
         for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++){
             const struct rd_sys_entry *entry=&rd_proc_sys_entries[i];
             if(entry->parent==node->key&&offset<i+3){error=rd_rt_dirent(ap->a_uio,entry->name,entry->key,entry->file?DT_REG:DT_DIR,i+3,&count);if(error)goto done;}
@@ -489,6 +508,18 @@ static int rd_rt_read(struct vnop_read_args *ap)
     }else if(node->key==RD_RT_OVERFLOWUID||node->key==RD_RT_OVERFLOWGID){
         /* Expose the fixed Linux default; this does not create an ID mapping. */
         length=snprintf(text,4096,"65534\n");
+    }else if(node->key==RD_RT_FILE_MAX){
+        length=snprintf(text,4096,"%d\n",os_atomic_load(&maxfiles,relaxed));
+    }else if(node->key==RD_RT_NR_OPEN){
+        length=snprintf(text,4096,"%d\n",os_atomic_load(&maxfilesperproc,relaxed));
+    }else if(node->key==RD_RT_FILE_NR){
+        length=snprintf(text,4096,"%d\t0\t%d\n",os_atomic_load(&nfiles,relaxed),os_atomic_load(&maxfiles,relaxed));
+    }else if(node->key==RD_RT_PID_MAX){
+        length=snprintf(text,4096,"%d\n",PID_MAX);
+    }else if(node->key==RD_RT_THREADS_MAX){
+        length=snprintf(text,4096,"%d\n",thread_max);
+    }else if(node->key==RD_RT_CAP_LAST){
+        length=snprintf(text,4096,"%u\n",RD_LINUX_CAP_LAST);
     }else if(node->key==RD_SYS_CPU0_UEVENT){
         /* The CPU exposes no device-specific environment variables. */
         length=0;
@@ -512,12 +543,16 @@ static int rd_rt_read(struct vnop_read_args *ap)
     else if(node->key==RD_RT_STATUS){
         kauth_cred_t cred=kauth_cred_proc_ref(target);
         unsigned effective,permitted,bounding,inheritable,ambient;
+        uint64_t blocked,ignored,caught;
         rd_linux_cap_status(cred,&effective,&permitted,&bounding,&inheritable,&ambient);
+        rd_linux_signal_status(target,&blocked,&ignored,&caught);
         char state=target->p_stat==SZOMB?'Z':target->p_stat==SSTOP?'T':target->p_stat==SSLEEP?'S':'R';
         length=snprintf(text,4096,"Name:\t%s\nState:\t%c\nTgid:\t%d\nPid:\t%d\nPPid:\t%d\nUid:\t%u\t%u\t%u\t%u\nGid:\t%u\t%u\t%u\t%u\nThreads:\t%d\nNoNewPrivs:\t%d\n"
+            "SigBlk:\t%016llx\nSigIgn:\t%016llx\nSigCgt:\t%016llx\n"
             "CapInh:\t%016x\nCapPrm:\t%016x\nCapEff:\t%016x\nCapBnd:\t%016x\nCapAmb:\t%016x\n",
             target->p_comm,state,node->pid,node->pid,rd_pidns_parent_in_view(node->fs->owner,node->fs->pid_view,target),kauth_cred_getruid(cred),kauth_cred_getuid(cred),kauth_cred_getsvuid(cred),kauth_cred_getuid(cred),kauth_cred_getrgid(cred),kauth_cred_getgid(cred),kauth_cred_getsvgid(cred),kauth_cred_getgid(cred),rd_rt_threads(target),
             (os_atomic_load(&target->p_ladvflag,acquire)&P_RDXNU_NO_NEW_PRIVS)!=0,
+            (unsigned long long)blocked,(unsigned long long)ignored,(unsigned long long)caught,
             inheritable,permitted,effective,bounding,ambient);
         kauth_cred_unref(&cred);
     }else{error=EINVAL;goto done;}

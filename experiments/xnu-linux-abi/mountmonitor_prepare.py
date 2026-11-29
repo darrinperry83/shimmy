@@ -86,6 +86,23 @@ rd_kevent_register(struct kqueue *kq, struct kevent_qos_s *kev,
     s=replace_once(s,'if(s->mountinfo)rd_linux_mountinfo_ack(p,s->fd,scan.generations[i]);', 'if(s->mountinfo)rd_linux_mountinfo_ack(p,s->fd,scan.generations[i]);\n                lck_spin_lock(&rd_ep_registry_lock);if(e->slots[i].generation==s->generation)e->slots[i].pending=0;lck_spin_unlock(&rd_ep_registry_lock);')
     s=replace_once(s,'*result=(int32_t)count;e->cursor=next;', 'rd_ep_pending_publish(e);*result=(int32_t)count;e->cursor=next;')
     s=replace_once(s,'if(e->slots[i].used&&e->slots[i].fd==fd)e->slots[i].used=false;', 'if(e->slots[i].used&&e->slots[i].fd==fd){e->slots[i].used=false;e->slots[i].pending=0;unsigned ready=0;for(unsigned j=0;j<e->capacity;j++)if(e->slots[j].used&&e->slots[j].pending)ready++;os_atomic_store(&e->pending_count,ready,release);}')
+    # pidfds become readable at exit and report HUP at reap. A subscription
+    # with no EPOLLIN interest must not queue a permanent level event while
+    # the process is a zombie.
+    s=replace_once(s,'bool used,armed,socket,mountinfo;', 'bool used,armed,socket,mountinfo,pidfd;')
+    s=replace_once(s,'    bool is_fifo=','    bool is_pidfd=FILEGLOB_DTYPE(target->fp_glob)==DTYPE_RDXNU_PIDFD;\n    bool is_fifo=')
+    s=replace_once(s,'(!is_mountinfo&&!is_socket&&!(event.events&5))',
+        '(!is_mountinfo&&!is_socket&&!is_pidfd&&!(event.events&5))')
+    s=replace_once(s,'    else if(wanted&1)error=rd_ep_change(e,fd,EVFILT_READ,add,token);',
+        '    else if(is_pidfd&&op!=2)error=rd_ep_change_flags(e,fd,EVFILT_READ,add,token,(wanted&1)?0:RD_PIDFD_REAP_ONLY);\n'
+        '    else if(wanted&1)error=rd_ep_change(e,fd,EVFILT_READ,add,token);')
+    s=replace_once(s,'            else if(old.events&1)(void)rd_ep_change(e,fd,EVFILT_READ,restore,prior);',
+        '            else if(old.pidfd)(void)rd_ep_change_flags(e,fd,EVFILT_READ,restore,prior,(old.events&1)?0:RD_PIDFD_REAP_ONLY);\n'
+        '            else if(old.events&1)(void)rd_ep_change(e,fd,EVFILT_READ,restore,prior);')
+    s=replace_once(s,'if(old.used&&((old.mountinfo&&op==2)||(!old.mountinfo&&!(wanted&1)&&(old.events&1))))',
+        'if(old.used&&(((old.mountinfo||old.pidfd)&&op==2)||(!old.mountinfo&&!old.pidfd&&!(wanted&1)&&(old.events&1))))')
+    s=replace_once(s,'.mountinfo=is_mountinfo,.child=child,', '.mountinfo=is_mountinfo,.pidfd=is_pidfd,.child=child,')
+    s=replace_once(s,'if(s->mountinfo||(s->events&1))', 'if(s->mountinfo||s->pidfd||(s->events&1))')
     s=replace_once(s,'int rd_linux_epoll_wait(struct proc *p,int fd,user_addr_t address,int maximum,int timeout,int32_t *result)',(HERE/'reactor/refresh.inc').read_text()+'\nint rd_linux_epoll_wait(struct proc *p,int fd,user_addr_t address,int maximum,int timeout,int32_t *result)')
     edits[path]=(before,s.encode())
     path=root/'bsd/vfs/vfs_syscalls.c';before,data=edits[path];s=data.decode()

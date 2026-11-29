@@ -31,6 +31,12 @@ separate guarded XNU domains as root and UID 65534, then checks object cleanup.
 An original systemd boot attempt is a separate qualification case: fixture
 success alone does not prove getty, full init, networking or installation.
 
+The boot-attributes check covers `SigBlk`, `SigCgt` and `SigIgn` in
+`/proc/PID/status`. They report the leader's mask and native signal dispositions.
+The same fixture reads the native descriptor, PID and thread ceilings under
+`/proc/sys` and checks that `cap_last_cap` agrees with the Linux capability API.
+The global host limits are read-only from Linux domains.
+
 The comparison fixture also caught an existing PR_SET_NAME discrepancy: the
 Linux syscall updated XNU's thread label but left the process comm unchanged.
 For the currently supported single-thread Linux process model, it now updates

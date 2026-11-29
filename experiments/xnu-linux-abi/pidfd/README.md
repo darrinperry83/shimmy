@@ -48,5 +48,11 @@ already-zombie target, reap visibility, stale-handle errors and SIGKILL delivery
 Linux 6.8 reports POLLIN after reap; newer kernels additionally report POLLHUP.
 The shared assertion requires POLLIN and records the exact flags separately.
 
+A pidfd epoll watch with no requested events reports hangup at reap. It stays
+quiet while the child is an unreaped zombie. This is the watch used by
+systemd's service FD store. `F_DUPFD_QUERY` compares native open file
+descriptions under the caller's descriptor-table lock, so independently opened
+pidfds for the same native process remain distinct.
+
 Upstream references: [Linux pidfd open](https://github.com/torvalds/linux/blob/v6.18/kernel/pid.c)
 and [systemd v262.2 pidfd handling](https://github.com/systemd/systemd/blob/v262.2/src/basic/pidfd-util.c).
