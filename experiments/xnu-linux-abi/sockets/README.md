@@ -135,7 +135,9 @@ Linux subscribers receive
 the originating group in `sockaddr_nl` and, when requested, a
 `NETLINK_PKTINFO` control record. Unicast dump replies report group zero.
 The routing callbacks copy event state before returning. A kernel worker
-delivers the records through the existing socket queues.
+delivers the records through the existing socket queues. IPv4 address events
+come from the native address operation, including installations and removals
+that leave the connected route in place.
 
 Route table dumps use XNU's native routing table reader. Linux callers can
 enumerate IPv4 and IPv6 routes with their destination prefix, output interface,

@@ -230,10 +230,47 @@ rt_ifmsg(struct ifnet *ifp)''')
 
     if (!error && rd_linux_rtnl_watching() && (cmd == RTM_ADD || cmd == RTM_DELETE)) {
         IFA_LOCK_SPIN(ifa);
-        rd_linux_rtnl_address(ifp,cmd==RTM_DELETE,ifa->ifa_addr,ifa->ifa_netmask,ifa->ifa_dstaddr);
+        if (ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_INET6)
+            rd_linux_rtnl_address(ifp,cmd==RTM_DELETE,ifa->ifa_addr,ifa->ifa_netmask,ifa->ifa_dstaddr);
         IFA_UNLOCK(ifa);
     }''')
  edits[p]=(before,(s[:start]+routing+s[end:]+'\n'+(HERE/'sockets/native_ipv4_route.inc').read_text()).encode())
+ p,before,s=read('bsd/netinet/in.c')
+ s=replace_once(s,'static int in_ifinit(','''bool rd_linux_rtnl_watching(void);
+void rd_linux_rtnl_address(struct ifnet *, bool, const struct sockaddr *,
+    const struct sockaddr *, const struct sockaddr *);
+
+/* An address can succeed with no new route, for example on a shared subnet. */
+static void
+rd_linux_in_addr_changed(struct ifnet *ifp, struct ifaddr *ifa, bool removed)
+{
+    IFA_LOCK_ASSERT_HELD(ifa);
+    if (rd_linux_rtnl_watching()) {
+        rd_linux_rtnl_address(ifp, removed, ifa->ifa_addr, ifa->ifa_netmask,
+            ifa->ifa_dstaddr);
+    }
+}
+
+static int in_ifinit(''')
+ s=replace_once(s,'''\t\terror = in_ifinit(ifp, ia, &addr, 1);
+\t\tif (error == 0) {
+\t\t\t(void) ifnet_notify_address(ifp, AF_INET);''','''\t\terror = in_ifinit(ifp, ia, &addr, 1);
+\t\tif (error == 0) {
+            IFA_LOCK(&ia->ia_ifa);
+            rd_linux_in_addr_changed(ifp, &ia->ia_ifa, false);
+            IFA_UNLOCK(&ia->ia_ifa);
+\t\t\t(void) ifnet_notify_address(ifp, AF_INET);''')
+ s=replace_once(s,'''\t\tif ((error == 0) || (error == EEXIST)) {
+\t\t\tev_msg.vendor_code''','''        if (error == 0) {
+            rd_linux_in_addr_changed(ifp, &ia->ia_ifa, false);
+        }
+\t\tif ((error == 0) || (error == EEXIST)) {
+\t\t\tev_msg.vendor_code''')
+ s=replace_once(s,'''\t\tif_detach_ifa(ifp, ifa);
+\t\t/* Our reference to this address is dropped at the bottom */''','''\t\tif_detach_ifa(ifp, ifa);
+        rd_linux_in_addr_changed(ifp, ifa, true);
+\t\t/* Our reference to this address is dropped at the bottom */''')
+ edits[p]=(before,s.encode())
  p,before,s=read('bsd/net/dlil.c')
  s=replace_once(s,'__private_extern__ int\ndlil_post_msg(', '''void rd_linux_rtnl_link(struct ifnet *,bool);
 __private_extern__ int

@@ -316,7 +316,13 @@ rd_route_addr_message(struct rd_route_dump *dump, uint32_t index, uint16_t flags
     rd_route_put(dump,&info,sizeof(info));
     rd_route_attr(dump,1,destination,(uint16_t)length);
     rd_route_attr(dump,2,address,(uint16_t)length);
-    if (family==AF_INET) rd_route_attr(dump,3,name,(uint16_t)(strlen(name)+1));
+    if (family==AF_INET) {
+        rd_route_attr(dump,3,name,(uint16_t)(strlen(name)+1));
+        if ((flags&IFF_BROADCAST) && peer->ss_family==AF_INET) {
+            const struct sockaddr_in *broadcast=(const struct sockaddr_in *)peer;
+            rd_route_attr(dump,4,&broadcast->sin_addr,sizeof(broadcast->sin_addr));
+        }
+    }
     uint32_t address_flags=info.flags;
     rd_route_attr(dump,8,&address_flags,sizeof(address_flags));
     rd_route_header(dump,base,message);
