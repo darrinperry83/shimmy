@@ -40,7 +40,8 @@ enum {
     RD_ROUTE_REQUEST_MAX=sizeof(struct rd_route_header)+sizeof(struct rd_route_entry)+128,
     RD_ROUTE_RESPONSE_MAX=8192, RD_ROUTE_MULTI=2,
 };
-enum { RD_NL_REQUEST=1, RD_NL_ACK=4, RD_NL_CAPPED=0x100, RD_NL_DUMP=0x300 };
+enum { RD_NL_REQUEST=1, RD_NL_ACK=4, RD_NL_DUMP_FILTERED=0x20,
+    RD_NL_CAPPED=0x100, RD_NL_DUMP=0x300 };
 enum {
     RD_NL_ERROR=2, RD_RTM_NEWLINK=16, RD_RTM_GETLINK=18, RD_RTM_NEWADDR=20,
     RD_RTM_DELADDR=21, RD_RTM_GETADDR=22,
@@ -332,14 +333,17 @@ rd_route_addr_message(struct rd_route_dump *dump, uint32_t index, uint16_t flags
 }
 
 static int
-rd_route_interface_snapshot(struct rd_route_dump *dump, bool links, uint8_t family)
+rd_route_interface_snapshot(struct rd_route_dump *dump, bool links, uint8_t family, uint32_t index)
 {
     ifnet_t *interfaces=NULL;
     uint32_t count=0;
+    bool matched=index==0;
     int error=ifnet_list_get(IFNET_FAMILY_ANY,&interfaces,&count);
     if (error) return error;
     for (uint32_t i=0; i<count && !dump->error; i++) {
         ifnet_t interface=interfaces[i];
+        if (index && index!=ifnet_index(interface)) continue;
+        matched=true;
         char name[IFNAMSIZ];
         if ((error=rd_linux_ifname(interface,name))) break;
         if (links) {
@@ -370,7 +374,7 @@ rd_route_interface_snapshot(struct rd_route_dump *dump, bool links, uint8_t fami
         if (error) break;
     }
     ifnet_list_free(interfaces);
-    return error?error:dump->error;
+    return error?error:!matched?ENODEV:dump->error;
 }
 
 /* NET_RT_DUMP2 uses the native routing table reader, including its locks and
@@ -577,7 +581,7 @@ rd_route_table_snapshot(proc_t p, struct rd_route_dump *dump, uint8_t family,
 
 static int
 rd_route_parse_dump(const uint8_t *bytes, const struct rd_route_header *header,
-    uint8_t *family, uint32_t *selector)
+    uint8_t *family, uint32_t *selector, bool strict)
 {
     size_t length=header->length;
     if (header->flags!=(RD_NL_REQUEST|RD_NL_DUMP) &&
@@ -596,6 +600,14 @@ rd_route_parse_dump(const uint8_t *bytes, const struct rd_route_header *header,
     if (*family!=0 && *family!=2 && *family!=10 &&
         !(links && (*family==RD_AF_BRIDGE || *family==RD_AF_PACKET))) return ENOTSUP;
     size_t basic=sizeof(*header)+fields;
+    if (header->type==RD_RTM_GETADDR) {
+        struct rd_route_addr filter;
+        memcpy(&filter,bytes+sizeof(*header),sizeof(filter));
+        if (length!=basic || filter.prefix || filter.flags || filter.scope) return ENOTSUP;
+        /* Linux applies ifa_index to address dumps when strict checking is enabled. */
+        if (strict) *selector=filter.index;
+        return 0;
+    }
     if (neighbors) {
         struct rd_route_neighbor filter;
         memcpy(&filter,bytes+sizeof(*header),sizeof(filter));
@@ -646,7 +658,9 @@ rd_route_parse_getlink(const uint8_t *bytes, struct rd_route_link_query *query)
     if (query->header.length<offset) return EINVAL;
     struct rd_route_link link;
     memcpy(&link,bytes+sizeof(query->header),sizeof(link));
-    if ((link.family!=0 && link.family!=17) || link.index>INT32_MAX) return EINVAL;
+    /* A family-qualified interface lookup still returns the same link record. */
+    if ((link.family!=0 && link.family!=RD_AF_INET && link.family!=RD_AF_INET6 &&
+         link.family!=RD_AF_PACKET) || link.index>INT32_MAX) return EINVAL;
     query->index=link.index;
     while (offset<query->header.length) {
         size_t remaining=query->header.length-offset;
@@ -839,7 +853,8 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     uint32_t selector=0;
     if (!mutate) {
         error=single?rd_route_parse_getlink(request,&query):
-            rd_route_parse_dump(request,&query.header,&family,&selector);
+            rd_route_parse_dump(request,&query.header,&family,&selector,
+                os_atomic_load(&endpoint->strict_check,relaxed));
     }
     if (error) return error;
     struct rd_netlink_address local={.family=RD_AF_NETLINK};
@@ -858,6 +873,7 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
 
     struct rd_route_dump dump={.sequence=query.header.sequence,.port=local.port,
         .capacity=RD_ROUTE_RESPONSE_MAX,.flags=RD_ROUTE_MULTI};
+    int32_t done_status=0;
     dump.bytes=kalloc_data(RD_ROUTE_RESPONSE_MAX,Z_WAITOK|Z_ZERO);
     if (!dump.bytes) return ENOMEM;
     switch (query.header.type) {
@@ -869,12 +885,18 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
         /* Darwin stores gateways on routes and has no separate nexthop IDs. */
         break;
     default:
-        error=rd_route_interface_snapshot(&dump,query.header.type==RD_RTM_GETLINK,family);
+        if (query.header.type==RD_RTM_GETADDR && selector) dump.flags|=RD_NL_DUMP_FILTERED;
+        error=rd_route_interface_snapshot(&dump,query.header.type==RD_RTM_GETLINK,family,selector);
+        if (error==ENODEV && (dump.flags&RD_NL_DUMP_FILTERED)) {
+            done_status=-rd_linux_socket_errno(error);
+            error=0;
+        }
         break;
     }
     if (!error) {
         size_t base=dump.used;
-        rd_route_put(&dump,NULL,sizeof(struct rd_route_header)+sizeof(int32_t));
+        rd_route_put(&dump,NULL,sizeof(struct rd_route_header));
+        rd_route_put(&dump,&done_status,sizeof(done_status));
         rd_route_header(&dump,base,3);
         error=rd_route_send_dump(endpoint,&dump);
     }

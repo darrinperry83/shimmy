@@ -9,9 +9,12 @@ import struct
 HEADER = struct.Struct('=IHHII')
 ATTRIBUTE = struct.Struct('=HH')
 SOL_NETLINK, ADD_MEMBERSHIP, DROP_MEMBERSHIP, LIST_MEMBERSHIPS = 270, 1, 2, 9
+NETLINK_GET_STRICT_CHK = 12
 SO_ATTACH_FILTER, SO_DETACH_FILTER = 26, 27
 NLMSG_ERROR, NLMSG_DONE, RTM_NEWLINK, RTM_GETLINK = 2, 3, 16, 18
 NLM_F_REQUEST, NLM_F_MULTI, NLM_F_ACK, NLM_F_DUMP = 1, 2, 4, 0x300
+NLM_F_DUMP_FILTERED = 0x20
+RTM_NEWADDR, RTM_GETADDR = 20, 22
 NETLINK_GENERIC, GENL_ID_CTRL = 16, 16
 GROUPS = (1, 4, 5, 9, 3, 7, 11, 8, 19, 32)
 
@@ -146,9 +149,47 @@ def check_generic():
         assert b'nlctrl\0' in names
 
 
+def address_dump(sock, sequence, family, index, filtered, error=0):
+    request = struct.pack('=BBBBI', family, 0, 0, 0, index)
+    send(sock, RTM_GETADDR, sequence, request, NLM_F_REQUEST | NLM_F_DUMP)
+    addresses = []
+    while True:
+        for kind, flags, seq, _, payload in receive(sock):
+            assert seq == sequence and flags & NLM_F_MULTI
+            assert bool(flags & NLM_F_DUMP_FILTERED) == filtered
+            if kind == NLMSG_DONE:
+                assert struct.unpack_from('=i', payload)[0] == -error
+                return addresses
+            assert kind == RTM_NEWADDR
+            item_family, _, _, _, interface = struct.unpack_from('=BBBBI', payload)
+            addresses.append((item_family, interface))
+
+
+def check_address_filters(ifname):
+    index = socket.if_nametoindex(ifname)
+    with bind(socket.NETLINK_ROUTE) as sock:
+        assert sock.getsockopt(SOL_NETLINK, NETLINK_GET_STRICT_CHK) == 0
+        sock.setsockopt(SOL_NETLINK, NETLINK_GET_STRICT_CHK, 1)
+        assert sock.getsockopt(SOL_NETLINK, NETLINK_GET_STRICT_CHK) == 1
+        for sequence, family in enumerate((socket.AF_INET, socket.AF_INET6), start=1):
+            link = struct.pack('=BBHiII', family, 0, 0, index, 0, 0)
+            send(sock, RTM_GETLINK, sequence, link, NLM_F_REQUEST)
+            (kind, _, seq, _, payload), = receive(sock)
+            assert (kind, seq) == (RTM_NEWLINK, sequence)
+            assert struct.unpack_from('=I', payload, 4)[0] == index
+            entries = address_dump(sock, sequence + 2, family, index, filtered=True)
+            assert entries and set(entries) == {(family, index)}
+        assert not address_dump(sock, 5, socket.AF_INET, 0x7fffffff, filtered=True, error=errno.ENODEV)
+        sock.setsockopt(SOL_NETLINK, NETLINK_GET_STRICT_CHK, 0)
+        assert (socket.AF_INET, index) in address_dump(
+            sock, 6, socket.AF_INET, 0x7fffffff, filtered=False)
+
+
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('loopback', help='loopback name visible to the kernel under test')
-    check_route(cli.parse_args().loopback)
+    loopback = cli.parse_args().loopback
+    check_route(loopback)
+    check_address_filters(loopback)
     check_generic()
     print('RDXNU_NETLINK_SETUP_PASS')

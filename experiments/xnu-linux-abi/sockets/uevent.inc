@@ -5,7 +5,7 @@ enum {
  RD_AF_NETLINK=16, RD_NETLINK_ROUTE=0, RD_NETLINK_KOBJECT_UEVENT=15,
  RD_NETLINK_GENERIC=16, RD_SOL_NETLINK=270,
  RD_NETLINK_ADD_MEMBERSHIP=1, RD_NETLINK_DROP_MEMBERSHIP=2,
- RD_NETLINK_PKTINFO=3, RD_NETLINK_LIST_MEMBERSHIPS=9,
+ RD_NETLINK_PKTINFO=3, RD_NETLINK_LIST_MEMBERSHIPS=9, RD_NETLINK_GET_STRICT_CHK=12,
  RD_ROUTE_LINK_GROUP=1, RD_ROUTE_IPV4_ADDR_GROUP=5, RD_ROUTE_IPV6_ADDR_GROUP=9,
  RD_ROUTE_IPV4_ROUTE_GROUP=7, RD_ROUTE_IPV6_ROUTE_GROUP=11,
  RD_GENL_NOTIFY_GROUP=16,
@@ -23,7 +23,7 @@ struct rd_uevent {
  unsigned filter_count;
  uint32_t port,groups;
  int type,protocol;
- bool pktinfo;
+ bool pktinfo,strict_check;
 };
 static LCK_MTX_DECLARE(rd_uevent_lock,&rd_sock_group);
 static struct rd_uevent *rd_uevents;
@@ -218,13 +218,18 @@ static int rd_uevent_call(proc_t p,struct rd_uevent *endpoint,uint64_t nr,const 
  if(nr==205)return ENOTCONN;
  if(nr==208&&a[1]==1&&(a[2]==RD_SO_ATTACH_FILTER||a[2]==RD_SO_DETACH_FILTER))
   return rd_uevent_set_filter(endpoint,a[2],a[3],a[4]);
- if(a[1]==RD_SOL_NETLINK&&a[2]==RD_NETLINK_PKTINFO&&endpoint->protocol!=RD_NETLINK_KOBJECT_UEVENT){
-  if(nr==209)return rd_uevent_copy_option(os_atomic_load(&endpoint->pktinfo,relaxed),a);
+ bool *toggle=NULL;
+ if(a[1]==RD_SOL_NETLINK){
+  if(a[2]==RD_NETLINK_PKTINFO&&endpoint->protocol!=RD_NETLINK_KOBJECT_UEVENT)toggle=&endpoint->pktinfo;
+  else if(a[2]==RD_NETLINK_GET_STRICT_CHK&&endpoint->protocol==RD_NETLINK_ROUTE)toggle=&endpoint->strict_check;
+ }
+ if(toggle){
+  if(nr==209)return rd_uevent_copy_option(os_atomic_load(toggle,relaxed),a);
   if(nr==208){
    uint32_t enabled;
    if(a[4]<sizeof(enabled))return EINVAL;
    if(copyin(a[3],&enabled,sizeof(enabled)))return EFAULT;
-   os_atomic_store(&endpoint->pktinfo,enabled!=0,relaxed);
+   os_atomic_store(toggle,enabled!=0,relaxed);
    return 0;
   }
  }
