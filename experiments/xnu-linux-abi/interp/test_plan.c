@@ -3,7 +3,37 @@
 #include <stdio.h>
 #include <stdlib.h>
 static unsigned char bytes[16384],changed[16384];
+
+static void large_image(void)
+{
+ struct {
+  struct rd_elf_ehdr header;
+  struct rd_elf_phdr load;
+ } image={0};
+ const uint64_t size=260ULL*1024*1024+17;
+ memcpy(image.header.ident,"\177ELF\2\1\1",7);
+ image.header.type=2;
+ image.header.machine=183;
+ image.header.version=1;
+ image.header.entry=0x400100;
+ image.header.ehsize=sizeof(image.header);
+ image.header.phoff=sizeof(image.header);
+ image.header.phentsize=sizeof(image.load);
+ image.header.phnum=1;
+ image.load=(struct rd_elf_phdr){
+  .type=1,.flags=5,.vaddr=0x400000,.filesz=size,.memsz=size,.align=65536,
+ };
+ struct rd_elf_plan plan={0};
+ assert(!rd_elf_plan(&image,sizeof(image),size,&plan));
+ assert(plan.count==1 && plan.loads[0].filesz==size);
+ assert(rd_elf_plan(&image,sizeof(image),size-1,&plan)==2);
+ image.load.memsz=RD_ELF_MAX_SPAN+1;
+ assert(rd_elf_plan(&image,sizeof(image),size,&plan)==2);
+ puts("LARGE_ELF_IMAGE_PLAN_PASS");
+}
+
 int main(int argc,char **argv){
+ large_image();
  assert(argc==3||argc==4);FILE *f=fopen(argv[1],"rb");assert(f);fseek(f,0,SEEK_END);uint64_t size=ftell(f);rewind(f);
  size_t n=fread(bytes,1,sizeof bytes,f);fclose(f);struct rd_elf_plan p={0},sentinel;
  assert(!rd_elf_plan(bytes,n,size,&p));assert(!strcmp(p.interpreter,"/lib/ld-linux-aarch64.so.1"));

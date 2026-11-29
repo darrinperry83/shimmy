@@ -21,6 +21,7 @@ enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_RT_STATUS,RD_RT_COMM,RD_RT_UID_MAP,RD_RT_GID_MAP,RD_RT_MOUNTS_LINK,
     RD_RT_MOUNTINFO,RD_RT_MOUNTS,RD_RT_FD_DIR,RD_RT_FD_LINK,RD_RT_CGROUP,RD_RT_CMDLINE,RD_RT_STAT,
     RD_RT_SYS,RD_RT_KERNEL,RD_RT_RANDOM,RD_RT_BOOT_ID,RD_RT_UUID,RD_RT_HOSTNAME,
+    RD_RT_EXE,
     RD_SYS_FS=100,RD_SYS_CGROUP,RD_SYS_DEVICES,RD_SYS_SYSTEM,RD_SYS_CPU,
     RD_SYS_ONLINE,RD_SYS_POSSIBLE,RD_SYS_PRESENT,RD_SYS_KERNEL,RD_SYS_DEV,
     RD_SYS_CHAR,RD_SYS_BLOCK,RD_SYS_CLASS,RD_SYS_BUS,RD_SYS_CPU0,RD_SYS_CPU0_UEVENT,
@@ -190,6 +191,8 @@ static int rd_rt_lookup(struct vnop_lookup_args *ap)
             if(rd_proc_sys_entries[i].parent==parent->key&&rd_rt_name(ap->a_cnp,rd_proc_sys_entries[i].name)){key=rd_proc_sys_entries[i].key;break;}
     }else if(parent->key==RD_RT_PROCESS){
         if(rd_rt_name(ap->a_cnp,"status"))key=RD_RT_STATUS;
+        else if(rd_rt_name(ap->a_cnp,"exe")&&
+            parent->unique==proc_uniqueid(vfs_context_proc(ap->a_context)))key=RD_RT_EXE;
         else if(rd_rt_name(ap->a_cnp,"stat"))key=RD_RT_STAT;
         else if(rd_rt_name(ap->a_cnp,"comm"))key=RD_RT_COMM;
         else if(rd_rt_name(ap->a_cnp,"cgroup"))key=RD_RT_CGROUP;
@@ -244,6 +247,23 @@ static int rd_rt_readlink(struct vnop_readlink_args *ap)
         return length<0?-length:uiomove(link,length,ap->a_uio);
     }
     if(node->key==RD_RT_MOUNTS_LINK)return uiomove("self/mounts",11,ap->a_uio);
+    if(node->key==RD_RT_EXE){
+        proc_t p=vfs_context_proc(ap->a_context);
+        if(proc_uniqueid(p)!=node->unique)return EACCES;
+        proc_lock(p);
+        vnode_t target=p->p_textvp;
+        uint32_t vid=target?vnode_vid(target):0;
+        proc_unlock(p);
+        if(!target||vnode_getwithvid(target,vid))return ENOENT;
+        char *path=kalloc_data(MAXPATHLEN,Z_WAITOK);
+        if(!path){vnode_put(target);return ENOMEM;}
+        int length=MAXPATHLEN;
+        error=build_path(target,path,MAXPATHLEN,&length,0,ap->a_context);
+        vnode_put(target);
+        if(!error)error=uiomove(path,(int)strlen(path),ap->a_uio);
+        kfree_data(path,MAXPATHLEN);
+        return error;
+    }
     if(node->key==RD_RT_FD_LINK){
         vnode_t target=NULLVP;error=rd_linux_procfd_resolve(ap->a_vp,&target,ap->a_context);if(error)return error;
         char *path=kalloc_data(MAXPATHLEN,Z_WAITOK);if(!path){vnode_put(target);return ENOMEM;}
@@ -495,7 +515,7 @@ retry:
     if(unique>(UINT64_MAX>>9)||(key==RD_RT_FD_LINK&&unique>=(1ULL<<39)))return EOVERFLOW;
     struct rd_rt_node *node=kalloc_type(struct rd_rt_node,Z_WAITOK|Z_ZERO);if(!node)return ENOMEM;
     node->fs=fs;node->key=key;node->pid=pid;node->unique=unique;node->ino=(unique<<8)|key;
-    node->type=(key==RD_RT_ROOT||key==RD_RT_PROCESS||key==RD_RT_FD_DIR)?VDIR:(key==RD_RT_SELF||key==RD_RT_MOUNTS_LINK||key==RD_RT_FD_LINK)?VLNK:VREG;
+    node->type=(key==RD_RT_ROOT||key==RD_RT_PROCESS||key==RD_RT_FD_DIR)?VDIR:(key==RD_RT_SELF||key==RD_RT_MOUNTS_LINK||key==RD_RT_FD_LINK||key==RD_RT_EXE)?VLNK:VREG;
     if(!fs->sysfs)for(unsigned i=0;i<sizeof(rd_proc_sys_entries)/sizeof(rd_proc_sys_entries[0]);i++)
         if(rd_proc_sys_entries[i].key==key){node->type=rd_proc_sys_entries[i].file?VREG:VDIR;break;}
     if(fs->sysfs)for(unsigned i=0;i<sizeof(rd_sys_entries)/sizeof(rd_sys_entries[0]);i++)

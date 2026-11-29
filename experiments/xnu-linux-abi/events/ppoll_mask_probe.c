@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <unistd.h>
 #define CHECK(e) do{if(!(e)){fprintf(stderr,"PPOLL_MASK_CHECK line=%d errno=%d: %s\n",__LINE__,errno,#e);return 201;}}while(0)
@@ -35,6 +36,14 @@ int main(void){
  }
  int fd=eventfd(1,EFD_NONBLOCK);CHECK(fd>=0);struct pollfd poll={.fd=fd,.events=POLLIN};
  uint64_t temporary=expected|(1ULL<<(SIGUSR2-1));struct timespec zero={0,0};
+ int file=open("/usr/bin/bash",O_RDONLY|O_CLOEXEC);
+ CHECK(file>=0);
+ int closed=dup(file);
+ CHECK(closed>=0&&close(closed)==0);
+ struct pollfd status_only[]={{.fd=file},{.fd=closed},{.fd=-1,.revents=POLLIN}};
+ CHECK(waitmask(status_only,3,&zero,NULL)==1);
+ CHECK(status_only[0].revents==0&&status_only[1].revents==POLLNVAL&&status_only[2].revents==0);
+ CHECK(close(file)==0);
  CHECK(kill(getpid(),SIGUSR1)==0);
  struct timespec readywait={1,0};
  CHECK(waitmask(&poll,1,&readywait,&unblocked)==1&&seen==100&&restored());

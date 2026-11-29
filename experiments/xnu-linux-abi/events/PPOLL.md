@@ -26,6 +26,12 @@ asynchronous handler/default delivery. Changing those bits in a temporary mask
 still returns EOPNOTSUPP. Unchanged high mask bits survive signal frames and
 return. Existing descriptor-count, event-mask and timeout limits remain.
 
+Immediate polls can also check only the status of standard descriptors. Open
+descriptors with no requested events do not report ordinary readiness, and a
+closed descriptor returns `POLLNVAL`. This covers Rust's startup check of file
+descriptors 0, 1, and 2. A blocking status-only wait still requires a native
+filter that can report state changes independently of ordinary readiness.
+
 The comparison fixture runs as root and UID 65534. Each run queues 100 blocked
 SIGUSR1 instances before ppoll, atomically unmasks them during the wait, and
 checks both the handler's saved mask and the restored caller mask. It also

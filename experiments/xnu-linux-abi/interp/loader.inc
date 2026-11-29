@@ -10,6 +10,8 @@ SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_elf_load_failure,CTLFLAG_RD,&rd_elf_load_failur
 static load_return_t rd_elf_fail(unsigned stage,load_return_t status)
 {os_atomic_store(&rd_elf_load_failure,((uint64_t)stage<<32)|(uint32_t)status,relaxed);return status;}
 
+#define RD_ELF_PAGED_THRESHOLD (16ULL * 1024 * 1024)
+
 static load_return_t rd_elf_map_segments(struct image_params *imgp, vnode_t vp,
     vm_map_t map, struct rd_elf_plan *plan, unsigned char *buffer)
 {
@@ -20,11 +22,37 @@ static load_return_t rd_elf_map_segments(struct image_params *imgp, vnode_t vp,
         mach_vm_offset_t addr = seg->vaddr & ~(RD_ELF_PAGE - 1);
         mach_vm_size_t size = ((seg->vaddr + seg->memsz + RD_ELF_PAGE - 1)
                               & ~(RD_ELF_PAGE - 1)) - addr;
+        vm_prot_t prot = VM_PROT_READ;
+        if (seg->flags & 1) prot |= VM_PROT_EXECUTE;
+        if (seg->flags & 2) prot |= VM_PROT_WRITE;
+
+        mach_vm_size_t mapped = 0;
+        uint64_t copied = 0;
+        if (seg->filesz >= RD_ELF_PAGED_THRESHOLD) {
+            /* Use the native vnode pager for complete file pages. The last
+             * partial page stays anonymous so BSS never sees file padding. */
+            uint64_t prefix = seg->vaddr - addr;
+            mapped = (prefix + seg->filesz) & ~(RD_ELF_PAGE - 1);
+            memory_object_control_t control = ubc_getobject(vp, UBC_FLAGS_NONE);
+            vm_map_kernel_flags_t flags = VM_MAP_KERNEL_FLAGS_FIXED();
+            flags.vmkf_cs_enforcement_override = TRUE;
+            flags.vmkf_no_copy_on_read = TRUE;
+            mach_vm_offset_t start = addr;
+            if (!control || vm_map_enter_mem_object_control(map, &start, mapped, 0,
+                    flags, control, seg->offset - prefix, TRUE, prot, prot,
+                    VM_INHERIT_DEFAULT) != KERN_SUCCESS) {
+                status = rd_elf_fail(10+i,LOAD_NOSPACE); break;
+            }
+            copied = mapped - prefix;
+        }
+        addr += mapped;
+        size -= mapped;
+        if (!size) continue;
         if (mach_vm_allocate_kernel(map, &addr, size, VM_MAP_KERNEL_FLAGS_FIXED())) {
             status = rd_elf_fail(10+i,LOAD_NOSPACE); break;
         }
         /* Anonymous allocation provides zeroed BSS, including partial pages. */
-        for (uint64_t copied = 0; copied < seg->filesz;) {
+        while (copied < seg->filesz) {
             int amount = (int)MIN(RD_ELF_PAGE, seg->filesz - copied);
             int resid = 0;
             int error = vn_rdwr(UIO_READ, vp, (caddr_t)buffer, amount,
@@ -35,9 +63,6 @@ static load_return_t rd_elf_map_segments(struct image_params *imgp, vnode_t vp,
             }
             copied += amount;
         }
-        vm_prot_t prot = VM_PROT_READ;
-        if (seg->flags & 1) prot |= VM_PROT_EXECUTE;
-        if (seg->flags & 2) prot |= VM_PROT_WRITE;
         if (!status && (mach_vm_protect(map, addr, size, FALSE, prot) ||
                         mach_vm_protect(map, addr, size, TRUE, prot))) status = rd_elf_fail(50+i,LOAD_PROTECT);
     }

@@ -8,7 +8,7 @@
 #include <string.h>
 #define RD_ELF_PAGE 16384ULL
 #define RD_ELF_MAX_LOADS 16
-#define RD_ELF_MAX_SPAN (16ULL * 1024 * 1024)
+#define RD_ELF_MAX_SPAN (512ULL * 1024 * 1024)
 struct rd_elf_ehdr {
     uint8_t ident[16];
     uint16_t type, machine;

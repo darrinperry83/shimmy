@@ -139,7 +139,10 @@ After the full init/installer milestone, the development-environment target is C
 inside the Arch environment in the disposable VM: inspect/edit the checkout,
 run commands and tests, then perform an authenticated online request. Track
 process/wait, PTY/signal, libc/TLS, filesystem and networking/HTTPS behavior
-needed by the selected CLI build. This is unproven. Keep the existing host
+needed by the selected CLI build. The official Linux ARM64 Codex 0.167.0 binary
+starts on the installed Arch root. Its bundled ripgrep and app-server file
+reads and writes pass with a disposable test directory. Sandboxed subprocess
+execution and authenticated requests remain open. Keep the existing host
 XNU/Apple collection build tools until an in-guest build toolchain is actually
 validated. The VM remains a development fixture, not the final runtime design.
 

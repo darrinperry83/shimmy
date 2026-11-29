@@ -32,17 +32,36 @@ static int poll_callback('''),
             if(!(fds[i].events&RD_POLL_INTEREST)){
                 struct fileproc *fp=NULL;int found=fp_lookup(p,fds[i].fd,&fp,0);
                 if(!found){bool supported=fp->f_type==DTYPE_PIPE;fp_drop(p,fds[i].fd,fp,0);
-                    if(!supported){error=ENOTSUP;goto out;}}
+                    if(!supported&&((fds[i].events&POLLPRI)||uap->timeout!=0)){error=ENOTSUP;goto out;}}
             }
 \t\t}
 \t}
 \t/* JMM - all this P_SELECT stuff is bogus */'''),
         ('\t\tif (events & (POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND | POLLHUP)) {','''
         if((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&!(events&RD_POLL_INTEREST)){
-            /* Private kernel-only marker: attach the native pipe drain-only
-             * filter, so buffered data does not consume its one-shot watch. */
-            kev.filter=EVFILT_READ;kev.fflags=0x80000000U;
+            struct fileproc *fp=NULL;
+            if (fp_lookup(p,fds[i].fd,&fp,0)) {
+                fds[i].revents=POLLNVAL;
+                rfds++;
+                continue;
+            }
+            bool pipe=fp->f_type==DTYPE_PIPE;
+            if (!pipe && uap->timeout!=0) {
+                fp_drop(p,fds[i].fd,fp,0);
+                error=ENOTSUP;
+                goto done;
+            }
+            kev.filter=EVFILT_READ;
+            /* A pipe needs the drain-only watch for blocking waits. Other
+             * descriptors can take an immediate snapshot without installing
+             * a persistent readiness watch. Valid nonpollable fds stay valid. */
+            if (pipe) kev.fflags=0x80000000U;
             rc=kevent_register(kq,&kev,NULL);assert((rc&FILTER_REGISTER_WAIT)==0);
+            fp_drop(p,fds[i].fd,fp,0);
+            if (!pipe && (kev.flags&EV_ERROR)) {
+                fds[i].revents=0;
+                continue;
+            }
         }else if (events & (POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND | POLLHUP)) {'''),
         ('(events & (POLLOUT | POLLWRNORM | POLLWRBAND))) {', '''
             (events & ((os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX) ?

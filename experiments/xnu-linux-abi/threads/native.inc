@@ -11,6 +11,7 @@ enum {
     RD_CLONE_SETTLS = 0x80000,
     RD_CLONE_PARENT_SETTID = 0x100000,
     RD_CLONE_CHILD_CLEARTID = 0x200000,
+    RD_CLONE_DETACHED = 0x400000,
     RD_CLONE_CHILD_SETTID = 0x1000000,
     RD_FUTEX_TID_MAX = 0x3fffffff,
 };
@@ -28,7 +29,8 @@ rd_linux_thread_clone(proc_t p, arm_saved_state_t *state, uint64_t flags)
     const uint64_t required = RD_CLONE_VM | RD_CLONE_FS | RD_CLONE_FILES |
         RD_CLONE_SIGHAND | RD_CLONE_THREAD;
     const uint64_t supported = required | RD_CLONE_SYSVSEM | RD_CLONE_SETTLS |
-        RD_CLONE_PARENT_SETTID | RD_CLONE_CHILD_CLEARTID | RD_CLONE_CHILD_SETTID;
+        RD_CLONE_PARENT_SETTID | RD_CLONE_CHILD_CLEARTID | RD_CLONE_CHILD_SETTID |
+        RD_CLONE_DETACHED; /* Legacy clone(2) ignores this bit. */
     if ((flags & required) != required || (flags & 0xff)) {
         return -22;
     }
