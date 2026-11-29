@@ -9,6 +9,8 @@
 #include <sys/vnode_if.h>
 #include <sys/ttycom.h>
 #include <sys/termios.h>
+#include <net/if.h>
+#include <net/kpi_interface.h>
 static uint64_t rd_linux_domains_live;
 struct rd_linux_domain_binding {
     LIST_ENTRY(rd_linux_domain_binding) link;
@@ -23,6 +25,8 @@ struct rd_linux_domain_binding {
 static LIST_HEAD(rd_linux_domain_bucket,rd_linux_domain_binding) rd_linux_domain_bindings[128];
 static LCK_GRP_DECLARE(rd_linux_domain_group,"rd_linux_domain");
 static LCK_SPIN_DECLARE(rd_linux_domain_lock,&rd_linux_domain_group);
+static LIST_HEAD(,rd_linux_domain) rd_linux_network_owners =
+    LIST_HEAD_INITIALIZER(rd_linux_network_owners);
 
 #include "rdxnu_linux_pidns.inc"
 
@@ -99,6 +103,12 @@ void rd_linux_domain_release(struct rd_linux_domain *d)
     if(d&&os_ref_release(&d->references)==0){
         os_atomic_dec(&rd_linux_domains_live,relaxed);
         rd_cg_tree_destroy(d->cgroup);
+        if (d->network_interface) {
+            lck_spin_lock(&rd_linux_domain_lock);
+            LIST_REMOVE(d,network_owner);
+            lck_spin_unlock(&rd_linux_domain_lock);
+            ifnet_release(d->network_interface);
+        }
         if(d->console_file)(void)fg_drop(FG_NOPROC,d->console_file);
         if(d->command_line)kfree_data(d->command_line,d->command_line_length+1);
         kfree_type(struct rd_linux_domain,d);
@@ -258,6 +268,88 @@ static int rd_linux_domains_sysctl SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern,OID_AUTO,rdxnu_linux_domains_live,CTLTYPE_QUAD|CTLFLAG_RD|CTLFLAG_LOCKED,
     0,0,rd_linux_domains_sysctl,"Q","Live owned Linux domain objects");
+
+/* The caller's domain reference pins the assignment and its ifnet reference.
+ * XNU can recycle an ifnet, so control also requires the captured generation. */
+struct ifnet *
+rd_linux_domain_network_interface(struct rd_linux_domain *domain, uint64_t *generation)
+{
+    if (!domain) return NULL;
+    lck_spin_lock(&rd_linux_domain_lock);
+    struct ifnet *interface=domain->network_interface;
+    if (generation) *generation=domain->network_generation;
+    lck_spin_unlock(&rd_linux_domain_lock);
+    return interface;
+}
+
+uint64_t
+rd_linux_domain_network_id(proc_t p)
+{
+    struct rd_linux_domain *domain=rd_linux_domain_hold(p);
+    uint64_t identity=rd_linux_domain_network_interface(domain,NULL)?domain->identity:0;
+    rd_linux_domain_release(domain);
+    return identity;
+}
+
+int rd_linux_if_generation(struct ifnet *,const char *,uint64_t *);
+
+static int
+rd_linux_network_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1,arg2,oidp)
+    proc_t p=req->p;
+    if (!p || p!=current_proc() || !req->newptr) return EINVAL;
+    if (kauth_cred_getuid(kauth_cred_get()) ||
+        (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX) ||
+        !rd_linux_domain_leader(p)) return EPERM;
+    proc_lock(p);
+    struct uthread *first=TAILQ_FIRST(&p->p_uthlist);
+    bool single=first && TAILQ_NEXT(first,uu_list)==NULL;
+    proc_unlock(p);
+    if (!single) return ENOTSUP;
+
+    char name[IFNAMSIZ]={};
+    size_t length=req->newlen;
+    if (!length || length>sizeof(name)) return EINVAL;
+    int error=SYSCTL_IN(req,name,length);
+    if (error) return error;
+    if (!name[length-1]) length--;
+    if (!length || length>=sizeof(name) || strnlen(name,length)!=length) return EINVAL;
+
+    struct ifnet *interface;
+    error=ifnet_find_by_name(name,&interface);
+    if (error) return error==ENXIO?ENODEV:error;
+    uint64_t generation;
+    error=rd_linux_if_generation(interface,name,&generation);
+    if (error) {
+        ifnet_release(interface);
+        return error;
+    }
+    struct rd_linux_domain *domain=rd_linux_domain_hold(p);
+    lck_spin_lock(&rd_linux_domain_lock);
+    if (!domain || domain->closing || domain->network_interface) {
+        error=EBUSY;
+    } else {
+        struct rd_linux_domain *owner;
+        LIST_FOREACH(owner,&rd_linux_network_owners,network_owner) {
+            if (owner->network_interface==interface && owner->network_generation==generation) {
+                error=EBUSY;
+                break;
+            }
+        }
+        if (!error) {
+            domain->network_interface=interface;
+            domain->network_generation=generation;
+            LIST_INSERT_HEAD(&rd_linux_network_owners,domain,network_owner);
+        }
+    }
+    lck_spin_unlock(&rd_linux_domain_lock);
+    if (error) ifnet_release(interface);
+    rd_linux_domain_release(domain);
+    return error;
+}
+SYSCTL_PROC(_kern,OID_AUTO,rdxnu_linux_network_interface,CTLTYPE_STRING|CTLFLAG_WR|CTLFLAG_LOCKED,
+    0,0,rd_linux_network_sysctl,"A","Assign a native interface to the calling bootstrap domain");
 
 /* The Linux command line belongs to the boot domain, never Darwin bootargs.
  * Only its native root bootstrap leader can supply it, before Linux exec. */

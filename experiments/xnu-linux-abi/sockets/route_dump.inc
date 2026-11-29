@@ -33,7 +33,7 @@ enum {
 enum { RD_NL_REQUEST=1, RD_NL_ACK=4, RD_NL_CAPPED=0x100, RD_NL_DUMP=0x300 };
 enum {
     RD_NL_ERROR=2, RD_RTM_NEWLINK=16, RD_RTM_GETLINK=18, RD_RTM_GETADDR=22,
-    RD_RTM_NEWROUTE=24, RD_RTM_DELROUTE=25, RD_RTM_GETROUTE=26,
+    RD_RTM_SETLINK=19, RD_RTM_NEWROUTE=24, RD_RTM_DELROUTE=25, RD_RTM_GETROUTE=26,
     RD_RT_TABLE_MAIN=254, RD_RT_TABLE_LOCAL=255,
     RD_RTA_DST=1, RD_RTA_OIF=4, RD_RTA_GATEWAY=5, RD_RTA_TABLE=15,
     RD_RTN_UNICAST=1, RD_RTN_LOCAL=2, RD_RTN_BROADCAST=3, RD_RTN_MULTICAST=5,
@@ -82,6 +82,7 @@ rd_route_header(struct rd_route_dump *dump, size_t base, uint16_t message)
 }
 
 int rd_linux_ifname(ifnet_t, char [IFNAMSIZ]);
+int rd_linux_if_set_up(ifnet_t, uint64_t, uint32_t, bool);
 
 int
 rd_linux_ifname(ifnet_t interface, char name[IFNAMSIZ])
@@ -549,6 +550,56 @@ rd_route_send_dump(struct rd_uevent *endpoint, const struct rd_route_dump *dump)
 }
 
 static int
+rd_route_ack(struct rd_uevent *endpoint, const struct rd_route_header *header,
+    const uint8_t *request, uint32_t port, int error)
+{
+    uint8_t bytes[sizeof(struct rd_route_header)+sizeof(int32_t)+
+        ((RD_ROUTE_REQUEST_MAX+3)&~3)]={};
+    struct rd_route_dump reply={.bytes=bytes,.capacity=sizeof(bytes),
+        .sequence=header->sequence,.port=port,.flags=error?0:RD_NL_CAPPED};
+    int32_t status=error?-rd_linux_socket_errno(error):0;
+    rd_route_put(&reply,NULL,sizeof(struct rd_route_header));
+    rd_route_put(&reply,&status,sizeof(status));
+    rd_route_put(&reply,request,error?header->length:sizeof(*header));
+    rd_route_header(&reply,0,RD_NL_ERROR);
+    return rd_route_send_dump(endpoint,&reply);
+}
+
+static int
+rd_route_setlink(proc_t p, struct rd_uevent *endpoint,
+    const struct rd_route_header *header, const uint8_t *request, uint32_t port)
+{
+    struct rd_linux_domain *domain=rd_linux_domain_hold(p);
+    kauth_cred_t cred=kauth_cred_get();
+    uint64_t generation=0;
+    struct ifnet *interface=rd_linux_domain_network_interface(domain,&generation);
+    int error=0;
+    if (!interface || endpoint->owner->domain!=domain->identity ||
+        cred->cr_rd_linux_caps.network_domain!=domain->identity ||
+        !rd_linux_cap_authorize(cred,RDXNU_CAP_NET_ADMIN)) {
+        error=EPERM;
+    } else if (header->length<sizeof(*header)+sizeof(struct rd_route_link) ||
+        !(header->flags&RD_NL_REQUEST)) {
+        error=EINVAL;
+    } else {
+        struct rd_route_link link;
+        memcpy(&link,request+sizeof(*header),sizeof(link));
+        if ((int32_t)link.index<=0) {
+            error=EINVAL;
+        } else if (header->length!=sizeof(*header)+sizeof(link) ||
+            (header->flags&~(RD_NL_REQUEST|RD_NL_ACK)) ||
+            link.family!=AF_UNSPEC || link.change!=IFF_UP) {
+            error=ENOTSUP;
+        } else {
+            error=rd_linux_if_set_up(interface,generation,link.index,(link.flags&IFF_UP)!=0);
+        }
+    }
+    rd_linux_domain_release(domain);
+    return error || (header->flags&RD_NL_ACK)?
+        rd_route_ack(endpoint,header,request,port,error):0;
+}
+
+static int
 rd_route_getlink(struct rd_uevent *endpoint, const struct rd_route_link_query *query,
     const uint8_t *request, uint32_t port)
 {
@@ -577,15 +628,7 @@ rd_route_getlink(struct rd_uevent *endpoint, const struct rd_route_link_query *q
         if (error || !(query->header.flags&RD_NL_ACK)) return error;
     }
 
-    dump.used=0;
-    dump.flags=found?RD_NL_CAPPED:0;
-    memset(bytes,0,sizeof(bytes));
-    int32_t status=found?0:-rd_linux_socket_errno(ENODEV);
-    rd_route_put(&dump,NULL,sizeof(struct rd_route_header));
-    rd_route_put(&dump,&status,sizeof(status));
-    rd_route_put(&dump,request,found?sizeof(query->header):query->header.length);
-    rd_route_header(&dump,0,RD_NL_ERROR);
-    return rd_route_send_dump(endpoint,&dump);
+    return rd_route_ack(endpoint,&query->header,request,port,found?0:ENODEV);
 }
 
 static int
@@ -614,14 +657,22 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     }
     bool single=query.header.type==RD_RTM_GETLINK &&
         (query.header.flags==RD_NL_REQUEST || query.header.flags==(RD_NL_REQUEST|RD_NL_ACK));
+    bool setlink=query.header.type==RD_RTM_SETLINK || query.header.type==RD_RTM_NEWLINK;
     uint8_t family=0;
     uint32_t table=0;
-    error=single?rd_route_parse_getlink(request,&query):
-        rd_route_parse_dump(request,&query.header,&family,&table);
+    if (!setlink) {
+        error=single?rd_route_parse_getlink(request,&query):
+            rd_route_parse_dump(request,&query.header,&family,&table);
+    }
     if (error) return error;
     struct rd_netlink_address local={.family=RD_AF_NETLINK};
     error=rd_uevent_bind_address(p,endpoint,&local,true);
     if (error) return error;
+    if (setlink) {
+        error=rd_route_setlink(p,endpoint,&query.header,request,local.port);
+        if (!error) *result=length;
+        return error;
+    }
     if (single) {
         error=rd_route_getlink(endpoint,&query,request,local.port);
         if (!error) *result=length;

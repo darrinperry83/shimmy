@@ -17,6 +17,7 @@
 #include <sys/file.h>
 #include <sys/mount.h>
 #include <limits.h>
+#include <net/if.h>
 #include <sys/attr.h>
 #include <sys/ioctl.h>
 #include <uuid/uuid.h>
@@ -99,9 +100,12 @@ static int cleanup_mounts(const char *root){
 int main(int argc,char **argv)
 {
     setbuf(stdout,NULL);
-    bool systemd=argc==4&&!strcmp(argv[3],"--systemd");
+    bool systemd=argc>=4&&!strcmp(argv[3],"--systemd");
+    const char *network=argc==6&&systemd&&!strcmp(argv[4],"--network-interface")?argv[5]:NULL;
+    if (argc!=3 && !(systemd && argc==4) &&
+        !(network && network[0] && strlen(network)<IFNAMSIZ)) return 1;
     int hv=0;size_t n=sizeof(hv);struct utsname u;
-    if((argc!=3&&!systemd) || strcmp(argv[1],"/Library/RDXNU/arch-root") || geteuid() || sysctlbyname("kern.hv_vmm_present",&hv,&n,NULL,0) || hv!=1 ||
+    if(strcmp(argv[1],"/Library/RDXNU/arch-root") || geteuid() || sysctlbyname("kern.hv_vmm_present",&hv,&n,NULL,0) || hv!=1 ||
        uname(&u) || !strstr(u.version,"ARM64_VMAPPLE")) return 1;
     if(systemd){int gate=0;size_t bytes=sizeof(gate);if(sysctlbyname("kern.rdxnu_linux_vfork",&gate,&bytes,NULL,0)||gate!=1){fputs("TTY_SYSTEMD_SPAWN_GATE_REQUIRED\n",stderr);return 1;}}
     if(systemd){int gate=0;size_t size=sizeof(gate);if(sysctlbyname("kern.rdxnu_linux_vfork",&gate,&size,NULL,0)||gate!=1){fputs("TTY_SYSTEMD_SPAWN_GATE_REQUIRED\n",stderr);return 1;}}
@@ -159,6 +163,11 @@ int main(int argc,char **argv)
         for(int fd=4;fd<256;fd++)close(fd);
         struct rlimit core={0,0};uint32_t command=systemd?2:1;uint64_t domain=0;size_t size=sizeof(domain);
         if(setrlimit(RLIMIT_CORE,&core)||setsid()<0||chroot(argv[1])||chdir("/")||sysctlbyname("kern.rdxnu_linux_domain",&domain,&size,&command,sizeof(command)))_exit(121);
+        if (network && sysctlbyname("kern.rdxnu_linux_network_interface",NULL,NULL,
+            (void *)network,strlen(network)+1)) {
+            perror("TTY_SESSION_NETWORK_ASSIGNMENT_ERROR");
+            _exit(121);
+        }
         char *shell_args[]={"/usr/bin/rdxnu-tty-live",NULL};
         char *init_args[]={"/usr/lib/systemd/systemd","--system","--unit=rdxnu-installer.target","--log-target=console","--log-level=info","--log-color=no",NULL};
         char **args=systemd?init_args:shell_args,*env[]={NULL};execve(args[0],args,env);perror("TTY_SESSION_EXEC_ERROR");_exit(122);

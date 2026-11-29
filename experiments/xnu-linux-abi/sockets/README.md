@@ -167,6 +167,25 @@ credentials. Group 1 remains the source of kernel device events.
 `sockets/udev_broadcast_probe.py --xnu` checks delivery, credentials, group
 isolation, and rejection of unprivileged sends inside the disposable guest.
 
+## Assigned interface control
+
+The native root launcher can assign one attached interface to its new Linux
+domain by writing the interface name to `kern.rdxnu_linux_network_interface`
+before ELF exec. The VM systemd console exposes this as
+`--start --systemd --network-interface NAME`. An interface has at most one
+owner per attachment, and a recycled ifnet requires a fresh assignment.
+
+The assignment grants `CAP_NET_ADMIN` within the Linux domain. With that
+capability effective, `RTM_SETLINK` and `RTM_NEWLINK` can change `IFF_UP`
+on the assigned interface by index. XNU applies the change through its
+native interface and driver notification path. Address and route changes,
+interface creation, and packet sockets for DHCP are still pending.
+
+`sockets/link_admin_probe.py` checks netlink acknowledgements, link
+notifications, denial of access to the second interface, and denial after
+the process drops the capability. Run it with two disposable interfaces
+and the appropriate native assignment for the selected probe mode.
+
 ## DNS stub sockets
 
 Linux INET sockets use native IPv4 and IPv6 packet metadata and hop limits.

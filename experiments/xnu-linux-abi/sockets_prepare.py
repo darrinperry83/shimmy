@@ -245,6 +245,67 @@ dlil_post_msg(''')
     }
 ''')
  edits[p]=(before,s.encode())
+ p,before,s=read('bsd/net/if.c')
+ anchor='/*\n * Interface ioctls.'
+ s=replace_once(s,anchor,'''/*
+ * Keep the driver notification and Darwin link-change notification in the
+ * native flag-change path. The Linux caller has already authorized the ifnet.
+ */
+static void
+rd_if_set_flags(struct ifnet *ifp, int family, struct ifreq *ifr, uint16_t mask)
+{
+    (void)ifnet_set_flags(ifp, ifr->ifr_flags, mask);
+    if (mask == IFF_UP) {
+        ifr->ifr_flags = ifnet_flags(ifp);
+    }
+    (void)ifnet_ioctl(ifp, family, SIOCSIFFLAGS, (caddr_t)ifr);
+    dlil_post_sifflags_msg(ifp);
+    ifnet_touch_lastchange(ifp);
+}
+
+int rd_linux_if_generation(struct ifnet *, const char *, uint64_t *);
+int rd_linux_if_set_up(struct ifnet *, uint64_t, uint32_t, bool);
+
+int
+rd_linux_if_generation(struct ifnet *ifp, const char *name, uint64_t *generation)
+{
+    if (!ifnet_get_ioref(ifp)) {
+        return ENODEV;
+    }
+    int error = strcmp(name, ifp->if_xname) ? ENODEV : 0;
+    if (!error) {
+        *generation = ifp->if_creation_generation_id;
+    }
+    ifnet_decr_iorefcnt(ifp);
+    return error;
+}
+
+int
+rd_linux_if_set_up(struct ifnet *ifp, uint64_t generation, uint32_t index, bool up)
+{
+    if (!ifnet_get_ioref(ifp)) {
+        return ENODEV;
+    }
+    int error = 0;
+    if (generation != ifp->if_creation_generation_id) {
+        error = ENODEV;
+    } else if (index != ifnet_index(ifp)) {
+        error = EPERM;
+    } else if (((ifnet_flags(ifp) & IFF_UP) != 0) != up) {
+        struct ifreq ifr = {};
+        strlcpy(ifr.ifr_name, ifp->if_xname, sizeof(ifr.ifr_name));
+        ifr.ifr_flags = up ? IFF_UP : 0;
+        rd_if_set_flags(ifp, AF_INET, &ifr, IFF_UP);
+    }
+    ifnet_decr_iorefcnt(ifp);
+    return error;
+}
+
+'''+anchor)
+ start=s.index('\t\t(void) ifnet_set_flags(ifp, ifr->ifr_flags,\n')
+ end=s.index('\n\t\tbreak;',start)
+ s=s[:start]+'''\t\trd_if_set_flags(ifp, SOCK_DOM(so), ifr, (uint16_t)~IFF_CANTCHANGE);'''+s[end:]
+ edits[p]=(before,s.encode())
  p,before,s=read('bsd/netinet/in_pcb.h')
  anchor='#define INP2_CONNECTION_IDLE            0x00800000 /* Connection is idle */'
  edits[p]=(before,replace_once(s,anchor,anchor+'\n#define INP2_RDXNU_BIND_IF              0x01000000 /* Linux ingress interface binding */').encode())

@@ -4,7 +4,7 @@
 The launch job lives outside LaunchDaemons: this is an explicit development
 session, not an unverified persistent boot profile or a full init boot claim.
 """
-import argparse,hashlib,json,os,plistlib,shutil,subprocess,time
+import argparse,hashlib,json,os,plistlib,re,shlex,shutil,subprocess,time
 from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock,ensure_root_idle,prepare_resolver_loopback
 LABEL='org.rdxnu.tty-console'
 OUT=ABI/'out/terminal'
@@ -29,7 +29,13 @@ def deploy(source,remote):
     rpc('/bin/cp',path,remote);rpc('/usr/sbin/chown','root:wheel',remote);return expected
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--start',action='store_true');group.add_argument('--stop',action='store_true');parser.add_argument('--systemd',action='store_true',help='use original systemd/getty/login over a native PTY (experimental spawn)');args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--start',action='store_true');group.add_argument('--stop',action='store_true');parser.add_argument('--systemd',action='store_true',help='use original systemd/getty/login over a native PTY (experimental spawn)')
+    parser.add_argument('--network-interface',help='assign one native VM interface to the systemd domain')
+    args=parser.parse_args()
+    network=args.network_interface
+    if network is not None and (not args.start or not args.systemd or
+            not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}',network)):
+        parser.error('--network-interface requires --start --systemd and a native interface name')
     if args.stop:
         if status():rpc('/bin/launchctl','bootout','system/'+LABEL)
         for attempt in range(30):
@@ -52,7 +58,11 @@ def main():
         if digest(source)!=fixture[key]:raise ValueError('fixture changed: '+str(source))
         hashes[remote]=deploy(source,remote);rpc('/bin/chmod','755',remote)
     uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
-    wrapper=OUT/'tty-console-start.sh';wrapper.write_text('#!/bin/sh\nset -eu\n[ "$(sysctl -n kern.uuid)" = "'+uuid+'" ] || exit 78\nexec /Library/RDXNU-P0/tty-console '+TARGET+' '+volume['volume_uuid']+(' --systemd' if args.systemd else '')+'\n')
+    console=['/Library/RDXNU-P0/tty-console',TARGET,volume['volume_uuid']]
+    if args.systemd:console.append('--systemd')
+    if network is not None:console.extend(['--network-interface',network])
+    wrapper=OUT/'tty-console-start.sh'
+    wrapper.write_text('#!/bin/sh\nset -eu\n[ "$(sysctl -n kern.uuid)" = "'+uuid+'" ] || exit 78\nexec '+shlex.join(console)+'\n')
     deploy(wrapper,'/Library/RDXNU-P0/tty-console-start.sh');rpc('/bin/chmod','755','/Library/RDXNU-P0/tty-console-start.sh')
     job=OUT/'tty-console.plist';job.write_bytes(plistlib.dumps(dict(Label=LABEL,MachServices={'com.apple.iohideventsystem':{'ResetAtClose':True}},ProgramArguments=['/bin/sh','/Library/RDXNU-P0/tty-console-start.sh'],RunAtLoad=True,KeepAlive=False,StandardOutPath='/var/tmp/rdxnu-tty-console.log',StandardErrorPath='/var/tmp/rdxnu-tty-console.log')))
     deploy(job,'/Library/RDXNU-P0/tty-console.plist');rpc('/bin/chmod','644','/Library/RDXNU-P0/tty-console.plist')

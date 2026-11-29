@@ -3,12 +3,14 @@
 #define RD_SETPCAP 0x100U
 
 uint64_t rd_linux_domain_id(proc_t);
+uint64_t rd_linux_domain_network_id(proc_t);
 
 unsigned
 rd_linux_cap_supported(kauth_cred_t cred)
 {
     return RDXNU_CAP_NATIVE_SET |
-        (cred->cr_rd_linux_caps.admin_domain ? RDXNU_CAP_SYS_ADMIN : 0);
+        (cred->cr_rd_linux_caps.admin_domain ? RDXNU_CAP_SYS_ADMIN : 0) |
+        (cred->cr_rd_linux_caps.network_domain ? RDXNU_CAP_NET_ADMIN : 0);
 }
 
 static struct rd_linux_cred_caps
@@ -88,6 +90,7 @@ void
 rd_linux_cap_on_exec(proc_t p, bool linux, bool setid)
 {
     uint64_t domain = linux ? rd_linux_domain_id(p) : 0;
+    uint64_t network_domain = domain ? rd_linux_domain_network_id(p) : 0;
     kauth_cred_proc_update(p, PROC_SETTOKEN_NONE,
         ^bool(kauth_cred_t parent, kauth_cred_t model) {
             posix_cred_t pc = posix_cred_get(model);
@@ -106,7 +109,15 @@ rd_linux_cap_on_exec(proc_t p, bool linux, bool setid)
                     caps.denied &= ~RDXNU_CAP_SYS_ADMIN;
                 }
                 caps.admin_domain = domain;
-                unsigned supported = RDXNU_CAP_NATIVE_SET | (domain ? RDXNU_CAP_SYS_ADMIN : 0);
+                if (caps.network_domain != network_domain) {
+                    caps.inheritable &= ~RDXNU_CAP_NET_ADMIN;
+                    caps.ambient &= ~RDXNU_CAP_NET_ADMIN;
+                    caps.denied &= ~RDXNU_CAP_NET_ADMIN;
+                }
+                caps.network_domain = network_domain;
+                unsigned supported = RDXNU_CAP_NATIVE_SET |
+                    (domain ? RDXNU_CAP_SYS_ADMIN : 0) |
+                    (network_domain ? RDXNU_CAP_NET_ADMIN : 0);
                 caps.permitted = pc->cr_uid == 0 ?
                     ((supported & ~caps.denied) | caps.inheritable) : caps.ambient;
                 caps.effective = caps.permitted;
