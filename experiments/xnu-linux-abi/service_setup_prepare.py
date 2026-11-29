@@ -8,6 +8,10 @@ def overlay(root,edits):
         (HERE/'service_setup/dispatch.inc').read_text()+'\nbool rdxnu_linux_dispatch(arm_saved_state_t *state, struct proc *p);')
     text=replace_once(text,'    if(nr==81||nr==436)',
         '    if(nr==30||nr==31)value=rd_linux_service_ioprio(p,state,nr==30);\n    else if(nr==101||nr==115)value=rd_linux_service_sleep(state,nr);\n    else if(nr==140||nr==141)value=rd_linux_service_priority(p,state,nr);\n    else if(nr==158||nr==159)value=rd_linux_service_setup(p,state,nr);\n    else if((nr>=143&&nr<=147)||nr==149)value=rd_linux_identity(p,state,nr);\n    else if(nr==81||nr==436)')
+    text=replace_once(text,'    rd_linux_machine_exec(thread,linux,mask);',
+        '    rd_linux_machine_exec(thread,linux,mask);\n    if(linux&&inherited_linux)rd_linux_ioprio_inherit(thread);')
+    text=replace_once(text,'    target->rd_linux_tls=source->rd_linux_tls;',
+        '    target->rd_linux_tls=source->rd_linux_tls;\n    rd_linux_ioprio_inherit(thread);')
     # Group state belongs to the task credential, survives exec and is copied
     # at fork. It is separate from shared-map bookkeeping and signal actions.
     text=replace_once(text,'    s->signal_trampoline=old->signal_trampoline;',
@@ -22,9 +26,14 @@ def overlay(root,edits):
     text=replace_once(text,'        s->mm->base = s->mm->current = base;',
         '        s->groups_valid=groups_valid;s->group_count=group_count;memcpy(s->groups,groups,sizeof(groups));\n        s->mm->base = s->mm->current = base;')
     edits[path]=(before,text.encode())
+    path=root/'bsd/sys/user.h';before,data=edits[path]
+    text=replace_once(data.decode(),'\tuint64_t rd_linux_saved_mask, rd_linux_saved_mask_valid;',
+        '\tuint64_t rd_linux_saved_mask, rd_linux_saved_mask_valid;\n\tuint32_t rd_linux_ioprio;')
+    edits[path]=(before,text.encode())
     path=root/'bsd/kern/rdxnu_linux_state.h';before,data=edits[path]
     text=replace_once(data.decode(),'    struct rd_linux_mm_state *mm;',
         '    struct rd_linux_mm_state *mm;\n    uint32_t groups[16],group_count;\n    bool groups_valid;')
+    text+='\nvoid rd_linux_ioprio_inherit(thread_t);\n'
     edits[path]=(before,text.encode())
     path=root/'bsd/kern/kern_prot.c';before,data=edits[path] if path in edits else (path.read_bytes(),path.read_bytes())
     edits[path]=(before,data+b'\n'+(HERE/'service_setup/groups.inc').read_bytes()+b'\n'+(HERE/'service_setup/identity.inc').read_bytes())

@@ -62,6 +62,7 @@ rd_linux_thread_clone(proc_t p, arm_saved_state_t *state, uint64_t flags)
         set_user_saved_state_reg(regs, 0, 0);
         child->rd_linux_tls = (flags & RD_CLONE_SETTLS) ? tls : parent->rd_linux_tls;
         child->rd_linux_mask = parent->rd_linux_mask;
+        rd_linux_ioprio_inherit(thread);
         child->uu_sigmask = parent->uu_sigmask;
         child->rd_linux_enabled = 1;
         error = 0;

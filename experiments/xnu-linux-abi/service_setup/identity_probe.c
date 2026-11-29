@@ -17,6 +17,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -110,13 +111,34 @@ static int sleep_contract(int native)
  }
  puts("LINUX_SERVICE_SLEEP_INTERRUPTION_PASS");return 0;
 }
-static int priority_child(void)
+static void *thread_priority(void *unused)
 {
- const unsigned priorities[]={2U<<13|7U,3U<<13,2U<<13|4U,0U};
+ (void)unused;
+ const unsigned inherited=3U<<13|4U, own=2U<<13|4U;
+ long tid=syscall(SYS_gettid);
+ if(syscall(SYS_ioprio_get,1,tid)!=(long)inherited||
+     syscall(SYS_ioprio_set,1,tid,own)||syscall(SYS_ioprio_get,1,tid)!=(long)own)
+     return (void *)(uintptr_t)1;
+ return NULL;
+}
+static int priority_child(const char *program)
+{
+ const unsigned idle=3U<<13|4U;
+ const unsigned priorities[]={2U<<13|7U,3U<<13,2U<<13|4U,0U,idle};
  for(unsigned i=0;i<sizeof(priorities)/sizeof(priorities[0]);i++){
   CHECK(syscall(SYS_ioprio_set,1,0,priorities[i])==0);
   CHECK(syscall(SYS_ioprio_get,1,0)==(long)priorities[i]);
  }
+ pthread_t thread;void *result;
+ CHECK(pthread_create(&thread,NULL,thread_priority,NULL)==0&&pthread_join(thread,&result)==0&&result==NULL);
+ CHECK(syscall(SYS_ioprio_get,1,0)==(long)idle);
+ pid_t child=fork();CHECK(child>=0);
+ if(!child){
+  if(syscall(SYS_ioprio_get,1,0)!=(long)idle)_exit(209);
+  char *args[]={(char *)program,"--ioprio-exec",NULL};
+  execv(program,args);_exit(210);
+ }
+ CHECK(waited(child)&&syscall(SYS_ioprio_get,1,0)==(long)idle);
  errno=0;CHECK(syscall(SYS_ioprio_get,0,0)==-1&&errno==EINVAL);
  CHECK(setpriority(PRIO_PROCESS,0,5)==0&&getpriority(PRIO_PROCESS,0)==5);
  CHECK(syscall(SYS_getpriority,PRIO_PROCESS,0)==15);
@@ -225,6 +247,9 @@ static int bounding_contract(const char *program,uint64_t retained,const char *m
 
 int main(int argc,char **argv)
 {
+    if(argc==2&&!strcmp(argv[1],"--ioprio-exec")){
+        CHECK(syscall(SYS_ioprio_get,1,0)==(3<<13|4));return 0;
+    }
     if(argc==2&&!strcmp(argv[1],"--capless-exec"))return capless_exec_contract();
     if(argc==2&&!strcmp(argv[1],"--no-setpcap-exec"))return without_setpcap_exec_contract();
     if(argc==2&&!strcmp(argv[1],"--chown-only-exec"))return chown_only_exec_contract();
@@ -258,7 +283,7 @@ int main(int argc,char **argv)
     CHECK(prctl(PR_SET_KEEPCAPS,0)==0&&prctl(PR_GET_KEEPCAPS)==0);
     errno=0;CHECK(setgid((gid_t)-1)==-1&&errno==EINVAL);
     int nice=getpriority(PRIO_PROCESS,0);pid_t priority=fork();CHECK(priority>=0);
-    if(!priority)_exit(priority_child());
+    if(!priority)_exit(priority_child(argv[0]));
     CHECK(waited(priority)&&getpriority(PRIO_PROCESS,0)==nice);
     char *executable=executable_path;
     int source=open(argv[0],O_RDONLY),copy=mkstemp(executable);CHECK(source>=0&&copy>=0);
