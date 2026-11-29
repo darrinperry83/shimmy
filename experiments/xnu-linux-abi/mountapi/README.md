@@ -50,18 +50,20 @@ than being acknowledged. In particular, `noswap`, `ramfs` and NOSYMFOLLOW are
 unavailable: the Apple driver has not established those guarantees. Systemd
 has explicit fallback probes for these cases.
 
-`open_tree(OPEN_TREE_CLONE)` can clone an owned tmpfs root, including the
-installer's `/run`. It creates a detached native attachment backed by the
-source tmpfs. `move_mount` publishes it with a distinct mount ID and the same
-filesystem device and inode numbers. Regular-file data, sizes, and directory
-entries come from the source. A clone inherits the source's mount restrictions.
-`MS_PRIVATE` is already the attachment's propagation mode.
+`open_tree(OPEN_TREE_CLONE)` can clone a directory in an owned tmpfs, including
+the installer's `/run`. It creates a detached native attachment that
+`move_mount` publishes. Legacy `mount(MS_BIND)` uses the same native attach
+path. Each alias has its own mount ID and shares the filesystem device and
+inode numbers with its source. `mountinfo` reports the volume-relative source
+directory. A bind remount can mark one alias read-only while other aliases and
+the source stay writable. Source mount restrictions still apply.
 
-This implementation covers nonrecursive clones of owned tmpfs roots and
+This implementation covers nonrecursive directory binds in owned tmpfs and
 ordinary reads, writes, file and symlink creation, truncation, removal, and
-mode and ownership changes within them. Namespace
-propagation groups, other backing filesystems, subtree clones, renames and
-memory mappings through the alias remain outside this batch.
+mode and ownership changes within them. `MS_PRIVATE` is already the
+attachment's propagation mode. Namespace propagation groups, other backing
+filesystems, individual file binds, renames and memory mappings through the
+alias remain outside this batch.
 
 The service-login extension implements `umount2(MNT_DETACH)` for an owned leaf
 tmpfs or tmpfs clone, including the no-follow flag. It disconnects native publication and

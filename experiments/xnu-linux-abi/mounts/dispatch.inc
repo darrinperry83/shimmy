@@ -7,6 +7,7 @@ void rd_linux_mount_error(struct proc *,uint64_t,int64_t);
 int rd_linux_getdents(struct proc *,int,user_addr_t,size_t,user_ssize_t *);
 int rd_linux_mount_authorize(struct proc *);
 int rd_linux_bind_private(proc_t,user_addr_t);
+int rd_linux_bind_mount(proc_t,user_addr_t,user_addr_t);
 int rd_linux_sysinfo(struct proc *,user_addr_t);
 int rd_linux_set_uts_name(proc_t,user_addr_t,int,bool);
 int rd_linux_setns(proc_t,int,int);
@@ -100,6 +101,10 @@ static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *s
     uint64_t flags=get_saved_state_reg(state,3);
     if(flags==(1ULL<<18)){e=rd_linux_bind_private(p,a1);return e?-rd_linux_errno(e):0;}
     if(flags&32){e=rd_linux_remount(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}
+    if(flags&4096){
+        if(flags!=4096)return -95;
+        e=rd_linux_bind_mount(p,a0,a1);return e?-rd_linux_errno(e):0;
+    }
     char source[MAXPATHLEN];size_t length=0;
     if(a0&&(e=copyinstr(a0,source,sizeof(source),&length)))return -rd_linux_errno(e);
     char type[32];length=0;

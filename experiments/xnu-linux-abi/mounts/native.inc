@@ -192,7 +192,7 @@ int rd_linux_unmount_tmpfs(proc_t p,user_addr_t path,uint64_t flags)
 int rd_linux_remount(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags)
 {
     int error=rd_linux_mount_authorize(p);if(error)return error;
-    if(!(flags&32)||(flags&~(32ULL|1|2|4|8|1024|0x1000000)))return ENOTSUP;
+    if(!(flags&32)||(flags&~(32ULL|1|2|4|8|1024|4096|0x1000000)))return ENOTSUP;
     if((flags&1024)&&(flags&0x1000000))return EINVAL;
     char options[256]={};size_t length=0;
     if(data&&(error=copyinstr(data,options,sizeof(options),&length)))return error;
@@ -203,6 +203,7 @@ int rd_linux_remount(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags)
     mount_t mp=vnode_mount(nd.ni_vp);
     if(!vnode_isvroot(nd.ni_vp))error=EINVAL;
     else if(rd_mount_owner(mp)!=rd_linux_domain_id(p))error=EPERM;
+    else if(((flags&4096)!=0)!=(!strcmp(mp->mnt_vfsstat.f_fstypename,"rdbindfs")))error=EINVAL;
     else{
         int native=MNT_UPDATE;if(flags&1)native|=MNT_RDONLY;if(flags&2)native|=MNT_NOSUID;
         if(flags&4)native|=MNT_NODEV;if(flags&8)native|=MNT_NOEXEC;

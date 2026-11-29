@@ -9,21 +9,28 @@ static vfstable_t rd_bind_table;
 static const unsigned rd_bind_inherited_flags =
     MNT_RDONLY | MNT_NOSUID | MNT_NODEV | MNT_NOEXEC | MNT_NOATIME | MNT_STRICTATIME;
 
+static mount_t rd_bind_backing_mount(mount_t);
+
 static int
 rd_bind_mount(mount_t mp, vnode_t source, user_addr_t data, vfs_context_t ctx)
 {
-    if (mp->mnt_flag & MNT_UPDATE)
-        return ENOTSUP;
     proc_t p = vfs_context_proc(ctx);
     int error = rd_linux_mount_authorize(p);
     if (error)
         return error;
+    if (mp->mnt_flag & MNT_UPDATE) {
+        if (data)
+            return EINVAL;
+        const unsigned restrictions = MNT_RDONLY | MNT_NOSUID | MNT_NODEV | MNT_NOEXEC;
+        mp->mnt_flag |= rd_bind_backing_mount(mp)->mnt_flag & restrictions;
+        return 0;
+    }
     if (!source || data)
         return EINVAL;
     mount_t lower = vnode_mount(source);
     if (rd_mount_owner(lower) != rd_linux_domain_id(p))
         return EPERM;
-    if (!vnode_isvroot(source) || strcmp(lower->mnt_vfsstat.f_fstypename, "tmpfs"))
+    if (vnode_vtype(source) != VDIR || strcmp(lower->mnt_vfsstat.f_fstypename, "tmpfs"))
         return ENOTSUP;
 
     vnode_t root;
@@ -81,6 +88,19 @@ rd_bind_backing_mount(mount_t mp)
 {
     vnode_t root = vfs_fsprivate(mp);
     return vnode_mount(BINDVPTOLOWERVP(root));
+}
+
+static int
+rd_bind_source_path(mount_t mp, char *path, int capacity, vfs_context_t ctx)
+{
+    vnode_t lower=BINDVPTOLOWERVP((vnode_t)vfs_fsprivate(mp));
+    int error=vnode_getwithref(lower);
+    if(!error){
+        error=build_path(lower,path,capacity,&capacity,
+            BUILDPATH_VOLUME_RELATIVE|BUILDPATH_NO_FIRMLINK|BUILDPATH_NO_PROCROOT,ctx);
+        vnode_put(lower);
+    }
+    return error;
 }
 
 static dev_t

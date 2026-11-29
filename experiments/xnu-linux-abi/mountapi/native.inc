@@ -327,15 +327,10 @@ rd_linux_mount_setattr(proc_t p,int fd,user_addr_t path,uint64_t flags,
     }
     lck_mtx_unlock(&fs->lock);fp_drop(p,fd,fp,0);return error;
 }
-int rd_linux_move_mount(proc_t p,int fromfd,user_addr_t from,int tofd,user_addr_t to,uint64_t flags)
+static int
+rd_fs_attach(struct rd_fscontext *fs,int tofd,user_addr_t to)
 {
-    /* BENEATH and attached-tree moves need separate topology semantics. */
-    if(flags!=4)return EINVAL;
-    char empty[2];size_t length;int error=copyinstr(from,empty,sizeof(empty),&length);if(error)return error;if(*empty)return EINVAL;
-    error=rd_linux_mount_authorize(p);if(error)return error;
-    struct fileproc *fp;struct rd_fscontext *fs;
-    error=rd_fs_lookup_mount(p,fromfd,&fp,&fs);if(error)return error;
-    lck_mtx_lock(&fs->lock);
+    int error=0;
     if(fs->attached)error=ENOTSUP;
     else{
         vfs_context_t ctx=vfs_context_current();struct nameidata nd;
@@ -368,8 +363,45 @@ int rd_linux_move_mount(proc_t p,int fromfd,user_addr_t from,int tofd,user_addr_
             vnode_put(nd.ni_vp);vnode_put(nd.ni_dvp);nameidone(&nd);
         }
     }
+    return error;
+}
+
+int rd_linux_move_mount(proc_t p,int fromfd,user_addr_t from,int tofd,user_addr_t to,uint64_t flags)
+{
+    /* BENEATH and attached-tree moves need separate topology semantics. */
+    if(flags!=4)return EINVAL;
+    char empty[2];size_t length;int error=copyinstr(from,empty,sizeof(empty),&length);if(error)return error;if(*empty)return EINVAL;
+    error=rd_linux_mount_authorize(p);if(error)return error;
+    struct fileproc *fp;struct rd_fscontext *fs;
+    error=rd_fs_lookup_mount(p,fromfd,&fp,&fs);if(error)return error;
+    lck_mtx_lock(&fs->lock);
+    error=rd_fs_attach(fs,tofd,to);
     lck_mtx_unlock(&fs->lock);fp_drop(p,fromfd,fp,0);return error;
 }
+
+int
+rd_linux_bind_mount(proc_t p,user_addr_t from,user_addr_t to)
+{
+    int error=rd_linux_mount_authorize(p);
+    if(error)return error;
+    struct nameidata nd;
+    vfs_context_t ctx=vfs_context_current();
+    NDINIT(&nd,LOOKUP,OP_MOUNT,FOLLOW|AUDITVNPATH1,UIO_USERSPACE64,from,ctx);
+    error=namei(&nd);
+    if(error)return error;
+    struct rd_fscontext *fs=rd_fs_allocate(p);
+    if(!fs)error=ENOMEM;
+    else{
+        fs->kind=RD_FS_BIND;
+        error=rd_fs_create(p,fs,nd.ni_vp);
+        if(!error)error=rd_fs_attach(fs,AT_FDCWD,to);
+        rd_fs_release(fs);
+    }
+    vnode_put(nd.ni_vp);
+    nameidone(&nd);
+    return error;
+}
+
 /* Detach a leaf runtime mount from the namespace without revoking native open-file
  * or cwd references. Its eventual destruction uses the same non-forced
  * native unmount path as anonymous mount descriptors. */

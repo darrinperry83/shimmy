@@ -2,6 +2,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <linux/mount.h>
@@ -17,10 +18,76 @@ static int context(void)
 {return syscall(SYS_fsopen,"tmpfs",FSOPEN_CLOEXEC);}
 static int detached(int fs)
 {return syscall(SYS_fsmount,fs,FSMOUNT_CLOEXEC,MOUNT_ATTR_NOSUID|MOUNT_ATTR_NODEV|MOUNT_ATTR_NOEXEC);}
+static int bind_mountinfo(const char *target,int readonly)
+{
+    FILE *info=fopen("/proc/self/mountinfo","re");
+    CHECK(info);
+    char expect[128],line[1024];
+    CHECK(snprintf(expect,sizeof(expect)," /source/sub\\040dir %s ",target)>0);
+    int count=0;
+    while(fgets(line,sizeof(line),info)){
+        char *entry=strstr(line,expect);
+        if(!entry)continue;
+        const char *flags=entry+strlen(expect),*separator=strstr(flags," - tmpfs ");
+        CHECK(separator&&strncmp(flags,readonly?"ro":"rw",2)==0);
+        const char *super_flags=strchr(separator+sizeof(" - tmpfs ")-1,' ');
+        CHECK(super_flags&&strncmp(super_flags+1,"rw",2)==0);
+        count++;
+    }
+    CHECK(fclose(info)==0&&count==1);
+    return 0;
+}
+static int bind_subtree(void)
+{
+    const char *source="/tmp/source/sub dir",*alias="/tmp/subtree",*tree="/tmp/subtree-tree";
+    CHECK(mkdir("/tmp/source",0700)==0&&mkdir(source,0700)==0);
+    CHECK(mkdir(alias,0700)==0&&mkdir(tree,0700)==0);
+    int file=open("/tmp/subtree/original",O_CREAT|O_WRONLY,0600);
+    CHECK(file>=0&&close(file)==0);
+    file=open("/tmp/source/sub dir/shared",O_CREAT|O_WRONLY,0600);
+    CHECK(file>=0&&write(file,"inode",5)==5&&close(file)==0);
+    const char *nested="/tmp/source/sub dir/nested";
+    CHECK(mkdir(nested,0700)==0);
+    file=open("/tmp/source/sub dir/nested/backing",O_CREAT|O_WRONLY,0600);
+    CHECK(file>=0&&close(file)==0);
+    CHECK(mount("tmpfs",nested,"tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
+    CHECK(mount(source,alias,NULL,MS_BIND,NULL)==0);
+    errno=0;CHECK(access("/tmp/source/sub dir/nested/backing",F_OK)==-1&&errno==ENOENT);
+    CHECK(access("/tmp/subtree/nested/backing",F_OK)==0);
+    struct stat lower,upper,backing_parent,mount_parent;
+    CHECK(stat(source,&lower)==0&&stat(alias,&upper)==0);
+    CHECK(lower.st_dev==upper.st_dev&&lower.st_ino==upper.st_ino);
+    CHECK(stat("/tmp",&backing_parent)==0&&stat("/tmp/subtree/..",&mount_parent)==0);
+    CHECK(mount_parent.st_dev==backing_parent.st_dev&&mount_parent.st_ino==backing_parent.st_ino);
+    CHECK(bind_mountinfo(alias,0)==0);
+    errno=0;CHECK(access("/tmp/subtree/original",F_OK)==-1&&errno==ENOENT);
+    int separate=syscall(SYS_open_tree,AT_FDCWD,source,OPEN_TREE_CLONE|OPEN_TREE_CLOEXEC);
+    CHECK(separate>=0);
+    CHECK(syscall(SYS_move_mount,separate,"",AT_FDCWD,tree,MOVE_MOUNT_F_EMPTY_PATH)==0);
+    CHECK(close(separate)==0&&bind_mountinfo(tree,0)==0);
+    CHECK(mount(NULL,alias,NULL,MS_REMOUNT|MS_BIND|MS_RDONLY|MS_NOSUID|MS_NODEV,NULL)==0);
+    struct statfs restricted,unrestricted;
+    CHECK(statfs(alias,&restricted)==0&&statfs(tree,&unrestricted)==0);
+    CHECK((restricted.f_flags&ST_RDONLY)&&!(unrestricted.f_flags&ST_RDONLY));
+    CHECK(bind_mountinfo(alias,1)==0&&bind_mountinfo(tree,0)==0);
+    errno=0;CHECK(open("/tmp/subtree/shared",O_WRONLY)==-1&&errno==EROFS);
+    file=open("/tmp/subtree-tree/shared",O_WRONLY|O_APPEND);
+    CHECK(file>=0&&write(file,"-same",5)==5&&close(file)==0);
+    file=open("/tmp/subtree/shared",O_RDONLY);
+    char data[11]={};
+    CHECK(file>=0&&read(file,data,10)==10&&strcmp(data,"inode-same")==0&&close(file)==0);
+    CHECK(mount(NULL,alias,NULL,MS_REMOUNT|MS_BIND|MS_NOSUID|MS_NODEV,NULL)==0);
+    file=open("/tmp/subtree/shared",O_WRONLY);
+    CHECK(file>=0&&close(file)==0);
+    CHECK(umount(tree)==0&&umount(alias)==0&&umount(nested)==0&&access("/tmp/subtree/original",F_OK)==0);
+    puts("LINUX_BIND_SUBTREE_PASS");
+    return 0;
+}
 int main(void)
 {
     CHECK(mount("tmpfs","/tmp","tmpfs",MS_NOSUID|MS_NODEV,"mode=1777,size=8m")==0);
     CHECK(mount("proc","/proc","proc",MS_NOSUID|MS_NODEV,NULL)==0);
+    CHECK(bind_subtree()==0);
     CHECK(mkdir("/tmp/attached",0700)==0);
     errno=0;CHECK(syscall(SYS_fsopen,NULL,0)==-1&&errno==EFAULT);
     errno=0;CHECK(syscall(SYS_fsopen,"tmpfs",2)==-1&&errno==EINVAL);

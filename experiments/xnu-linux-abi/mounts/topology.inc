@@ -71,7 +71,7 @@ static void rd_mount_forget(mount_t mp)
         os_atomic_dec(&rd_owned_mounts_live,relaxed);
     }
 }
-struct rd_mount_report {vfs_context_t ctx;uint64_t domain;uio_t uio;off_t skip;bool info;int error;char *path,*escaped,*line;};
+struct rd_mount_report {vfs_context_t ctx;uint64_t domain;uio_t uio;off_t skip;bool info;int error;char *path,*escaped,*source_root,*line;};
 static int rd_mount_escape(const char *source,char *out,size_t capacity)
 {
     size_t used=0;
@@ -85,6 +85,8 @@ static int rd_mount_escape(const char *source,char *out,size_t capacity)
     out[used]=0;return 0;
 }
 static dev_t rd_bind_device(mount_t);
+static int rd_bind_source_path(mount_t,char *,int,vfs_context_t);
+static mount_t rd_bind_backing_mount(mount_t);
 static int rd_mount_report_one(mount_t mp,void *argument)
 {
     struct rd_mount_report *r=argument;proc_t p=vfs_context_proc(r->ctx);
@@ -111,15 +113,23 @@ static int rd_mount_report_one(mount_t mp,void *argument)
     const char *type=mp->mnt_vfsstat.f_fstypename;
     bool bind=!strcmp(type,"rdbindfs");
     if(bind)type="tmpfs";
+    const char *source_root="/";
+    if(bind&&r->info){
+        error=rd_bind_source_path(mp,r->path,MAXPATHLEN,r->ctx);
+        if(!error)error=rd_mount_escape(r->path,r->source_root,MAXPATHLEN*4);
+        if(error){r->error=error;goto done;}
+        source_root=r->source_root;
+    }
     if(!strcmp(type,"rdprocfs"))type="proc";else if(!strcmp(type,"rdsysfs"))type="sysfs";else if(!strcmp(type,"rddevfs"))type="devtmpfs";else if(!strcmp(type,"rddevpts"))type="devpts";else if(!strcmp(type,"rdcgroup"))type="cgroup2";
     uint64_t id=vfs_mount_id(mp)+1,parent=id;
     if(mp->mnt_vnodecovered)parent=vfs_mount_id(vnode_mount(mp->mnt_vnodecovered))+1;
     dev_t device=bind?rd_bind_device(mp):mp->mnt_vfsstat.f_fsid.val[0];
+    bool super_readonly=vfs_isrdonly(bind?rd_bind_backing_mount(mp):mp);
     int bytes;
-    if(r->info)bytes=snprintf(r->line,MAXPATHLEN*4+512,"%llu %llu %u:%u / %s %s - %s %s %s\n",
-        id,parent,(unsigned)major(device),(unsigned)minor(device),r->escaped,options,type,type,flags&MNT_RDONLY?"ro":"rw");
-    else bytes=snprintf(r->line,MAXPATHLEN*4+512,"%s %s %s %s 0 0\n",type,r->escaped,type,options);
-    if(bytes<0||bytes>=MAXPATHLEN*4+512){r->error=EOVERFLOW;goto done;}
+    if(r->info)bytes=snprintf(r->line,MAXPATHLEN*8+512,"%llu %llu %u:%u %s %s %s - %s %s %s\n",
+        id,parent,(unsigned)major(device),(unsigned)minor(device),source_root,r->escaped,options,type,type,super_readonly?"ro":"rw");
+    else bytes=snprintf(r->line,MAXPATHLEN*8+512,"%s %s %s %s 0 0\n",type,r->escaped,type,options);
+    if(bytes<0||bytes>=MAXPATHLEN*8+512){r->error=EOVERFLOW;goto done;}
     if(r->skip>=bytes){r->skip-=bytes;goto done;}
     size_t amount=MIN((size_t)(bytes-r->skip),(size_t)uio_resid(r->uio));
     r->error=uiomove(r->line+r->skip,(int)amount,r->uio);r->skip=0;
@@ -129,10 +139,10 @@ done:
 static int rd_mount_report_read(uio_t uio,vfs_context_t ctx,bool info)
 {
     if(uio_offset(uio)<0)return EINVAL;
-    char *storage=kalloc_data(MAXPATHLEN*9+512,Z_WAITOK|Z_ZERO);if(!storage)return ENOMEM;
+    char *storage=kalloc_data(MAXPATHLEN*17+512,Z_WAITOK|Z_ZERO);if(!storage)return ENOMEM;
     struct rd_mount_report r={.ctx=ctx,.domain=rd_linux_domain_id(vfs_context_proc(ctx)),
         .uio=uio,.skip=uio_offset(uio),.info=info,.path=storage,
-        .escaped=storage+MAXPATHLEN,.line=storage+MAXPATHLEN*5};
+        .escaped=storage+MAXPATHLEN,.source_root=storage+MAXPATHLEN*5,.line=storage+MAXPATHLEN*9};
     int error=vfs_iterate(0,rd_mount_report_one,&r);
-    kfree_data(storage,MAXPATHLEN*9+512);return error?error:r.error;
+    kfree_data(storage,MAXPATHLEN*17+512);return error?error:r.error;
 }
