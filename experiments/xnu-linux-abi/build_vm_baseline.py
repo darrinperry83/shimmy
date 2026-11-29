@@ -8,6 +8,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import prepare
@@ -294,11 +295,41 @@ def main():
                                      for path, (before, after) in extra_edits.items()}
         result = target / 'build-result.json'
         try:
+            previous = json.loads(result.read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            previous = {}
+        cached_times = {}
+        if (previous.get('state') == 'built' and previous.get('source_restored')
+                and previous.get('kernel_sha256') and previous.get('command') == command):
+            cached_times = previous.get('overlay_times', {})
+        original_times = {}
+        overlay_times = {}
+
+        def apply_overlay(path, data, existed):
+            key = str(path.relative_to(XNU))
+            if existed:
+                stat = path.stat()
+                original_times[path] = (stat.st_atime_ns, stat.st_mtime_ns)
+            path.write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            cached = cached_times.get(key, {})
+            # Identical inputs in the same object tree keep their timestamps
+            # so make can distinguish real edits from a reapplied overlay.
+            if cached.get('sha256') == digest:
+                os.utime(path, ns=(path.stat().st_atime_ns, cached['mtime_ns']))
+            overlay_times[key] = {'sha256': digest, 'mtime_ns': path.stat().st_mtime_ns}
+
+        def restore_overlay(path, data):
+            path.write_bytes(data)
+            os.utime(path, ns=original_times[path])
+
+        try:
             for path, (before, after) in extra_edits.items():
-                path.write_bytes(after)
-            source.write_bytes(build_source)
+                apply_overlay(path, after, before is not None)
+            apply_overlay(source, build_source, True)
             if args.no_bti:
-                bti_header.write_bytes(changed_bti)
+                apply_overlay(bti_header, changed_bti, True)
+            report['overlay_times'] = overlay_times
             result.write_text(json.dumps(report, indent=2) + '\n')
             with (target / 'build.log').open('w') as log:
                 code = subprocess.run(command, cwd=XNU, stdout=log, stderr=subprocess.STDOUT).returncode
@@ -320,14 +351,14 @@ def main():
                 if before is None:
                     path.unlink()
                 else:
-                    path.write_bytes(before)
+                    restore_overlay(path, before)
             if bti_header.read_bytes() != changed_bti:
                 raise RuntimeError('BTI header changed during build; refusing concurrent overwrite')
             if args.no_bti:
-                bti_header.write_bytes(saved_bti)
+                restore_overlay(bti_header, saved_bti)
             if source.read_bytes() != build_source:
                 raise RuntimeError('SVC source changed during build; refusing to overwrite concurrent edits')
-            source.write_bytes(saved)
+            restore_overlay(source, saved)
             report['source_restored'] = (source.read_bytes() == saved and bti_header.read_bytes() == saved_bti
                 and all((not path.exists()) if before is None else path.read_bytes() == before
                         for path, (before, after) in extra_edits.items()))

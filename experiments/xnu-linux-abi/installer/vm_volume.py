@@ -27,9 +27,9 @@ def volume_lock():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         yield
 
-def rpc(*args):
+def rpc(*args, timeout=45):
     env=os.environ.copy();env['TART_HOME']=str(ABI/'out/vm')
-    result=subprocess.run([str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80',*args],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45)
+    result=subprocess.run([str(ABI/'out/vm-tools/tart.app/Contents/MacOS/tart'),'exec','rdxnu-25f80',*args],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
     if result.returncode:raise RuntimeError(f'VM command failed: {args!r}: {result.stderr.decode(errors="replace")}')
     return result.stdout
 

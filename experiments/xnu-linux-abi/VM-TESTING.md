@@ -1,5 +1,39 @@
 # VM test route
 
+## Fast kernel and systemd iteration
+
+From `experiments/xnu-linux-abi`, build, link and stage the current VMAPPLE
+mounts profile with one command. Keep the resulting manifest for the runtime
+checks.
+
+```sh
+python3 installer/iterate_vm.py stage out/vmapple/iteration.json
+```
+
+Install the staged candidate through the disposable VM's Recovery RPC route
+below. Once reboot starts, launch this command from the host. The runner waits
+for the exact candidate UUID, then starts the selected checks. Each step reports
+its elapsed time and saves a log. Systemd fixtures run serially on the same
+guest boot, each with its own Linux PID 1.
+
+```sh
+python3 installer/iterate_vm.py check --wait 150 --mount-api --mount-namespaces \
+    out/vmapple/iteration.json /path/to/service-check.sh
+```
+
+Omit `--mount-api` to rerun only the systemd fixtures. Pass additional shell
+scripts to check several services on the same boot. To iterate on fixtures
+against a running candidate, reuse its manifest and omit `--wait`. The runner
+uses the existing recorded installer and installed trial volumes. Stop any
+interactive Arch console before running headless checks.
+
+The stage step retains the build and link receipts by kernel UUID. The mount
+API check verifies those receipts against the current source and its Linux
+reference fixture. This allows another build of the same source while the
+previous candidate is still running. Each build restores the XNU source
+checkout and reuses a staged overlay file's timestamp only when the previous
+successful build used the same command and identical file contents.
+
 ## Recovery RPC iteration
 
 The pinned optional Tart guest agent also runs temporarily in this disposable

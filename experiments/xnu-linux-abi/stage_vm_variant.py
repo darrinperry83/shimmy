@@ -9,6 +9,8 @@ from pathlib import Path
 import plistlib
 import shutil
 
+from audit_personality import verify_build_collection
+
 ABI = Path(__file__).resolve().parent
 CORE_HOST = ABI.parent / 'linux-on-xnu/xnu-host'
 OUT = ABI / 'out/vmapple'
@@ -18,6 +20,8 @@ BASELINE = 'baseline-no-lto-no-bti-svc-probe-elf-arch-loader-linux-console-termi
 def stage(name, candidate, core=False, memory=False, filemap=False, files=False, startup=False, paths=False, process=False, interp=False, events=False, reactor=False, launch=False, subreaper=False, domain=False, pid=False, mounts=False, vm_agent=False, hid_server=False, defer_boot_tests=False):
     report = json.loads((candidate / 'collection-result.json').read_text())
     build = json.loads((candidate / 'build-result.json').read_text())
+    if mounts:
+        verify_build_collection(build, report)
     data = Path(report['collection']).read_bytes()
     if hashlib.sha256(data).hexdigest() != report['sha256']:
         raise ValueError('collection changed')
@@ -503,6 +507,11 @@ exec /Volumes/RDXNU-VM/boot-auth "$@"
     (results / f'{name}-install.sh').write_text(installer)
     staged = dict(report, installed_by_this_script=False,boot_tests_deferred=defer_boot_tests,vm_hid_server_development_policy=hid_server,amfi_development_bootarg=hid_server)
     (results / f'{name}-staged.json').write_text(json.dumps(staged, indent=2) + '\n')
+    if mounts:
+        receipt = OUT / 'staged' / report['kernel_uuid'].lower()
+        receipt.mkdir(parents=True, exist_ok=True)
+        (receipt / 'build-result.json').write_text(json.dumps(build, indent=2) + '\n')
+        (receipt / 'collection-result.json').write_text(json.dumps(report, indent=2) + '\n')
     return {'name': name, 'kernel_uuid': report['kernel_uuid'], 'sha256': report['sha256']}
 
 
