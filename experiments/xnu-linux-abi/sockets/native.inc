@@ -172,6 +172,19 @@ static int rd_sock_prepare(proc_t p,int family,uint32_t type,int protocol,struct
  if(error){kfree_type(struct rd_sock,s);return error;}
  error=socreate(native_family,&so,native_type,protocol);
  if(error){fp_free(p,fd,fp);kfree_type(struct rd_sock,s);return error;}
+ if ((native_family==AF_INET || native_family==AF_INET6) && native_type!=SOCK_RAW) {
+  struct rd_linux_domain *domain=rd_linux_domain_hold(p);
+  uint64_t generation;
+  ifnet_t interface=rd_linux_domain_network_interface(domain,&generation);
+  if (interface) {
+   socket_lock(so,1);
+   struct inpcb *pcb=sotoinpcb(so);
+   pcb->inp_rdxnu_route_ifindex=ifnet_index(interface);
+   pcb->inp_rdxnu_route_generation=generation;
+   socket_unlock(so,1);
+  }
+  rd_linux_domain_release(domain);
+ }
  s->ops=socketops;s->ops.fo_close=rd_sock_close;s->ops.fo_ioctl=rd_sock_ioctl;s->ops.fo_kqfilter=rd_linux_socket_state_kqfilter;s->socket=so;s->domain=rd_linux_domain_id(p);s->file_owned=true;s->own=rd_sock_current_identity(p);
  fp->fp_glob->fg_ops=&s->ops;fp->fp_glob->fg_flag=FREAD|FWRITE;fp_set_data(fp,so);
  if(type&0x80000)fp->fp_flags|=FP_CLOEXEC;

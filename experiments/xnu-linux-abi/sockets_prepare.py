@@ -420,6 +420,13 @@ static inline bool
 get_and_clear_promisc(''')
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/netinet/in_pcb.h')
+ anchor='\tuint64_t inp_max_pacing_rate; /* Per-connection maximumg pacing rate to be enforced (Bytes/second) */'
+ s=replace_once(s,anchor,anchor+'''
+    uint64_t inp_rdxnu_route_generation;
+    unsigned int inp_rdxnu_route_ifindex;''')
+ anchor='extern void in_pcbdispose(struct inpcb *);'
+ s=replace_once(s,anchor,anchor+'''
+int rd_inp_ipv4_scope(const struct inpcb *, struct in_addr, unsigned int *);''')
  anchor='#define INP2_CONNECTION_IDLE            0x00800000 /* Connection is idle */'
  edits[p]=(before,replace_once(s,anchor,anchor+'''
 #define INP2_RDXNU_BIND_IF              0x01000000 /* Linux ingress interface binding */
@@ -444,6 +451,41 @@ get_and_clear_promisc(''')
 \t\t\t\t/*
 \t\t\t\t * Opportunistically determine the outbound''')
  s=s[:start]+binding+s[end:]
+ anchor='\nint\nin_pcbladdr(struct inpcb *inp,'
+ s=replace_once(s,anchor,'''
+/* Apply the domain's default only when the caller has no explicit scope.
+ * Interface indices are recyclable. Refuse stale assignments instead of
+ * falling back to the host's default route. Localhost uses native loopback. */
+int
+rd_inp_ipv4_scope(const struct inpcb *inp, struct in_addr dst, unsigned int *scope)
+{
+    if (*scope != IFSCOPE_NONE || !inp->inp_rdxnu_route_generation ||
+        IN_LOOPBACK(ntohl(dst.s_addr))) {
+        return 0;
+    }
+    unsigned int index = inp->inp_rdxnu_route_ifindex;
+    ifnet_head_lock_shared();
+    struct ifnet *ifp = index && index <= (unsigned int)if_index ? ifindex2ifnet[index] : NULL;
+    bool valid = ifp && ifp->if_creation_generation_id == inp->inp_rdxnu_route_generation;
+    ifnet_head_done();
+    if (!valid) {
+        return ENETUNREACH;
+    }
+    *scope = index;
+    return 0;
+}
+'''+anchor)
+ anchor='\t\tifscope = inp->inp_boundifp->if_index;\n\t}\n'
+ s=replace_once(s,anchor,anchor+'''
+    if ((error = rd_inp_ipv4_scope(inp, SIN(nam)->sin_addr, &ifscope)) != 0) {
+        return error;
+    }
+''')
+ anchor='\t    SIN(&ro->ro_dst)->sin_addr.s_addr != SIN(nam)->sin_addr.s_addr ||'
+ s=replace_once(s,anchor,anchor+'''
+        (inp->inp_rdxnu_route_generation && ifscope != IFSCOPE_NONE &&
+        ro->ro_rt->rt_ifp && ro->ro_rt->rt_ifp->if_index != ifscope &&
+        !IFNET_IS_LOOPBACK(ro->ro_rt->rt_ifp)) ||''')
  anchor='_inp_restricted_recv(struct inpcb *inp, struct ifnet *ifp)\n{\n\tVERIFY(inp != NULL);'
  edits[p]=(before,replace_once(s,anchor,anchor+"""\n
     if (ifp && (inp->inp_flags2 & INP2_RDXNU_BIND_IF) && inp->inp_boundifp != ifp) {
@@ -462,6 +504,28 @@ get_and_clear_promisc(''')
             goto release;
         }
 """+anchor)
+ anchor='\tif (addr) {\n\t\tif (inp->inp_faddr.s_addr != INADDR_ANY) {'
+ s=replace_once(s,anchor,'''    struct in_addr destination = addr ? SIN(addr)->sin_addr : faddr;
+    error = rd_inp_ipv4_scope(inp, destination, &ipoa.ipoa_boundif);
+    if (error) {
+        goto release;
+    }
+
+'''+anchor)
+ edits[p]=(before,s.encode())
+ p,before,s=read('bsd/netinet/tcp_output.c')
+ anchor='\t} else if (!in6_embedded_scope && isipv6 && (IN6_IS_SCOPE_EMBED(&inp->in6p_faddr))) {'
+ s=replace_once(s,anchor,'''    } else if (!isipv6) {
+        error = rd_inp_ipv4_scope(inp, inp->inp_faddr, &ipoa.ipoa_boundif);
+        if (error) {
+            m_drop_list(pkt, NULL, DROPTAP_FLAG_DIR_OUT | DROPTAP_FLAG_L2_MISSING,
+                DROP_REASON_TCP_PKT_UNSENT, NULL, 0);
+            return error;
+        }
+        if (ipoa.ipoa_boundif != IFSCOPE_NONE) {
+            ipoa.ipoa_flags |= IPOAF_BOUND_IF;
+        }
+'''+anchor)
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/netinet6/udp6_output.c')
  anchor='\t\toptp = in6p->in6p_outputopts;\n\t}'
