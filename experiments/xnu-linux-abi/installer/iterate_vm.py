@@ -165,7 +165,7 @@ def check_boot_status(remote, report, role, timeout):
         time.sleep(min(.5, remaining))
 
     files = ['pid-one', 'system-state', 'finish-time', 'target', 'target-state',
-             'failed-units', 'journal-errors']
+             'failed-units', 'journal-errors', 'networkd-state', 'resolved-state']
     if role == 'installer':
         files.append('readiness')
     status = {name: rpc('/bin/cat', remote + '/' + name) for name in files}
@@ -175,9 +175,11 @@ def check_boot_status(remote, report, role, timeout):
           f'failed units={len(status["failed-units"].splitlines())}, '
           f'journal errors={len(status["journal-errors"].splitlines())} ({report})', flush=True)
     finished = status['finish-time'].strip()
+    active_units = all(status[name].strip() == b'active' for name in
+                       ('target-state', 'networkd-state', 'resolved-state'))
     return 0 if (status['pid-one'].strip() == b'systemd' and
                  status['system-state'].strip() == b'running' and
-                 status['target-state'].strip() == b'active' and
+                 active_units and
                  finished.isdigit() and int(finished) > 0 and
                  not status['failed-units'].strip() and not status['journal-errors'].strip() and
                  status.get('readiness', b'active').strip() == b'active') else 1

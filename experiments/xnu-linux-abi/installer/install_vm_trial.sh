@@ -28,9 +28,10 @@ pacman --root "$target" --query base systemd arch-install-scripts
 
 units="$target/etc/systemd/system"
 install -d "$units/getty.target.wants" "$units/console-getty.service.d" \
-    "$units/multi-user.target.wants"
+    "$target/etc/systemd/network"
 ln -s /usr/lib/systemd/system/console-getty.service "$units/getty.target.wants/"
-ln -s /usr/lib/systemd/system/systemd-resolved.service "$units/multi-user.target.wants/"
+install -m 0644 /etc/systemd/network/20-installer.network "$target/etc/systemd/network/"
+systemctl --root "$target" enable systemd-networkd.service systemd-resolved.service
 ln -sfn ../run/systemd/resolve/stub-resolv.conf "$target/etc/resolv.conf"
 install -m 0644 /etc/systemd/system/console-getty.service.d/20-installer.conf \
     "$units/console-getty.service.d/20-vm-trial.conf"

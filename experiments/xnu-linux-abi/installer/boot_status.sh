@@ -14,6 +14,8 @@ else
     systemctl get-default > target
 fi
 systemctl is-active "$(cat target)" > target-state || true
+systemctl is-active systemd-networkd.service > networkd-state || true
+systemctl is-active systemd-resolved.service > resolved-state || true
 
 # Multiple Arch sessions can share the host kernel boot ID in Tart.
 started=$(systemctl show -p UserspaceTimestamp --value)
