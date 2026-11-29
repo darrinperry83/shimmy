@@ -167,7 +167,8 @@ rd_linux_bind_private(proc_t p, user_addr_t path)
         error = EPERM;
     else if (!vnode_isvroot(root) || strcmp(mp->mnt_vfsstat.f_fstypename, "rdbindfs"))
         error = ENOTSUP;
-    /* A cloned mount is already private. No peer group exists to leave. */
+    /* Mounts in a view have no peer groups or masters. Both MS_PRIVATE and
+     * MS_SLAVE leave such a subtree private, including a recursive request. */
     nameidone(&nd);
     vnode_put(root);
     return error;

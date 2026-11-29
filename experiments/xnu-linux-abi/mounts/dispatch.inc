@@ -101,9 +101,14 @@ static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *s
     if(nr==39){int e=rd_linux_unmount_tmpfs(p,a0,a1);return e?-rd_linux_errno(e):0;}
     int e=rd_linux_mount_authorize(p);if(e)return -rd_linux_errno(e);
     uint64_t flags=get_saved_state_reg(state,3);
-    if((flags&((1ULL<<17)|(1ULL<<19)|(1ULL<<20)))&&rd_linux_has_mount_view(p))
-        return -95;
-    if(flags==(1ULL<<18)||(flags==((1ULL<<18)|16384)&&rd_linux_has_mount_view(p))){
+    const uint64_t recursive=1ULL<<14, unbindable=1ULL<<17, make_private=1ULL<<18,
+        make_slave=1ULL<<19, make_shared=1ULL<<20;
+    uint64_t propagation=flags&(unbindable|make_private|make_slave|make_shared);
+    if(propagation){
+        if((propagation&(propagation-1))||(flags&~(propagation|recursive)))return -22;
+        bool private_view=rd_linux_has_mount_view(p);
+        if((propagation!=make_private||flags&recursive)&&
+            !(private_view&&(propagation==make_private||propagation==make_slave)))return -95;
         e=rd_linux_bind_private(p,a1);return e?-rd_linux_errno(e):0;
     }
     if(flags&32){e=rd_linux_remount(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}

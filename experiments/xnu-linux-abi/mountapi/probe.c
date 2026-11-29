@@ -99,12 +99,18 @@ static int mount_view_child(int ready,int resume,int observe)
 {
     CHECK(unshare(CLONE_NEWNS)==0);
     CHECK(mount(NULL,"/tmp",NULL,MS_REC|MS_PRIVATE,NULL)==0);
+    CHECK(mount(NULL,"/tmp",NULL,MS_REC|MS_SLAVE,NULL)==0);
+    CHECK(mount(NULL,"/",NULL,MS_REC|MS_SLAVE,NULL)==0);
+    errno=0;CHECK(mount(NULL,"/tmp/view-private",NULL,MS_SLAVE,NULL)==-1&&errno==EINVAL);
+    errno=0;CHECK(mount(NULL,"/tmp/no-such-propagation-target",NULL,MS_SLAVE,NULL)==-1&&errno==ENOENT);
+    errno=0;CHECK(mount(NULL,"/tmp",NULL,MS_SLAVE|MS_PRIVATE,NULL)==-1&&errno==EINVAL);
     CHECK(access("/tmp/view-private/under",F_OK)==0);
     CHECK(mount("tmpfs","/tmp/view-private","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
     CHECK(mountinfo_has("/tmp/view-private")==1);
     int fd=open("/tmp/view-private/secret",O_CREAT|O_RDWR,0600);
     CHECK(fd>=0&&write(fd,"private",7)==7);
     CHECK(mount("/tmp/view-private","/tmp/view-alias",NULL,MS_BIND,NULL)==0);
+    CHECK(mount(NULL,"/tmp",NULL,MS_REC|MS_SLAVE,NULL)==0);
     CHECK(access("/tmp/view-alias/secret",F_OK)==0);
     if(observe){
         char answer;

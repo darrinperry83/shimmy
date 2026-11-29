@@ -79,6 +79,10 @@ reports select the caller's or target process's view as appropriate. The
 fixture synchronizes with a native Darwin process to verify that the private
 attachment is invisible during its lifetime.
 
+`MS_PRIVATE` and `MS_SLAVE` accept private view mountpoints and the view root,
+including `MS_REC`. The view has no peer groups or propagation master, so a
+slave conversion leaves the mounts private, as on Linux for that topology.
+
 Native vnodes retain the shared filesystem data. Lazy unmount removes the
 attachment in the current view while open descriptors and other views keep
 their references. Native mounts inherited from the outer system remain
