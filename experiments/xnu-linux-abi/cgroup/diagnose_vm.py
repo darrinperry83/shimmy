@@ -35,12 +35,13 @@ def main():
         '/Library/RDXNU-P0/cgroup-run','/Library/RDXNU-P0/cgroup-probe'],env=env,
         stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
     stdout=OUT/'vm-stdout.log';stderr=OUT/'vm-stderr.log';stdout.write_bytes(result.stdout);stderr.write_bytes(result.stderr)
-    passed=result.returncode==0 and result.stdout.count(b'LINUX_CGROUP_HIERARCHY_PASS\n')==1 and result.stdout.count(b'NATIVE_CGROUP_CONTROL_PASS\n')==1
+    pids_pass=result.stdout.count(b'LINUX_CGROUP_PIDS_PASS\n')==1
+    passed=result.returncode==0 and pids_pass and result.stdout.count(b'LINUX_CGROUP_HIERARCHY_PASS\n')==1 and result.stdout.count(b'NATIVE_CGROUP_CONTROL_PASS\n')==1
     if args.notifications:passed=passed and result.stdout.count(b'LINUX_CGROUP_INOTIFY_PASS\n')==1
     if args.mount_topology:passed=passed and result.stdout.count(b'LINUX_SYSFS_CGROUP_MOUNT_PASS\n')==1
     report=dict(mount_topology_fixture=args.mount_topology,xnu_sysfs_cgroup_mount_pass=passed if args.mount_topology else False,notification_fixture=args.notifications,xnu_cgroup_inotify_core_pass=passed if args.notifications else False,kernel_uuid=uuid,fixture=fixture,source_audit=source,supervisor_status=result.returncode,
         xnu_cgroup_hierarchy_core_pass=passed,stdout_sha256=digest(stdout),stderr_sha256=digest(stderr),
-        resource_controllers_pass=False,full_cgroup_abi_pass=False,full_init_boot_pass=False)
+        pids_controller_pass=passed and pids_pass,resource_controllers_pass=False,full_cgroup_abi_pass=False,full_init_boot_pass=False)
     (OUT/'runtime-verification.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report,indent=2));print(result.stdout.decode(errors='replace'));print(result.stderr.decode(errors='replace'))
     if not passed:raise SystemExit(1)

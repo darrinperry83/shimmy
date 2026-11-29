@@ -19,6 +19,7 @@ struct rd_linux_domain_binding {
     pid_t pid;
     uint64_t cgroup;
     bool alive;
+    uint64_t tasks;
     struct rd_pidns *pid_ns, *pid_children;
     struct rd_utsns *uts;
     struct rd_mntns *mntns;
@@ -27,6 +28,8 @@ struct rd_linux_domain_binding {
 static LIST_HEAD(rd_linux_domain_bucket,rd_linux_domain_binding) rd_linux_domain_bindings[128];
 static LCK_GRP_DECLARE(rd_linux_domain_group,"rd_linux_domain");
 static LCK_SPIN_DECLARE(rd_linux_domain_lock,&rd_linux_domain_group);
+static int rd_cg_pids_check_locked(struct rd_cg_tree *,uint64_t);
+static void rd_cg_tasks_move_locked(struct rd_cg_tree *,uint64_t,uint64_t,uint64_t);
 static LIST_HEAD(,rd_linux_domain) rd_linux_network_owners =
     LIST_HEAD_INITIALIZER(rd_linux_network_owners);
 
@@ -164,7 +167,7 @@ static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,st
     struct rd_utsns *private=new_uts?rd_uts_alloc():NULL;
     if(new_uts&&!private){kfree_type(struct rd_linux_domain_binding,fresh);return ENOMEM;}
     fresh->identity=proc_uniqueid(p);fresh->domain=domain;
-    fresh->pid=proc_getpid(p);fresh->alive=true;
+    fresh->pid=proc_getpid(p);fresh->alive=true;fresh->tasks=1;
     struct rd_linux_domain_bucket *bucket=&rd_linux_domain_bindings[fresh->identity&127];
     struct rd_cg_tree *tree=rd_cg_membership_lock(domain);
     bool changed=false;
@@ -172,7 +175,8 @@ static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,st
     struct rd_linux_domain_binding *source=parent?rd_domain_binding_locked(proc_uniqueid(parent)):NULL;
     if(!error&&source&&source->domain==domain){
         fresh->cgroup=source->cgroup;
-        error=rd_pidns_inherit_locked(source,fresh);
+        error=rd_cg_pids_check_locked(tree,fresh->cgroup);
+        if(!error)error=rd_pidns_inherit_locked(source,fresh);
         if(!error&&source->mntns){
             fresh->mntns=source->mntns;
             os_ref_retain(&fresh->mntns->refs);
@@ -185,6 +189,8 @@ static int rd_linux_domain_bind(struct proc *p,struct rd_linux_domain *domain,st
         fresh->uts=private?private:shared;
         LIST_INSERT_HEAD(bucket,fresh,link);
         changed=rd_cg_membership_change_locked(tree,UINT64_MAX,fresh->cgroup);
+        rd_cg_tasks_move_locked(tree,UINT64_MAX,fresh->cgroup,fresh->tasks);
+        if(tree)tree->groups[fresh->cgroup].references++;
     }
     rd_cg_membership_unlock(tree);rd_cg_membership_notify(domain,changed);
     if(error){rd_linux_uts_release(private);kfree_type(struct rd_linux_domain_binding,fresh);return error;}
@@ -219,6 +225,8 @@ void rd_linux_domain_forget(struct proc *p)
     LIST_FOREACH(entry,&rd_linux_domain_bindings[identity&127],link)if(entry->identity==identity)break;
     if(entry){
         if(entry->alive)changed=rd_cg_membership_change_locked(tree,entry->cgroup,UINT64_MAX);
+        rd_cg_tasks_move_locked(tree,entry->cgroup,UINT64_MAX,entry->tasks);
+        if(tree)rd_cg_drop_locked(tree,(unsigned)entry->cgroup);
         /* An allocation failure after forkproc must leave the namespace
          * available for the first successfully published child. */
         struct rd_pidns *ns=entry->pid_ns;

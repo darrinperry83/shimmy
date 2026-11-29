@@ -12,7 +12,17 @@ def overlay(root, edits):
     anchor = "\tuint64_t rd_linux_saved_mask, rd_linux_saved_mask_valid;"
     text = replace_once(data.decode(), anchor, anchor + """
 	uint32_t rd_linux_tid;
-	uint16_t rd_linux_thread_exit_status;""")
+	uint16_t rd_linux_thread_exit_status;
+	uint8_t rd_linux_pids_charged;""")
+    edits[path] = before, text.encode()
+
+    path = root / "bsd/kern/kern_fork.c"
+    before, data = edits[path]
+    anchor = "uthread_cleanup(uthread_t uth, thread_ro_t tro)\n{\n\ttask_t task = tro->tro_task;\n\tproc_t p    = tro->tro_proc;"
+    text = replace_once(data.decode(), anchor, anchor + """
+	if (p && os_atomic_xchg(&uth->rd_linux_pids_charged, 0, acq_rel)) {
+		rd_cg_thread_uncharge(p);
+	}""")
     edits[path] = before, text.encode()
 
     path = root / "bsd/kern/rdxnu_linux_exec.h"

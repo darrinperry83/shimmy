@@ -10,8 +10,10 @@ static int same(const char *a,const char *b){while(*a&&*a==*b){a++;b++;}return *
 static int contains(const char *a,const char *b){for(;*a;a++){U i=0;while(b[i]&&a[i]==b[i])i++;if(!b[i])return 1;}return 0;}
 static long readfile(const char *path,char *text,U capacity)
 {long fd=S(56,-100,path,0,0,0);if(fd<0)return fd;long got=S(63,fd,text,capacity-1,0,0);S(57,fd,0,0,0,0);if(got>=0)text[got]=0;return got;}
+static long writefile_flags(const char *path,const char *text,unsigned flags)
+{long fd=S(56,-100,path,flags,0666,0);if(fd<0)return fd;long got=S(64,fd,text,length(text),0,0);S(57,fd,0,0,0,0);return got;}
 static long writefile(const char *path,const char *text)
-{long fd=S(56,-100,path,1,0,0);if(fd<0)return fd;long got=S(64,fd,text,length(text),0,0);S(57,fd,0,0,0,0);return got;}
+{return writefile_flags(path,text,1);}
 static int empty_group(void)
 {char text[4096];for(unsigned i=0;i<200;i++){if(readfile("/cg/rdxnu-test/cgroup.events",text,sizeof(text))>0&&contains(text,"populated 0\n"))return 1;
  struct {long sec,nsec;} delay={0,10000000};S(73,0,0,&delay,0,0);}return 0;}
@@ -126,6 +128,85 @@ static int cpu_accounting(void)
     return 0;
 }
 
+extern long pid_test_thread(void *,long);
+__asm__(".text\n"
+        "pid_test_thread:\n"
+        "mov x9,x1\n"
+        "mov x1,x0\n"
+        "mov x0,#0xf00\n"
+        "movk x0,#1,lsl #16\n"
+        "mov x2,xzr\nmov x3,xzr\nmov x4,xzr\n"
+        "mov x8,#220\nsvc #0\n"
+        "cbz x0,1f\nret\n"
+        "1: sub sp,sp,#16\n"
+        "mov x0,x9\nmov x1,sp\nmov x2,#1\nmov x8,#63\nsvc #0\n"
+        "mov x0,#0\nmov x8,#93\nsvc #0\n"
+        "b .\n");
+
+static int pids_controller(void)
+{
+    const char parent[]="/cg/pids-test";
+    const char leaf[]="/cg/pids-test/leaf";
+    const char current[]="/cg/pids-test/pids.current";
+    const char leaf_max[]="/cg/pids-test/leaf/pids.max";
+    char text[128];
+    CHECK(readfile("/cg/cgroup.controllers",text,sizeof(text))>0&&contains(text,"pids"));
+    CHECK(S(34,-100,parent,0755,0,0)==0&&S(34,-100,leaf,0755,0,0)==0);
+    CHECK(readfile(current,text,sizeof(text))==-2);
+    CHECK(writefile_flags("/cg/cgroup.subtree_control","+pids\n",0x80241)==6);
+    CHECK(readfile("/cg/cgroup.type",text,sizeof(text))>0);
+    int threaded=same(text,"domain threaded\n");
+    if(threaded)CHECK(writefile("/cg/pids-test/cgroup.type","threaded\n")==9);
+    CHECK(writefile("/cg/pids-test/cgroup.subtree_control","+pids\n")==6);
+    if(threaded)CHECK(writefile("/cg/pids-test/leaf/cgroup.type","threaded\n")==9);
+    CHECK(writefile("/cg/cgroup.subtree_control","-pids\n")==-16);
+    CHECK(readfile(leaf_max,text,sizeof(text))==4&&same(text,"max\n"));
+    CHECK(writefile("/cg/pids-test/pids.max","2\n")==2);
+    long truncate=S(56,-100,"/cg/pids-test/pids.max",0x80241,0666,0);
+    CHECK(truncate>=0&&S(57,truncate,0,0,0,0)==0);
+    CHECK(readfile("/cg/pids-test/pids.max",text,sizeof(text))==2&&same(text,"2\n"));
+    CHECK(writefile(leaf_max,"0\n")==2);
+    CHECK(writefile("/cg/pids-test/leaf/cgroup.procs","0\n")==2);
+    CHECK(readfile(current,text,sizeof(text))==2&&same(text,"1\n"));
+    CHECK(S(220,17,0,0,0,0)==-11);
+    CHECK(readfile("/cg/pids-test/leaf/pids.events",text,sizeof(text))>0&&same(text,"max 1\n"));
+    CHECK(writefile(leaf_max,"max\n")==4);
+    int pipefd[2];
+    CHECK(S(59,pipefd,0,0,0,0)==0);
+    _Alignas(16) static char stack[16384];
+    CHECK(pid_test_thread(stack+sizeof(stack),pipefd[0])>0);
+    CHECK(readfile(current,text,sizeof(text))==2&&same(text,"2\n"));
+    CHECK(S(220,17,0,0,0,0)==-11);
+    CHECK(pid_test_thread(stack+sizeof(stack),pipefd[0])==-11);
+    long local=readfile("/cg/pids-test/pids.events.local",text,sizeof(text));
+    if(local==-2){ /* Linux before hierarchical pids.events. */
+        CHECK(readfile("/cg/pids-test/leaf/pids.events",text,sizeof(text))>0&&same(text,"max 3\n"));
+    }else{
+        CHECK(local>0&&same(text,"max 2\n"));
+        CHECK(readfile("/cg/pids-test/pids.events",text,sizeof(text))>0&&same(text,"max 3\n"));
+    }
+    CHECK(S(64,pipefd[1],"x",1,0,0)==1);
+    for(unsigned attempt=0;attempt<200;attempt++){
+        CHECK(readfile(current,text,sizeof(text))==2);
+        if(same(text,"1\n"))break;
+        struct {long sec,nsec;} delay={0,10000000};S(73,0,0,&delay,0,0);
+    }
+    CHECK(same(text,"1\n"));
+    CHECK(S(57,pipefd[0],0,0,0,0)==0&&S(57,pipefd[1],0,0,0,0)==0);
+    long child=S(220,17,0,0,0,0);CHECK(child>=0);
+    if(!child){S(94,0,0,0,0,0);for(;;){}}
+    int status=-1;CHECK(S(260,child,&status,0,0,0)==child&&status==0);
+    CHECK(readfile(current,text,sizeof(text))==2&&same(text,"1\n"));
+    CHECK(writefile("/cg/cgroup.procs","0\n")==2);
+    CHECK(readfile(current,text,sizeof(text))==2&&same(text,"0\n"));
+    CHECK(writefile("/cg/pids-test/cgroup.subtree_control","-pids\n")==6);
+    CHECK(readfile(leaf_max,text,sizeof(text))==-2);
+    CHECK(S(35,-100,leaf,0x200,0,0)==0&&S(35,-100,parent,0x200,0,0)==0);
+    static const char pass[]="LINUX_CGROUP_PIDS_PASS\n";
+    CHECK(S(64,1,pass,sizeof(pass)-1,0,0)==sizeof(pass)-1);
+    return 0;
+}
+
 #ifdef RD_CGROUP_NOTIFY
 #include "notify_probe.h"
 #endif
@@ -174,6 +255,7 @@ int cgroup_main(long argc,char **argv)
  CHECK(S(35,-100,"/cg/rdxnu-test",0x200,0,0)==0);
  CHECK(delegated_groups()==0);
  CHECK(cpu_accounting()==0);
+ CHECK(pids_controller()==0);
  CHECK(readfile("/cg/cgroup.stat",text,sizeof(text))>0&&contains(text,"nr_descendants 0\n"));
  CHECK(S(39,"/cg",0,0,0,0)==0&&S(39,"/proc",0,0,0,0)==0);
 #ifdef RD_CGROUP_NOTIFY

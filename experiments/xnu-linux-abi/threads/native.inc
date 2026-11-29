@@ -46,17 +46,23 @@ rd_linux_thread_clone(proc_t p, arm_saved_state_t *state, uint64_t flags)
         return -22;
     }
     struct uthread *parent = current_uthread();
+    int error = rd_cg_thread_charge(p);
+    if (error) {
+        return -rd_linux_errno(error);
+    }
     thread_t thread = THREAD_NULL;
     kern_return_t kr = thread_create_immovable(proc_task(p), &thread);
     if (kr != KERN_SUCCESS) {
+        rd_cg_thread_uncharge(p);
         return -11;
     }
-    int error = EAGAIN;
+    struct uthread *child = get_bsdthread_info(thread);
+    os_atomic_store(&child->rd_linux_pids_charged, 1, release);
+    error = EAGAIN;
     uint64_t native_id = thread_tid(thread);
     if (native_id <= RD_FUTEX_TID_MAX - PID_MAX &&
         thread_dup(thread) == KERN_SUCCESS) {
         uint32_t tid = (uint32_t)native_id + PID_MAX;
-        struct uthread *child = get_bsdthread_info(thread);
         arm_saved_state_t *regs = get_user_regs(thread);
         set_saved_state_sp(regs, stack);
         set_user_saved_state_reg(regs, 0, 0);
@@ -81,6 +87,9 @@ rd_linux_thread_clone(proc_t p, arm_saved_state_t *state, uint64_t flags)
             }
             error = EAGAIN;
         }
+    }
+    if (os_atomic_xchg(&child->rd_linux_pids_charged, 0, acq_rel)) {
+        rd_cg_thread_uncharge(p);
     }
     thread_terminate(thread);
     thread_deallocate(thread);

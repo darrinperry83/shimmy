@@ -28,6 +28,7 @@ def main():
     if args.linux_reference:
         log=run(['docker','run','--rm','--privileged','--network','none','-v',f'{ABI}:/work:ro',IMAGE,'sh','-c',f'cc -O2 -Wall -Wextra -Werror /work/cgroup/run.c -o /tmp/cgroup-run && /tmp/cgroup-run /work/out/{OUT.name}/cgroup-probe'])
         if log.count('LINUX_CGROUP_HIERARCHY_PASS\n')!=1:raise ValueError('missing signal reference gate')
+        if log.count('LINUX_CGROUP_PIDS_PASS\n')!=1:raise ValueError('missing PID controller reference gate')
         if args.notifications and log.count('LINUX_CGROUP_INOTIFY_PASS\n')!=1:raise ValueError('missing inotify reference gate')
         if args.mount_topology and log.count('LINUX_SYSFS_CGROUP_MOUNT_PASS\n')!=1:raise ValueError('missing mount topology reference gate')
         (OUT/'linux-reference.log').write_text(log)
