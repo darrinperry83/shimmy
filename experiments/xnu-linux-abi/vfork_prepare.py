@@ -9,7 +9,7 @@ def overlay(root,edits):
  path,before,s=read('bsd/kern/rdxnu_linux_exec.h')
  anchor='static bool rd_linux_fork_flags('
  s=replace_once(s,anchor,(HERE/'vfork/dispatch.inc').read_text()+'\n'+anchor)
- s=replace_once(s,'return (flags&0xff)==17&&!(flags&~0x1300011ULL)&&!stack&&!tls;', 'return rd_linux_vfork_flags(flags,stack,tls)||((flags&0xff)==17&&!(flags&~0x1300011ULL)&&!stack&&!tls);')
+ s=replace_once(s,'return (flags&0xff)==17&&!(flags&~0x1300011ULL)&&!stack;', 'return rd_linux_vfork_flags(flags,stack)||((flags&0xff)==17&&!(flags&~0x1300011ULL)&&!stack);')
  # Both owned PID-domain and unbound Linux clone go through one native call.
  anchor='struct fork_args args={};error=fork(p,&args,result);'
  if s.count(anchor)!=2:raise ValueError('expected both Linux clone dispatchers')

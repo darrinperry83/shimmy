@@ -9,7 +9,7 @@ rd_clone_vfork:
     mov x9, x2
     mov x10, x3
     mov x2, #0
-    mov x3, #0
+    mov x3, x4
     mov x4, #0
     mov x8, #220
     svc #0

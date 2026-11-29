@@ -12,7 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
-extern long rd_clone_vfork(unsigned long,void *,void (*)(void *),void *);
+extern long rd_clone_vfork(unsigned long,void *,void (*)(void *),void *,unsigned long);
 #define SIZE 65536UL
 #define HALF (SIZE/2)
 #define MAGIC 0x7264786eUL
@@ -74,7 +74,8 @@ static int check(const char *program,int mode){
   if(sigaction(SIGUSR1,&action,&saved_action)||sigprocmask(SIG_BLOCK,&change,&saved_mask))return 40;
  }
  if(mode==0)s.old_break=(uintptr_t)syscall(SYS_brk,0);
- uint64_t begin=now();long pid=rd_clone_vfork(0x4111,(char *)stack+SIZE*2,child,&s);uint64_t elapsed=now()-begin;
+ /* Like musl posix_spawn, the exec case leaves a nonzero value in the unused TLS slot. */
+ uint64_t begin=now();long pid=rd_clone_vfork(0x4111,(char *)stack+SIZE*2,child,&s,mode==1?MAGIC:0);uint64_t elapsed=now()-begin;
  if(pid<=0){printf("VFORK_CLONE_ERROR mode=%d raw=%ld\n",mode,pid);return 11;}
  int status=0,failed=0;
  if(s.marker!=MAGIC)failed=12;
@@ -105,12 +106,12 @@ static int check(const char *program,int mode){
  printf("VFORK_CASE mode=%d status=%d elapsed_ns=%llu error=%d\n",mode,status,(unsigned long long)elapsed,failed);
  return failed;
 }
-static int cow_control(void){
+static int cow_control(unsigned long unused_tls){
  volatile unsigned long *mapping=mmap(NULL,SIZE,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
  if(mapping==MAP_FAILED)return 30;
  uintptr_t initial=(uintptr_t)syscall(SYS_brk,0);
- long pid=syscall(SYS_clone,17,0,0,0,0);
- if(pid<0)return 31;
+ long pid=syscall(SYS_clone,17,0,0,unused_tls,0);
+ if(pid<0){printf("FORK_CLONE_ERROR errno=%d unused_tls=%d\n",errno,unused_tls!=0);return 31;}
  if(!pid){
   if((uintptr_t)syscall(SYS_brk,0)!=initial)syscall(SYS_exit,32);
   if((uintptr_t)syscall(SYS_brk,initial+SIZE)!=initial+SIZE)syscall(SYS_exit,33);
@@ -128,7 +129,7 @@ static int creation_rollback(void){
  struct rlimit limited=before;limited.rlim_cur=0;if(setrlimit(RLIMIT_NPROC,&limited))return 45;
  void *stack=mmap(NULL,SIZE,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
  if(stack==MAP_FAILED)return 46;
- struct shared s={.mode=3};long result=rd_clone_vfork(0x4111,(char *)stack+SIZE,child,&s);
+ struct shared s={.mode=3};long result=rd_clone_vfork(0x4111,(char *)stack+SIZE,child,&s,0);
  int error=setrlimit(RLIMIT_NPROC,&before);munmap(stack,SIZE);
  printf("VFORK_CREATION_ROLLBACK result=%ld restore_error=%d marker=%lu\n",result,error,s.marker);
  if(result!=-EAGAIN||error||s.marker)return 47;
@@ -139,10 +140,12 @@ int main(int argc,char **argv){
   char token=0;if(read(atoi(argv[2]),&token,1)!=1||token!=42)return 26;
   return 42;
  }
- int control=cow_control();if(control)return control;
+ int control=cow_control(0);if(control)return control;
+ if(argc==2&&!strcmp(argv[1],"fork-unused-tls"))return cow_control(MAGIC);
  if(argc==2&&!strcmp(argv[1],"mm-only"))return 0;
  for(int repeat=0;repeat<3;repeat++)
   for(int mode=0;mode<4;mode++){int error=check(argv[0],mode);if(error)return error;}
+ control=cow_control(MAGIC);if(control)return control;
  int rollback=creation_rollback();if(rollback)return rollback;
  puts("LINUX_VFORK_SHARED_VM_PASS");return 0;
 }

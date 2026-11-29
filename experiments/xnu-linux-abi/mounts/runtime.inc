@@ -21,7 +21,7 @@ enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_RT_STATUS,RD_RT_COMM,RD_RT_UID_MAP,RD_RT_GID_MAP,RD_RT_MOUNTS_LINK,
     RD_RT_MOUNTINFO,RD_RT_MOUNTS,RD_RT_FD_DIR,RD_RT_FD_LINK,RD_RT_CGROUP,RD_RT_CMDLINE,RD_RT_STAT,
     RD_RT_SYS,RD_RT_KERNEL,RD_RT_RANDOM,RD_RT_BOOT_ID,RD_RT_UUID,RD_RT_HOSTNAME,
-    RD_RT_EXE,
+    RD_RT_EXE,RD_RT_OVERFLOWUID,RD_RT_OVERFLOWGID,
     RD_SYS_FS=100,RD_SYS_CGROUP,RD_SYS_DEVICES,RD_SYS_SYSTEM,RD_SYS_CPU,
     RD_SYS_ONLINE,RD_SYS_POSSIBLE,RD_SYS_PRESENT,RD_SYS_KERNEL,RD_SYS_DEV,
     RD_SYS_CHAR,RD_SYS_BLOCK,RD_SYS_CLASS,RD_SYS_BUS,RD_SYS_CPU0,RD_SYS_CPU0_UEVENT,
@@ -31,7 +31,7 @@ enum rd_rt_key {RD_RT_ROOT=1,RD_RT_SELF,RD_RT_FILESYSTEMS,RD_RT_PROCESS,
     RD_SYS_NET_MTU,RD_SYS_NET_OPERSTATE,RD_SYS_NET_CARRIER};
 #define RD_SYS_LAST RD_SYS_VIRTUAL_NET
 #define RD_SYS_NODE_COUNT (RD_SYS_LAST-RD_SYS_FS+1)
-#define RD_RT_STATIC_COUNT (RD_SYS_NODE_COUNT+RD_RT_HOSTNAME-RD_RT_SYS+1)
+#define RD_RT_STATIC_COUNT (RD_SYS_NODE_COUNT+RD_RT_OVERFLOWGID-RD_RT_SYS+1)
 static LCK_GRP_DECLARE(rd_rt_nodes_group,"rd_linux_runtime_nodes");
 struct rd_rt_mount {lck_mtx_t nodes_lock;vnode_t sysnodes[RD_RT_STATIC_COUNT];uint32_t sysvid[RD_RT_STATIC_COUNT];mount_t mp;vnode_t root;uint64_t domain;struct rd_linux_domain *owner;struct rd_pidns *pid_view;bool sysfs;struct timespec created;};
 struct rd_rt_node {struct rd_rt_mount *fs;enum rd_rt_key key;pid_t pid;uint64_t unique,ino;enum vtype type;mode_t mode;int fd;
@@ -50,10 +50,12 @@ static const struct rd_sys_entry {enum rd_rt_key parent,key;const char *name;boo
 static const struct rd_sys_entry rd_proc_sys_entries[]={
     {RD_RT_ROOT,RD_RT_SYS,"sys",false},{RD_RT_SYS,RD_RT_KERNEL,"kernel",false},
     {RD_RT_KERNEL,RD_RT_HOSTNAME,"hostname",true},{RD_RT_KERNEL,RD_RT_RANDOM,"random",false},
+    {RD_RT_KERNEL,RD_RT_OVERFLOWUID,"overflowuid",true},
+    {RD_RT_KERNEL,RD_RT_OVERFLOWGID,"overflowgid",true},
     {RD_RT_RANDOM,RD_RT_BOOT_ID,"boot_id",true},
     {RD_RT_RANDOM,RD_RT_UUID,"uuid",true}};
 static bool rd_rt_static_node(struct rd_rt_mount *fs,enum rd_rt_key key)
-{return fs->sysfs?(key>=RD_SYS_FS&&key<=RD_SYS_LAST):((key>=RD_RT_SYS&&key<=RD_RT_RANDOM)||key==RD_RT_HOSTNAME);}
+{return fs->sysfs?(key>=RD_SYS_FS&&key<=RD_SYS_LAST):((key>=RD_RT_SYS&&key<=RD_RT_RANDOM)||key==RD_RT_HOSTNAME||key==RD_RT_OVERFLOWUID||key==RD_RT_OVERFLOWGID);}
 static unsigned rd_rt_static_slot(struct rd_rt_mount *fs,enum rd_rt_key key)
 {return fs->sysfs?(unsigned)(key-RD_SYS_FS):RD_SYS_NODE_COUNT+(unsigned)(key-RD_RT_SYS);}
 static int (**rd_rt_vnode_ops)(void *);
@@ -425,6 +427,9 @@ static int rd_rt_read(struct vnop_read_args *ap)
         rd_linux_domain_hostname(node->fs->owner,text);
         length=(int)strlen(text);
         text[length++]='\n';
+    }else if(node->key==RD_RT_OVERFLOWUID||node->key==RD_RT_OVERFLOWGID){
+        /* Expose the fixed Linux default; this does not create an ID mapping. */
+        length=snprintf(text,4096,"65534\n");
     }else if(node->key==RD_SYS_CPU0_UEVENT){
         /* The CPU exposes no device-specific environment variables. */
         length=0;

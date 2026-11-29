@@ -324,6 +324,11 @@ static int proc_batch(void){
  CHECK(sc(40,(u64)"proc",(u64)"/proc",(u64)"proc",14,(u64)"",0)==0);
  CHECK(statx("/proc",&root)==0&&(root.attributes&0x2000)&&root.mount!=before.mount);
  CHECK(SC(43,"/proc",&fs,0,0)==0&&fs.type==0x9fa0);
+ const char *overflow[]={"/proc/sys/kernel/overflowuid","/proc/sys/kernel/overflowgid"};
+ for(unsigned i=0;i<sizeof(overflow)/sizeof(overflow[0]);i++){
+  long id_length=read_file(overflow[i],text,sizeof(text)-1);CHECK(id_length==6);
+  text[id_length]=0;CHECK(equal(text,"65534\n"));
+ }
  long command=open("/proc/cmdline",0);CHECK(command>=0);
  long command_length=read_file("/proc/cmdline",data,sizeof(data));CHECK(command_length>0&&command_length<=4095&&data[command_length-1]=='\n');
  for(long at=0;at<command_length;at++){char byte=0;CHECK(SC(63,command,&byte,1,0)==1&&byte==data[at]);}

@@ -1,9 +1,10 @@
 /* Bounded process lifecycle: XNU owns fork/COW, identities, signals and reaping. */
 #include <sys/wait.h>
 /* Only independent single-threaded fork, including glibc's TID bookkeeping.
- * CLONE_VM/VFORK/THREAD/SETTLS and nonzero replacement stacks remain rejected. */
-static bool rd_linux_fork_flags(uint64_t flags,uint64_t stack,uint64_t tls)
-{return (flags&0xff)==17&&!(flags&~0x1300011ULL)&&!stack&&!tls;}
+ * CLONE_VM/VFORK/THREAD/SETTLS and nonzero replacement stacks remain rejected.
+ * Linux only consumes the TLS argument when CLONE_SETTLS is set. */
+static bool rd_linux_fork_flags(uint64_t flags,uint64_t stack)
+{return (flags&0xff)==17&&!(flags&~0x1300011ULL)&&!stack;}
 
 void rd_linux_fork_child(struct proc *parent,struct proc *child,thread_t thread)
 {
@@ -36,7 +37,7 @@ static int64_t rd_linux_process(struct proc *p,arm_saved_state_t *state,uint64_t
     int error=0;int32_t result[2]={0,0};
     if(nr==173)return proc_ppid(p);
     if(nr==220){
-        if(!rd_linux_fork_flags(a0,a1,a3))return (a0&0x20000)?-22:-95;
+        if(!rd_linux_fork_flags(a0,a1))return (a0&0x20000)?-22:-95;
         struct fork_args args={};error=fork(p,&args,result);
         if(!error&&(a0&0x100000))(void)copyout(&result[0],a2,sizeof(result[0]));
         return error ? -rd_linux_errno(error) : result[0];

@@ -7,8 +7,8 @@ void rd_linux_vfork_end(void *,bool);
 bool rd_linux_vfork_borrowed(task_t);
 SYSCTL_INT(_kern,OID_AUTO,rdxnu_linux_vfork,CTLFLAG_RW,&rd_linux_vfork_enabled,0,"Enable experimental Linux shared-map vfork");
 SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_linux_vfork_live,CTLFLAG_RD,&rd_linux_vfork_live,"Live shared-map vfork lifecycle records");
-static bool rd_linux_vfork_flags(uint64_t flags,uint64_t stack,uint64_t tls)
-{return flags==0x4111&&stack&&!(stack&15)&&!tls;}
+static bool rd_linux_vfork_flags(uint64_t flags,uint64_t stack)
+{return flags==0x4111&&stack&&!(stack&15);}
 static int rd_linux_clone(struct proc *p,arm_saved_state_t *state,int32_t *result)
 {
     uint64_t flags=get_saved_state_reg(state,0);
