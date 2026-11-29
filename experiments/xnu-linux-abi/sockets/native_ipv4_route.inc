@@ -60,6 +60,14 @@ rd_route_attributes_slot(struct rtentry *route)
 static void
 rd_route_attributes_update(struct rtentry *route, struct rd_route_attributes **spare)
 {
+    RT_LOCK_ASSERT_HELD(route);
+    /* Keep the host route in the radix tree, but let its ARP entry probe and
+     * age. A zero expiry denotes a permanent neighbor and suppresses probes. */
+    const int arp_host = RTF_HOST | RTF_LLINFO;
+    if ((route->rt_flags & (arp_host | RTF_GATEWAY | RTF_LOCAL | RTF_BROADCAST |
+        RTF_MULTICAST)) == arp_host && route->rt_expire == 0) {
+        rt_setexpire(route, MAX(net_uptime(), 1));
+    }
     struct rd_route_attributes **slot = rd_route_attributes_slot(route);
     if (*slot) {
         (*slot)->data = (*spare)->data;
@@ -180,11 +188,10 @@ rd_linux_if_ipv4_route(struct ifnet *ifp, uint64_t generation, uint32_t index,
     if (existing != NULL) {
         RT_LOCK(existing);
         bool scoped = existing->rt_ifp == ifp && (existing->rt_flags & RTF_IFSCOPE);
+        bool owned = scoped && *rd_route_attributes_slot(existing) != NULL;
         bool managed = (existing->rt_flags & RTF_STATIC) &&
             !(existing->rt_flags & (RTF_LOCAL | RTF_BROADCAST | RTF_WASCLONED)) &&
-            (!(existing->rt_flags & RTF_LLINFO) ||
-            (existing->rt_gateway->sa_family == AF_LINK &&
-            SDL(existing->rt_gateway)->sdl_alen == 0));
+            (owned || !(existing->rt_flags & RTF_LLINFO));
         if (!scoped) {
             RT_UNLOCK(existing);
             rtfree_locked(existing);
@@ -201,9 +208,14 @@ rd_linux_if_ipv4_route(struct ifnet *ifp, uint64_t generation, uint32_t index,
             if ((existing->rt_flags & RTF_GATEWAY) != (flags & RTF_GATEWAY)) {
                 error = EOPNOTSUPP;
             } else {
-                error = rt_setgate(existing, rt_key(existing), gate);
+                bool preserve_neighbor = owned && gateway == 0 &&
+                    existing->rt_gateway->sa_family == AF_LINK;
+                if (!preserve_neighbor) {
+                    error = rt_setgate(existing, rt_key(existing), gate);
+                }
                 if (!error) {
-                    rt_setif(existing, (struct sockaddr *)&link, ifa, gate, index);
+                    rt_setif(existing, (struct sockaddr *)&link, ifa,
+                        preserve_neighbor ? existing->rt_gateway : gate, index);
                     rd_route_attributes_update(existing, &spare);
                     rd_linux_rtnl_route_locked(existing, RTM_CHANGE);
                 }

@@ -378,12 +378,13 @@ rd_route_interface_snapshot(struct rd_route_dump *dump, bool links, uint8_t fami
 extern int kernel_sysctl(proc_t, int *, size_t, void *, size_t *, void *, size_t);
 
 static bool
-rd_route_exportable(int flags, const struct sockaddr *gateway)
+rd_route_exportable(int flags, const struct sockaddr *gateway,
+    const struct rd_ipv4_route_metadata *metadata)
 {
     if (!(flags&RTF_UP)) return false;
     if (flags&(RTF_LOCAL|RTF_BROADCAST)) return true;
     if (flags&RTF_WASCLONED) return false;
-    if (!(flags&RTF_LLINFO)) return true;
+    if (metadata || !(flags&RTF_LLINFO)) return true;
     /* Darwin also marks explicit on-link host routes LLINFO. Those use a
      * link-layer gateway with an interface index and no neighbor address. */
     return (flags&RTF_STATIC) && gateway && gateway->sa_family==AF_LINK &&
@@ -428,6 +429,8 @@ rd_route_table_message(struct rd_route_dump *dump, int flags, uint32_t index,
     if (metadata) {
         entry.protocol=metadata->protocol;
         entry.scope=metadata->scope;
+        /* Failed neighbor resolution does not change the Linux route type. */
+        if (flags&RTF_LLINFO) entry.type=RD_RTN_UNICAST;
     }
 
     size_t base=dump->used;
@@ -459,7 +462,7 @@ rd_route_neighbor_message(struct rd_route_dump *dump, const struct rt_msghdr2 *h
     const struct sockaddr_dl *link=(const struct sockaddr_dl *)gateway;
     size_t offset=offsetof(struct sockaddr_dl,sdl_data)+link->sdl_nlen;
     if (offset+link->sdl_alen>link->sdl_len) return EIO;
-    if ((flags&RTF_STATIC) && !link->sdl_alen) return 0; /* An explicit on-link route. */
+    if ((flags&RTF_STATIC) && !link->sdl_alen && !header->rtm_rmx.rmx_expire) return 0;
     /* The routing snapshot exposes resolution and expiry. A dynamic
      * resolved entry can be used, but the snapshot does not prove reachability. */
     uint16_t state=!link->sdl_alen?RD_NUD_INCOMPLETE:
@@ -514,7 +517,7 @@ rd_linux_rtnl_route_row(void *context, uint32_t index, int flags, const struct s
     const struct sockaddr *mask, const struct sockaddr *gateway,
     const struct rd_ipv4_route_metadata *metadata)
 {
-    if (!dst || !rd_route_exportable(flags,gateway)) return 0;
+    if (!dst || !rd_route_exportable(flags,gateway,metadata)) return 0;
     struct rd_route_walk *walk=context;
     struct sockaddr_storage local={}, netmask={}, peer={};
     memcpy(&local,dst,MIN(dst->sa_len,sizeof(local)));
@@ -1073,7 +1076,7 @@ rd_linux_rtnl_route(uint32_t index, int operation, int flags, const struct socka
     const struct sockaddr *mask, const struct sockaddr *gateway,
     const struct rd_ipv4_route_metadata *metadata)
 {
-    if (!rd_linux_rtnl_watching() || !rd_route_exportable(flags,gateway) || !index || !dst ||
+    if (!rd_linux_rtnl_watching() || !rd_route_exportable(flags,gateway,metadata) || !index || !dst ||
         (dst->sa_family!=AF_INET && dst->sa_family!=AF_INET6)) return;
     struct rd_route_event event={
         .link.index=index,.route_flags=flags,

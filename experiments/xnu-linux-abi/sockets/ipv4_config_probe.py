@@ -11,6 +11,7 @@ from netlink_setup_probe import (
     ADD_MEMBERSHIP, DROP_MEMBERSHIP, NLMSG_ERROR, SOL_NETLINK,
     attribute, attributes, bind, messages, receive, send,
 )
+from native_topology_probe import neighbors
 
 RTM_NEWADDR, RTM_DELADDR, RTM_NEWROUTE, RTM_DELROUTE = 20, 21, 24, 25
 RTM_SETLINK = 19
@@ -25,6 +26,8 @@ METRIC = 1024
 LOCAL = ipaddress.IPv4Address('192.0.2.66').packed
 GATEWAY = ipaddress.IPv4Address('192.0.2.65').packed
 BROADCAST = ipaddress.IPv4Address('192.0.2.255').packed
+SO_BINDTOIFINDEX = 62
+NUD_INCOMPLETE, NUD_STALE = 1, 4
 
 
 def address(index):
@@ -93,6 +96,35 @@ def check_route_dump(sock, index):
                     del expected[direct]
 
 
+def gateway_neighbor(sock, index):
+    matches = [(state, mac) for _, state, address, mac in
+               neighbors(sock, socket.AF_INET, index, 10) if address.packed == GATEWAY]
+    assert len(matches) == 1, matches
+    return matches[0]
+
+
+def check_resolved_gateway(sock, index):
+    assert gateway_neighbor(sock, index) == (NUD_INCOMPLETE, None)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as traffic:
+        traffic.setsockopt(socket.SOL_SOCKET, SO_BINDTOIFINDEX, index)
+        traffic.bind((socket.inet_ntoa(LOCAL), 0))
+        traffic.sendto(b'rdxnu native ARP probe', ('198.51.100.9', 47043))
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        resolved = gateway_neighbor(sock, index)
+        if resolved[0] == NUD_STALE:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError('XNU did not learn the gateway neighbor')
+    with bind(socket.NETLINK_ROUTE) as events:
+        events.setsockopt(SOL_NETLINK, ADD_MEMBERSHIP, IPV4_ROUTE_MEMBERSHIP)
+        check(events, 1, RTM_NEWROUTE, route(index, True), CREATE_REPLACE,
+              route_event=(index, True, METRIC))
+    assert gateway_neighbor(sock, index) == resolved
+    check_route_dump(sock, index)
+
+
 def check_link_down(sock, index):
     sequence = 1
     payload = struct.pack('=BBHIII', socket.AF_UNSPEC, 0, 0, index, 0, IFF_UP)
@@ -136,7 +168,7 @@ def check_address_event(sock, index, expected_kind):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('unassigned', 'install', 'down', 'remove'))
+    parser.add_argument('mode', choices=('unassigned', 'install', 'resolve', 'down', 'remove'))
     parser.add_argument('interface')
     parser.add_argument('peer')
     args = parser.parse_args()
@@ -164,6 +196,8 @@ def main():
             sock.setsockopt(SOL_NETLINK, DROP_MEMBERSHIP, IPV4_ROUTE_MEMBERSHIP)
             with bind(socket.NETLINK_ROUTE) as snapshot:
                 check_route_dump(snapshot, interface)
+        elif args.mode == 'resolve':
+            check_resolved_gateway(sock, interface)
         elif args.mode == 'down':
             sock.setsockopt(SOL_NETLINK, ADD_MEMBERSHIP, IPV4_ROUTE_MEMBERSHIP)
             check_link_down(sock, interface)
