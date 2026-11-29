@@ -47,7 +47,10 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
  native=(HERE/'sockets/native.inc').read_text().replace('struct rd_sock_iov {',(HERE/'sockets/stream.inc').read_text()+'\nstruct rd_sock_iov {')
  native=replace_once(native,'static int rd_sock_name(', (HERE/'sockets/inet.inc').read_text()+'\nstatic int rd_sock_name(')
  native=replace_once(native,'static int rd_sock_send(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_send(')
- native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+(HERE/'sockets/route_dump.inc').read_text()+'\n'+(HERE/'sockets/generic.inc').read_text()+'\n'+(HERE/'sockets/packet.inc').read_text()+'\n'+(HERE/'sockets/udp_error.inc').read_text()+'\nint64_t rd_linux_socket_call(')
+ route_dump=(HERE/'sockets/route_dump.inc').read_text()
+ route_dump=replace_once(route_dump,'static int\nrd_route_mutate(',
+     (HERE/'sockets/ipv4_config.inc').read_text()+'\nstatic int\nrd_route_mutate(')
+ native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+route_dump+'\n'+(HERE/'sockets/generic.inc').read_text()+'\n'+(HERE/'sockets/packet.inc').read_text()+'\n'+(HERE/'sockets/udp_error.inc').read_text()+'\nint64_t rd_linux_socket_call(')
  edits[p]=(before,(s+'\n'+native).encode())
  for relative, transform in [('bsd/kern/uipc_proto.c',seqpacket_prepare.protocol),
                             ('bsd/sys/unpcb.h',seqpacket_prepare.pcb)]:
@@ -230,7 +233,7 @@ rt_ifmsg(struct ifnet *ifp)''')
         rd_linux_rtnl_address(ifp,cmd==RTM_DELETE,ifa->ifa_addr,ifa->ifa_netmask,ifa->ifa_dstaddr);
         IFA_UNLOCK(ifa);
     }''')
- edits[p]=(before,(s[:start]+routing+s[end:]).encode())
+ edits[p]=(before,(s[:start]+routing+s[end:]+'\n'+(HERE/'sockets/native_ipv4_route.inc').read_text()).encode())
  p,before,s=read('bsd/net/dlil.c')
  s=replace_once(s,'__private_extern__ int\ndlil_post_msg(', '''void rd_linux_rtnl_link(struct ifnet *,bool);
 __private_extern__ int
@@ -351,7 +354,7 @@ rd_linux_if_set_up(struct ifnet *ifp, uint64_t generation, uint32_t index, bool 
  start=s.index('\t\t(void) ifnet_set_flags(ifp, ifr->ifr_flags,\n')
  end=s.index('\n\t\tbreak;',start)
  s=s[:start]+'''\t\trd_if_set_flags(ifp, SOCK_DOM(so), ifr, (uint16_t)~IFF_CANTCHANGE);'''+s[end:]
- edits[p]=(before,s.encode())
+ edits[p]=(before,(s+'\n'+(HERE/'sockets/native_ipv4_address.inc').read_text()).encode())
  p,before,s=read('bsd/net/if_bridge.c')
  s=replace_once(s,'static inline bool\nget_and_clear_promisc(','''uint32_t rd_linux_bridge_master(ifnet_t);
 

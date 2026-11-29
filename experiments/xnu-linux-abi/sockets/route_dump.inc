@@ -41,7 +41,8 @@ enum {
 };
 enum { RD_NL_REQUEST=1, RD_NL_ACK=4, RD_NL_CAPPED=0x100, RD_NL_DUMP=0x300 };
 enum {
-    RD_NL_ERROR=2, RD_RTM_NEWLINK=16, RD_RTM_GETLINK=18, RD_RTM_GETADDR=22,
+    RD_NL_ERROR=2, RD_RTM_NEWLINK=16, RD_RTM_GETLINK=18, RD_RTM_NEWADDR=20,
+    RD_RTM_DELADDR=21, RD_RTM_GETADDR=22,
     RD_RTM_SETLINK=19, RD_RTM_NEWROUTE=24, RD_RTM_DELROUTE=25, RD_RTM_GETROUTE=26,
     RD_RTM_NEWNEIGH=28, RD_RTM_GETNEIGH=30, RD_RTM_GETNEXTHOP=106,
     RD_AF_BRIDGE=7, RD_AF_PACKET=17,
@@ -679,7 +680,7 @@ rd_route_ack(struct rd_uevent *endpoint, const struct rd_route_header *header,
 }
 
 static int
-rd_route_setlink(proc_t p, struct rd_uevent *endpoint,
+rd_route_mutate(proc_t p, struct rd_uevent *endpoint,
     const struct rd_route_header *header, const uint8_t *request, uint32_t port)
 {
     struct rd_linux_domain *domain=rd_linux_domain_hold(p);
@@ -691,6 +692,10 @@ rd_route_setlink(proc_t p, struct rd_uevent *endpoint,
         cred->cr_rd_linux_caps.network_domain!=domain->identity ||
         !rd_linux_cap_authorize(cred,RDXNU_CAP_NET_ADMIN)) {
         error=EPERM;
+    } else if (header->type==RD_RTM_NEWADDR || header->type==RD_RTM_DELADDR) {
+        error=rd_route_ipv4_address(interface,generation,header,request);
+    } else if (header->type==RD_RTM_NEWROUTE || header->type==RD_RTM_DELROUTE) {
+        error=rd_route_ipv4_route(interface,generation,header,request);
     } else if (header->length<sizeof(*header)+sizeof(struct rd_route_link) ||
         !(header->flags&RD_NL_REQUEST)) {
         error=EINVAL;
@@ -783,10 +788,12 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     if (error) return error;
     bool single=query.header.type==RD_RTM_GETLINK &&
         (query.header.flags==RD_NL_REQUEST || query.header.flags==(RD_NL_REQUEST|RD_NL_ACK));
-    bool setlink=query.header.type==RD_RTM_SETLINK || query.header.type==RD_RTM_NEWLINK;
+    bool mutate=query.header.type==RD_RTM_SETLINK || query.header.type==RD_RTM_NEWLINK ||
+        query.header.type==RD_RTM_NEWADDR || query.header.type==RD_RTM_DELADDR ||
+        query.header.type==RD_RTM_NEWROUTE || query.header.type==RD_RTM_DELROUTE;
     uint8_t family=0;
     uint32_t selector=0;
-    if (!setlink) {
+    if (!mutate) {
         error=single?rd_route_parse_getlink(request,&query):
             rd_route_parse_dump(request,&query.header,&family,&selector);
     }
@@ -794,8 +801,8 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     struct rd_netlink_address local={.family=RD_AF_NETLINK};
     error=rd_uevent_bind_address(p,endpoint,&local,true);
     if (error) return error;
-    if (setlink) {
-        error=rd_route_setlink(p,endpoint,&query.header,request,local.port);
+    if (mutate) {
+        error=rd_route_mutate(p,endpoint,&query.header,request,local.port);
         if (!error) *result=length;
         return error;
     }
