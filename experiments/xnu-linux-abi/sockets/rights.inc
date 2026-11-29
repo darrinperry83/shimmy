@@ -94,6 +94,16 @@ static int rd_sock_output_controls(proc_t p,struct mbuf *control,struct rd_sock_
    if(bytes&&copyout(&output,msg->control+used,bytes))return EFAULT;
    if(bytes<20)msg->flags|=8;
    used+=bytes;
+  }else if(c->cmsg_type==RD_SCM_PACKET_AUX){
+   struct rd_packet_aux aux;
+   if(c->cmsg_len!=CMSG_LEN(sizeof(aux)))return EIO;
+   memcpy(&aux,CMSG_DATA(c),sizeof(aux));
+   struct {uint64_t length;int32_t level,type;struct rd_packet_aux aux;uint32_t pad;} output={
+    .length=MIN(available,36U),.level=263,.type=8,.aux=aux};
+   size_t bytes=available<16?0:MIN(available,sizeof(output));
+   if(bytes&&copyout(&output,msg->control+used,bytes))return EFAULT;
+   if(bytes<36)msg->flags|=8;
+   used+=bytes;
   }else if(c->cmsg_type==SCM_CREDS){
    if(!passcred)continue;if(c->cmsg_len!=CMSG_LEN(12))return EIO;
    struct {uint64_t length;int32_t level,type;unsigned char payload[12],pad[4];} output={.length=MIN(available,28U),.level=1,.type=2};memcpy(output.payload,CMSG_DATA(c),12);

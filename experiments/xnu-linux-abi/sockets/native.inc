@@ -16,12 +16,14 @@ struct rd_sock_identity {
  gid_t groups[NGROUPS];
 };
 struct rd_uevent;
+struct rd_packet;
 struct rd_udp_error;
 struct rd_sock {
  struct fileops ops;
  struct rd_sock *next;
  struct socket *socket;
  struct rd_uevent *uevent;
+ struct rd_packet *packet;
  uint64_t domain;
  bool passcred,file_owned,peer_valid;
  unsigned timestamp;
@@ -37,6 +39,11 @@ enum {
  RD_SO_PEERGROUPS = 59,
  RD_SCM_NETLINK_SOURCE = 0x52444752,
  RD_SCM_PACKET_TIME = 0x52445453, /* Private, native Unix queue metadata. */
+ RD_SCM_PACKET_AUX = 0x52445041,
+};
+struct rd_packet_aux {
+ uint32_t status,length,snaplen;
+ uint16_t mac,net,vlan,tpid;
 };
 struct rd_sock_netlink_source {uint32_t group,port;};
 #define RD_SOCK_BUCKETS 256
@@ -79,11 +86,13 @@ int rd_linux_socket_state_kqfilter(struct fileproc *,struct knote *,struct keven
 static int rd_sock_ioctl(struct fileproc *,u_long,caddr_t,vfs_context_t);
 static void rd_sock_register(struct rd_sock *);
 static void rd_uevent_close(struct rd_uevent *);
+static void rd_packet_close(struct rd_packet *);
 static void rd_udp_error_dispose(struct rd_udp_error *);
 static int rd_sock_close(struct fileglob *fg,vfs_context_t ctx)
 {
  struct rd_sock *s=__DECONST(struct rd_sock *,fg->fg_ops);unsigned bucket=rd_sock_hash(s->socket);
  if(s->uevent)rd_uevent_close(s->uevent);
+ if(s->packet)rd_packet_close(s->packet);
  lck_spin_lock(&rd_sock_lock);struct rd_sock **link=&rd_socks[bucket];while(*link&&*link!=s)link=&(*link)->next;
  if(*link)*link=s->next;lck_spin_unlock(&rd_sock_lock);
  fg->fg_ops=&socketops;int error=socketops.fo_close(fg,ctx);
@@ -256,11 +265,15 @@ static int rd_sock_message_uio(proc_t p,user_addr_t address,bool receive,struct 
 static struct rd_uevent *rd_netlink_endpoint(struct socket *);
 static int rd_netlink_send(proc_t,struct rd_uevent *,uio_t,
     const struct rd_sock_msg *,uint64_t,int64_t *);
+static struct rd_packet *rd_packet_endpoint(struct socket *);
+static int rd_packet_send(proc_t,struct rd_packet *,uio_t,const struct rd_sock_msg *,uint64_t,int64_t *);
 
 static int rd_sock_send(proc_t p,struct socket *so,uio_t uio,int flags,struct rd_sock_msg *msg,uint64_t address_length,int64_t *result)
 {
  struct rd_uevent *netlink=rd_netlink_endpoint(so);
  if(netlink)return rd_netlink_send(p,netlink,uio,msg,address_length,result);
+ struct rd_packet *packet=rd_packet_endpoint(so);
+ if(packet)return rd_packet_send(p,packet,uio,msg,address_length,result);
  struct sockaddr_storage address;
  struct sockaddr *to=NULL;
  if(msg->name){
@@ -310,6 +323,7 @@ static int rd_sock_send_batch(proc_t p,struct socket *so,user_addr_t address,uin
 }
 
 static int rd_sock_receive_name(struct socket *,struct sockaddr *,struct mbuf *,user_addr_t,user_addr_t);
+static int rd_packet_receive_name(struct sockaddr *,user_addr_t,user_addr_t);
 static bool rd_sock_route_pktinfo(struct socket *);
 int rd_soreceive_record(struct socket *,struct sockaddr **,struct uio *,
     struct mbuf **,struct mbuf **,int *,ssize_t *);
@@ -391,13 +405,18 @@ static int rd_sock_timeout(proc_t p, struct socket *so, bool set, const uint64_t
 
 int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
 {
- int error=0,result=0;if(nr==198){error=a[0]==16?rd_uevent_create(p,(uint32_t)a[1],(int)a[2],&result):rd_sock_create(p,(int)a[0],(uint32_t)a[1],(int)a[2],&result);return error?-rd_linux_socket_errno(error):result;}
+ int error=0,result=0;if(nr==198){error=a[0]==16?rd_uevent_create(p,(uint32_t)a[1],(int)a[2],&result):
+  a[0]==17?rd_packet_create(p,(uint32_t)a[1],a[2],&result):
+  rd_sock_create(p,(int)a[0],(uint32_t)a[1],(int)a[2],&result);return error?-rd_linux_socket_errno(error):result;}
  if(nr==199){error=rd_sock_pair(p,(int)a[0],(uint32_t)a[1],(int)a[2],a[3]);return error?-rd_linux_socket_errno(error):0;}
  if(nr==242&&(a[3]&~0x80800ULL))return -22;
  if(nr==269&&((uint32_t)a[3]&0x80000000U))return -22;
  struct fileproc *fp=NULL;error=fp_get_ftype(p,(int)a[0],DTYPE_SOCKET,ENOTSOCK,&fp);if(error)return -rd_linux_socket_errno(error);
  struct socket *so=fp_get_data(fp);if(fp->fp_glob->fg_ops->fo_close!=rd_sock_close){fp_drop(p,(int)a[0],fp,0);return -95;}
  struct rd_sock *s=__DECONST(struct rd_sock *,fp->fp_glob->fg_ops);int64_t value=0;
+ if(s->packet && rd_packet_call(p,s->packet,nr,a,&error)){
+  fp_drop(p,(int)a[0],fp,0);return error?-rd_linux_socket_errno(error):0;
+ }
  bool netlink_send=s->uevent&&(nr==206||nr==211||nr==269);
  if(s->uevent&&nr!=207&&nr!=212&&!netlink_send&&!((nr==208||nr==209)&&a[1]==1&&(a[2]==2||a[2]==4||a[2]==7||a[2]==8||a[2]==16))){
   error=rd_uevent_call(p,s->uevent,nr,a);

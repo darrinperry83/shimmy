@@ -179,6 +179,18 @@ standalone nexthop IDs is empty.
 `sockets/native_topology_probe.py BRIDGE MEMBER PEER MAC` compares the
 Linux view to an existing bridge, member interface, and permanent ARP entry.
 
+## Ethernet packet sockets
+
+`AF_PACKET` accepts `SOCK_DGRAM` and `SOCK_RAW` for a process with
+`CAP_NET_RAW` on its explicitly assigned Ethernet interface. XNU transmits
+frames through the native interface and supplies incoming packets from DLIL.
+The socket supports EtherType selection, classic BPF, receive timestamps
+and auxiliary packet data, and native multicast registration.
+
+`sockets/packet_probe.py` exercises separate sender and receiver domains on a
+disposable Ethernet pair. It checks cooked payloads, complete Ethernet
+frames, filter rejection, packet metadata, and interface ownership.
+
 ## Processed udev events
 
 Stock `systemd-udevd` sends processed device events to group 2 of

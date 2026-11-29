@@ -148,11 +148,11 @@ static int rd_uevent_bind(proc_t p,struct rd_uevent *endpoint,const uint64_t a[6
  return rd_uevent_bind_address(p,endpoint,&address,false);
 }
 
-static int rd_uevent_set_filter(struct rd_uevent *endpoint,uint64_t option,user_addr_t address,uint64_t size)
+static int rd_load_socket_filter(user_addr_t address,uint64_t size,
+    struct bpf_insn **result,unsigned *count_out)
 {
- struct bpf_insn *filter=NULL;
- unsigned count=0;
- if(option==RD_SO_ATTACH_FILTER){
+ struct bpf_insn *filter;
+ unsigned count;
   struct rd_uevent_filter_program program;
   if(size!=sizeof(program))return EINVAL;
   if(copyin(address,&program,sizeof(program)))return EFAULT;
@@ -172,14 +172,28 @@ static int rd_uevent_set_filter(struct rd_uevent *endpoint,uint64_t option,user_
    if(code!=(BPF_LD|BPF_W|BPF_ABS)&&code!=(BPF_LD|BPF_H|BPF_ABS)&&
        code!=(BPF_LD|BPF_B|BPF_ABS)&&code!=(BPF_LD|BPF_W|BPF_LEN)&&
        code!=(BPF_JMP|BPF_JEQ|BPF_K)&&code!=(BPF_JMP|BPF_JGE|BPF_K)&&
-       code!=(BPF_JMP|BPF_JSET|BPF_K)&&
-       code!=(BPF_ALU|BPF_AND|BPF_K)&&code!=(BPF_RET|BPF_K)){
+       code!=(BPF_JMP|BPF_JSET|BPF_K)&&code!=(BPF_JMP|BPF_JGE|BPF_X)&&
+       code!=(BPF_LDX|BPF_B|BPF_MSH)&&code!=(BPF_LD|BPF_W|BPF_IND)&&
+       code!=(BPF_LD|BPF_H|BPF_IND)&&code!=(BPF_LD|BPF_B|BPF_IND)&&
+       code!=(BPF_MISC|BPF_TXA)&&code!=(BPF_MISC|BPF_TAX)&&
+       code!=(BPF_ALU|BPF_ADD|BPF_K)&&code!=(BPF_ALU|BPF_AND|BPF_K)&&code!=(BPF_RET|BPF_K)){
     valid=false;break;
    }
   }
   if(!valid||!bpf_validate(filter,(int)count)){
    kfree_data(filter,bytes);return EINVAL;
   }
+ *result=filter;*count_out=count;
+ return 0;
+}
+
+static int rd_uevent_set_filter(struct rd_uevent *endpoint,uint64_t option,user_addr_t address,uint64_t size)
+{
+ struct bpf_insn *filter=NULL;
+ unsigned count=0;
+ if(option==RD_SO_ATTACH_FILTER){
+  int error=rd_load_socket_filter(address,size,&filter,&count);
+  if(error)return error;
  }
  lck_mtx_lock(&rd_uevent_lock);
  struct bpf_insn *old=endpoint->filter;
@@ -279,6 +293,7 @@ rd_netlink_endpoint(struct socket *so)
 
 static int rd_sock_receive_name(struct socket *so,struct sockaddr *from,struct mbuf *control,user_addr_t output,user_addr_t size)
 {
+ if(rd_packet_endpoint(so))return rd_packet_receive_name(from,output,size);
  if(!rd_netlink_endpoint(so))return rd_sock_name(from,output,size);
  struct rd_sock_netlink_source sender=rd_sock_netlink_source(control);
  const struct rd_netlink_address source={.family=RD_AF_NETLINK,.port=sender.port,

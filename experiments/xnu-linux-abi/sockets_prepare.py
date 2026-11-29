@@ -47,7 +47,7 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
  native=(HERE/'sockets/native.inc').read_text().replace('struct rd_sock_iov {',(HERE/'sockets/stream.inc').read_text()+'\nstruct rd_sock_iov {')
  native=replace_once(native,'static int rd_sock_name(', (HERE/'sockets/inet.inc').read_text()+'\nstatic int rd_sock_name(')
  native=replace_once(native,'static int rd_sock_send(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_send(')
- native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+(HERE/'sockets/route_dump.inc').read_text()+'\n'+(HERE/'sockets/generic.inc').read_text()+'\n'+(HERE/'sockets/udp_error.inc').read_text()+'\nint64_t rd_linux_socket_call(')
+ native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+(HERE/'sockets/route_dump.inc').read_text()+'\n'+(HERE/'sockets/generic.inc').read_text()+'\n'+(HERE/'sockets/packet.inc').read_text()+'\n'+(HERE/'sockets/udp_error.inc').read_text()+'\nint64_t rd_linux_socket_call(')
  edits[p]=(before,(s+'\n'+native).encode())
  for relative, transform in [('bsd/kern/uipc_proto.c',seqpacket_prepare.protocol),
                             ('bsd/sys/unpcb.h',seqpacket_prepare.pcb)]:
@@ -245,6 +245,19 @@ dlil_post_msg(''')
     }
 ''')
  edits[p]=(before,s.encode())
+ p,before,s=read('bsd/net/dlil_input.c')
+ s=replace_once(s,'static void\ndlil_input_packet_list_common(','''extern uint32_t rd_linux_packet_count;
+void rd_linux_packet_input(ifnet_t, uint64_t, struct mbuf *, const char *);
+
+static void
+dlil_input_packet_list_common(''')
+ s=replace_once(s,'\t\t/* find which protocol family this packet is for */','''        if (__improbable(os_atomic_load(&rd_linux_packet_count, relaxed)) && frame_header &&
+            ifp->if_hdrlen == ETHER_HDR_LEN) {
+            rd_linux_packet_input(ifp, ifp->if_creation_generation_id, m, frame_header);
+        }
+
+\t\t/* find which protocol family this packet is for */''')
+ edits[p]=(before,s.encode())
  p,before,s=read('bsd/net/if.c')
  anchor='/*\n * Interface ioctls.'
  s=replace_once(s,anchor,'''/*
@@ -265,6 +278,39 @@ rd_if_set_flags(struct ifnet *ifp, int family, struct ifreq *ifr, uint16_t mask)
 
 int rd_linux_if_generation(struct ifnet *, const char *, uint64_t *);
 int rd_linux_if_set_up(struct ifnet *, uint64_t, uint32_t, bool);
+int rd_linux_if_packet_output(struct ifnet *, uint64_t, struct mbuf *);
+int rd_linux_if_packet_membership(struct ifnet *, uint64_t, const struct sockaddr *, ifmultiaddr_t *);
+
+int
+rd_linux_if_packet_membership(struct ifnet *ifp, uint64_t generation,
+    const struct sockaddr *address, ifmultiaddr_t *membership)
+{
+    if (!ifnet_get_ioref(ifp)) {
+        return ENODEV;
+    }
+    int error = generation == ifp->if_creation_generation_id ?
+        ifnet_add_multicast(ifp, address, membership) : ENODEV;
+    ifnet_decr_iorefcnt(ifp);
+    return error;
+}
+
+int
+rd_linux_if_packet_output(struct ifnet *ifp, uint64_t generation, struct mbuf *packet)
+{
+    if (!ifnet_get_ioref(ifp)) {
+        m_freem(packet);
+        return ENODEV;
+    }
+    int error;
+    if (ifp->if_creation_generation_id != generation) {
+        m_freem(packet);
+        error = ENODEV;
+    } else {
+        error = ifnet_output_raw(ifp, PF_UNSPEC, packet);
+    }
+    ifnet_decr_iorefcnt(ifp);
+    return error;
+}
 
 int
 rd_linux_if_generation(struct ifnet *ifp, const char *name, uint64_t *generation)
