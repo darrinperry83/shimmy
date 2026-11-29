@@ -111,8 +111,14 @@ static int rd_sock_output_controls(proc_t p,struct mbuf *control,struct rd_sock_
    if(bytes&&copyout(&output,msg->control+used,bytes))return EFAULT;
    if(bytes<28)msg->flags|=8;used+=bytes;
   }else if(c->cmsg_type==SCM_RIGHTS){
-   if(peek)return ENOTSUP;
    unsigned count=(c->cmsg_len-CMSG_LEN(0))/sizeof(int);if(count>253)return EIO;
+   if(peek){
+    /* XNU exposes placeholders for peeked rights. With no room for a
+     * descriptor, Linux returns the data and marks the control truncated. */
+    if(count&&available>=20)return ENOTSUP;
+    if(count)msg->flags|=8;
+    continue;
+   }
    int *fds=(int *)CMSG_DATA(c);unsigned keep=available<20?0:MIN(count,(available-16)/4);
    struct {uint64_t length;int32_t level,type;int fds[253];uint32_t pad;} output={.length=16+keep*4,.level=1,.type=1};
    for(unsigned i=0;i<keep;i++)output.fds[i]=fds[i];

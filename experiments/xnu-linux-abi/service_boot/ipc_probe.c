@@ -59,6 +59,14 @@ static void transferred_pidfd(int type){
   CHECK(close(pidfd)==0&&close(pair[0])==0&&close(ready[0])==0&&close(life[0])==0&&close(life[1])==0);
   char byte=0;union {struct cmsghdr align;char bytes[CMSG_SPACE(sizeof(int))];} control={0};struct iovec iov={&byte,1};
   struct msghdr msg={.msg_iov=&iov,.msg_iovlen=1,.msg_control=control.bytes,.msg_controllen=sizeof(control)};
+  struct pollfd socket_ready={pair[1],POLLIN,0};
+  CHECK(poll(&socket_ready,1,3000)==1&&(socket_ready.revents&POLLIN));
+  CHECK(recv(pair[1],&byte,1,MSG_PEEK|MSG_DONTWAIT)==1&&byte=='P');
+  struct msghdr byte_only={.msg_iov=&iov,.msg_iovlen=1};
+  byte=0;
+  CHECK(recvmsg(pair[1],&byte_only,MSG_PEEK|MSG_DONTWAIT)==1&&byte=='P');
+  CHECK(byte_only.msg_controllen==0&&(byte_only.msg_flags&MSG_CTRUNC));
+  byte=0;
   CHECK(recvmsg(pair[1],&msg,MSG_CMSG_CLOEXEC)==1&&byte=='P'&&!(msg.msg_flags&MSG_CTRUNC));
   struct cmsghdr *header=CMSG_FIRSTHDR(&msg);CHECK(header&&header->cmsg_type==SCM_RIGHTS&&header->cmsg_level==SOL_SOCKET);
   int received=-1;memcpy(&received,CMSG_DATA(header),sizeof(received));CHECK(received>=0&&fcntl(received,F_GETFD)==FD_CLOEXEC);

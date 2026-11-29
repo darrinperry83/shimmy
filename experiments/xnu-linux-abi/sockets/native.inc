@@ -348,7 +348,10 @@ static int rd_sock_receive(proc_t p,struct socket *so,uio_t uio,int flags,bool c
 #endif
  struct sockaddr *from=NULL;struct mbuf *control=NULL;ssize_t before=uio_resid(uio);int native_flags=flags;
  bool unix_socket=SOCK_DOM(so)==AF_UNIX;
- struct mbuf **native_control=unix_socket||msg->control?&control:NULL;
+ /* A byte-only peek does not need Unix control metadata. Leave queued
+  * rights untouched for the recvmsg that follows the peek. */
+ bool inspect_unix_control=unix_socket&&(!(flags&MSG_PEEK)||message_address);
+ struct mbuf **native_control=inspect_unix_control||msg->control?&control:NULL;
  struct rd_sock_recv_scope scope;rd_sock_recv_enter(&scope,cloexec);
  ssize_t record_length=0;
  bool size_record=full_length&&(so->so_proto->pr_flags&PR_ATOMIC);
