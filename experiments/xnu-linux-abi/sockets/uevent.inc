@@ -2,12 +2,13 @@
  * queues own datagrams, blocking I/O and readiness notifications. */
 #include <net/bpf_private.h>
 enum {
- RD_AF_NETLINK=16, RD_NETLINK_ROUTE=0, RD_NETLINK_KOBJECT_UEVENT=15, RD_SOL_NETLINK=270,
+ RD_AF_NETLINK=16, RD_NETLINK_ROUTE=0, RD_NETLINK_KOBJECT_UEVENT=15,
+ RD_NETLINK_GENERIC=16, RD_SOL_NETLINK=270,
  RD_NETLINK_ADD_MEMBERSHIP=1, RD_NETLINK_DROP_MEMBERSHIP=2,
  RD_NETLINK_PKTINFO=3, RD_NETLINK_LIST_MEMBERSHIPS=9,
  RD_ROUTE_LINK_GROUP=1, RD_ROUTE_IPV4_ADDR_GROUP=5, RD_ROUTE_IPV6_ADDR_GROUP=9,
  RD_ROUTE_IPV4_ROUTE_GROUP=7, RD_ROUTE_IPV6_ROUTE_GROUP=11,
- RD_ROUTE_GROUPS=(1U<<0)|(1U<<4)|(1U<<6)|(1U<<8)|(1U<<10),
+ RD_GENL_NOTIFY_GROUP=16,
  RD_UEVENT_KERNEL_GROUP=1, RD_UEVENT_USER_GROUP=2, RD_UEVENT_GROUPS=3,
  RD_SO_ATTACH_FILTER=26, RD_SO_DETACH_FILTER=27, RD_UEVENT_FILTER_LIMIT=512,
 };
@@ -34,7 +35,11 @@ static unsigned rd_route_ports;
 static uint32_t
 rd_uevent_supported_groups(const struct rd_uevent *endpoint)
 {
- return endpoint->protocol==RD_NETLINK_ROUTE?RD_ROUTE_GROUPS:RD_UEVENT_GROUPS;
+ /* Route subscription IDs are independent of the native event producers.
+  * sockaddr_nl and the current membership storage cover the first 32 groups. */
+ if(endpoint->protocol==RD_NETLINK_ROUTE)return UINT32_MAX;
+ if(endpoint->protocol==RD_NETLINK_GENERIC)return 1U<<(RD_GENL_NOTIFY_GROUP-1);
+ return RD_UEVENT_GROUPS;
 }
 
 static void rd_uevent_close(struct rd_uevent *endpoint)
@@ -51,7 +56,8 @@ static void rd_uevent_close(struct rd_uevent *endpoint)
 
 static int rd_uevent_create(proc_t p,uint32_t type,int protocol,int *result)
 {
- if(protocol!=RD_NETLINK_KOBJECT_UEVENT&&protocol!=RD_NETLINK_ROUTE)return EAFNOSUPPORT;
+ if(protocol!=RD_NETLINK_KOBJECT_UEVENT&&protocol!=RD_NETLINK_ROUTE&&
+     protocol!=RD_NETLINK_GENERIC)return EAFNOSUPPORT;
  if(type&~0x8080fU)return EINVAL;
  if((type&15)!=2&&(type&15)!=3)return ESOCKTNOSUPPORT;
  uint64_t domain=rd_linux_domain_id(p);
@@ -158,12 +164,15 @@ static int rd_uevent_set_filter(struct rd_uevent *endpoint,uint64_t option,user_
   if(copyin(program.instructions,filter,bytes)){
    kfree_data(filter,bytes);return EFAULT;
   }
-  /* Only the instructions shared with systemd's classic monitor filter.
-   * The native validator checks every jump and the terminal return. */
+  /* The UAPI uses classic BPF. Limit this path to instructions with matching
+   * Linux and XNU packet semantics; the native validator checks control flow. */
   bool valid=true;
   for(unsigned i=0;i<count;i++){
    uint16_t code=filter[i].code;
-   if(code!=(BPF_LD|BPF_W|BPF_ABS)&&code!=(BPF_JMP|BPF_JEQ|BPF_K)&&
+   if(code!=(BPF_LD|BPF_W|BPF_ABS)&&code!=(BPF_LD|BPF_H|BPF_ABS)&&
+       code!=(BPF_LD|BPF_B|BPF_ABS)&&code!=(BPF_LD|BPF_W|BPF_LEN)&&
+       code!=(BPF_JMP|BPF_JEQ|BPF_K)&&code!=(BPF_JMP|BPF_JGE|BPF_K)&&
+       code!=(BPF_JMP|BPF_JSET|BPF_K)&&
        code!=(BPF_ALU|BPF_AND|BPF_K)&&code!=(BPF_RET|BPF_K)){
     valid=false;break;
    }
@@ -194,8 +203,8 @@ static int rd_uevent_call(proc_t p,struct rd_uevent *endpoint,uint64_t nr,const 
  }
  if(nr==205)return ENOTCONN;
  if(nr==208&&a[1]==1&&(a[2]==RD_SO_ATTACH_FILTER||a[2]==RD_SO_DETACH_FILTER))
-  return endpoint->protocol==RD_NETLINK_KOBJECT_UEVENT?rd_uevent_set_filter(endpoint,a[2],a[3],a[4]):ENOPROTOOPT;
- if(a[1]==RD_SOL_NETLINK&&a[2]==RD_NETLINK_PKTINFO&&endpoint->protocol==RD_NETLINK_ROUTE){
+  return rd_uevent_set_filter(endpoint,a[2],a[3],a[4]);
+ if(a[1]==RD_SOL_NETLINK&&a[2]==RD_NETLINK_PKTINFO&&endpoint->protocol!=RD_NETLINK_KOBJECT_UEVENT){
   if(nr==209)return rd_uevent_copy_option(os_atomic_load(&endpoint->pktinfo,relaxed),a);
   if(nr==208){
    uint32_t enabled;
@@ -233,6 +242,19 @@ static int rd_uevent_call(proc_t p,struct rd_uevent *endpoint,uint64_t nr,const 
  }
  if(nr==208||nr==209)return ENOPROTOOPT;
  return ENOTSUP;
+}
+
+/* The endpoint list lock protects the attached program and its lifetime. */
+static bool
+rd_netlink_filter(struct rd_uevent *endpoint, struct mbuf *data, size_t length)
+{
+ if(!endpoint->filter)return true;
+ struct bpf_packet packet={.bpfp_type=BPF_PACKET_TYPE_MBUF,.bpfp_mbuf=data,.bpfp_total_length=length};
+ unsigned accepted=bpf_filter(endpoint->filter,endpoint->filter_count,(u_char *)&packet,
+     (unsigned)length,0);
+ if(!accepted)return false;
+ if(accepted<length)m_adj(data,(int)accepted-(int)length);
+ return true;
 }
 
 static bool rd_sock_route_pktinfo(struct socket *so)
@@ -322,12 +344,7 @@ rd_uevent_multicast(uint64_t domain,const void *payload,int length,
    socket_unlock(so,1);
    continue;
   }
-  if(endpoint->filter){
-   struct bpf_packet packet={.bpfp_type=BPF_PACKET_TYPE_MBUF,.bpfp_mbuf=data,.bpfp_total_length=length};
-   unsigned accepted=bpf_filter(endpoint->filter,endpoint->filter_count,(u_char *)&packet,length,0);
-   if(!accepted){m_freem(data);continue;}
-   if(accepted<(unsigned)length)m_adj(data,(int)accepted-length);
-  }
+  if(!rd_netlink_filter(endpoint,data,(size_t)length)){m_freem(data);continue;}
   (void)rd_netlink_queue(endpoint,data,sender,cred);
  }
 }

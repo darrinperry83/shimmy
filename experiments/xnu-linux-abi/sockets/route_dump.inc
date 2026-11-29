@@ -546,6 +546,13 @@ rd_route_send_dump(struct rd_uevent *endpoint, const struct rd_route_dump *dump)
         m_freem(data);
         return error;
     }
+    lck_mtx_lock(&rd_uevent_lock);
+    bool accepted=rd_netlink_filter(endpoint,data,dump->used);
+    lck_mtx_unlock(&rd_uevent_lock);
+    if (!accepted) {
+        m_freem(data);
+        return 0;
+    }
     return rd_route_queue(endpoint,data,0);
 }
 
@@ -632,8 +639,9 @@ rd_route_getlink(struct rd_uevent *endpoint, const struct rd_route_link_query *q
 }
 
 static int
-rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
-    const struct rd_sock_msg *msg, uint64_t address_length, int64_t *result)
+rd_netlink_read_kernel_request(uio_t uio, const struct rd_sock_msg *msg,
+    uint64_t address_length, uint8_t request[RD_ROUTE_REQUEST_MAX],
+    struct rd_route_header *header, ssize_t *request_length)
 {
     if (msg->controllen) return ENOTSUP;
     if (msg->name) {
@@ -645,16 +653,27 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     }
     ssize_t length=uio_resid(uio);
     if (length<(ssize_t)sizeof(struct rd_route_header)+1 || length>RD_ROUTE_REQUEST_MAX) return EINVAL;
-    uint8_t request[RD_ROUTE_REQUEST_MAX];
     int error=uiomove(request,(int)length,uio);
     if (error) return error;
-    struct rd_route_link_query query={};
-    memcpy(&query.header,request,sizeof(query.header));
-    if (query.header.length<sizeof(query.header) || query.header.length>(size_t)length) return EINVAL;
+    memcpy(header,request,sizeof(*header));
+    if (header->length<sizeof(*header) || header->length>(size_t)length) return EINVAL;
     /* iproute2 can include a zeroed attribute area beyond the declared length. */
-    for (size_t i=query.header.length;i<(size_t)length;i++) {
+    for (size_t i=header->length;i<(size_t)length;i++) {
         if (request[i]) return EINVAL;
     }
+    *request_length=length;
+    return 0;
+}
+
+static int
+rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
+    const struct rd_sock_msg *msg, uint64_t address_length, int64_t *result)
+{
+    uint8_t request[RD_ROUTE_REQUEST_MAX];
+    struct rd_route_link_query query={};
+    ssize_t length;
+    int error=rd_netlink_read_kernel_request(uio,msg,address_length,request,&query.header,&length);
+    if (error) return error;
     bool single=query.header.type==RD_RTM_GETLINK &&
         (query.header.flags==RD_NL_REQUEST || query.header.flags==(RD_NL_REQUEST|RD_NL_ACK));
     bool setlink=query.header.type==RD_RTM_SETLINK || query.header.type==RD_RTM_NEWLINK;
@@ -696,12 +715,17 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     return error;
 }
 
+static int rd_netlink_generic_send(proc_t, struct rd_uevent *, uio_t,
+    const struct rd_sock_msg *,uint64_t,int64_t *);
+
 static int
 rd_netlink_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     const struct rd_sock_msg *msg, uint64_t address_length, int64_t *result)
 {
     if (endpoint->protocol==RD_NETLINK_ROUTE)
         return rd_netlink_route_send(p,endpoint,uio,msg,address_length,result);
+    if (endpoint->protocol==RD_NETLINK_GENERIC)
+        return rd_netlink_generic_send(p,endpoint,uio,msg,address_length,result);
     return rd_uevent_send(p,endpoint,uio,msg,address_length,result);
 }
 
@@ -775,7 +799,10 @@ rd_route_deliver(thread_call_param_t arg0 __unused, thread_call_param_t arg1 __u
             if (queued && dump.used && rd_route_subscribed(endpoint,1U<<(event.group-1))) {
                 struct mbuf *data=m_gethdr(M_DONTWAIT,MT_DATA);
                 if (data && !mbuf_copyback(data,0,dump.used,dump.bytes,MBUF_DONTWAIT)) {
-                    (void)rd_route_queue(endpoint,data,event.group);
+                    if (rd_netlink_filter(endpoint,data,dump.used))
+                        (void)rd_route_queue(endpoint,data,event.group);
+                    else
+                        m_freem(data);
                 } else {
                     if (data) m_freem(data);
                     lost|=1U<<(event.group-1);

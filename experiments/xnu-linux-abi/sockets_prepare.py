@@ -47,7 +47,7 @@ int accept_nocancel(proc_ref_t p,struct accept_nocancel_args *uap,int32_ref_t re
  native=(HERE/'sockets/native.inc').read_text().replace('struct rd_sock_iov {',(HERE/'sockets/stream.inc').read_text()+'\nstruct rd_sock_iov {')
  native=replace_once(native,'static int rd_sock_name(', (HERE/'sockets/inet.inc').read_text()+'\nstatic int rd_sock_name(')
  native=replace_once(native,'static int rd_sock_send(', (HERE/'sockets/rights.inc').read_text()+'\nstatic int rd_sock_send(')
- native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+(HERE/'sockets/route_dump.inc').read_text()+'\n'+(HERE/'sockets/udp_error.inc').read_text()+'\nint64_t rd_linux_socket_call(')
+ native=replace_once(native,'int64_t rd_linux_socket_call(', (HERE/'sockets/uevent.inc').read_text()+'\n'+(HERE/'sockets/route_dump.inc').read_text()+'\n'+(HERE/'sockets/generic.inc').read_text()+'\n'+(HERE/'sockets/udp_error.inc').read_text()+'\nint64_t rd_linux_socket_call(')
  edits[p]=(before,(s+'\n'+native).encode())
  for relative, transform in [('bsd/kern/uipc_proto.c',seqpacket_prepare.protocol),
                             ('bsd/sys/unpcb.h',seqpacket_prepare.pcb)]:

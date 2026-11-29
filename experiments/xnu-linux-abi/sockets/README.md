@@ -158,6 +158,17 @@ replacement and deletion, plus IPv6 route addition and deletion. It checks
 the group in both the sender address and the packet information, then
 unsubscribes. Run route changes only inside the disposable test system.
 
+Route sockets accept the first 32 Linux multicast group IDs. XNU drives the
+existing link, address, and route notifications. Netlink receive queues apply
+validated classic BPF to both kernel replies and multicast datagrams.
+Generic Netlink exposes the `nlctrl` family for lookup by name or ID and
+family dumps. Requests for an unavailable family such as `nl80211` receive
+`ENOENT`; Apple device drivers continue to own those devices.
+
+`sockets/netlink_setup_probe.py LOOPBACK` checks the group subscriptions and
+filter used by stock networkd, as well as Generic Netlink discovery and
+acknowledgements. Use `lo` on Linux or `lo0` in the XNU guest.
+
 ## Processed udev events
 
 Stock `systemd-udevd` sends processed device events to group 2 of
