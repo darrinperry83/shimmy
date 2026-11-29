@@ -14,6 +14,9 @@ CONTAINER_UUID='25CC0491-F8C9-4ADF-A689-B3A54F02B5BC'
 NAME='RDXNUArch'
 TARGET='/Library/RDXNU/arch-root'
 MANIFEST=ABI/'out/installer/vm-volume.json'
+SYSTEM_NAME='RDXNUArchSystem'
+SYSTEM_TARGET='/Library/RDXNU/arch-system'
+SYSTEM_MANIFEST=ABI/'out/installer/vm-system-volume.json'
 
 @contextmanager
 def volume_lock():
@@ -49,32 +52,43 @@ def container():
     if c['ContainerReference']!=data['APFSContainerReference']:raise ValueError('container reference changed during query')
     return c
 
-def verify(record,c):
-    if record.get('container_uuid')!=CONTAINER_UUID or record.get('data_uuid')!=DATA_UUID or record.get('mountpoint')!=TARGET:raise ValueError('unexpected root record')
+def verify(record,c,*,name=NAME,target=TARGET):
+    if record.get('container_uuid')!=CONTAINER_UUID or record.get('data_uuid')!=DATA_UUID or record.get('mountpoint')!=target:raise ValueError('unexpected root record')
     matches=[v for v in c['Volumes'] if v['APFSVolumeUUID']==record['volume_uuid']]
-    if len(matches)!=1 or matches[0]['Name']!=NAME:raise ValueError('recorded root volume is absent or renamed')
-    try:fs=info(TARGET)
+    if len(matches)!=1 or matches[0]['Name']!=name:raise ValueError('recorded root volume is absent or renamed')
+    try:fs=info(target)
     except RuntimeError as error:raise ValueError('root target is not mounted; refusing Data fallback') from error
     if fs.get('VolumeUUID')!=record['volume_uuid'] or fs.get('APFSContainerReference')!=c['ContainerReference']:raise ValueError('target directory is not the recorded APFS volume; refusing Data fallback')
-    if fs.get('MountPoint') not in (TARGET,'/System/Volumes/Data'+TARGET):raise ValueError('unexpected mountpoint')
+    if fs.get('MountPoint') not in (target,'/System/Volumes/Data'+target):raise ValueError('unexpected mountpoint')
     if fs.get('FilesystemType')!='apfs' or 'case-sensitive' not in fs.get('FilesystemUserVisibleName','').lower():raise ValueError('root is not case-sensitive APFS')
     if not fs.get('GlobalPermissionsEnabled') or not fs.get('WritableVolume'):raise ValueError('root must enforce ownership and be writable')
     return fs
 
+def mount_recorded(record,c,*,name=NAME,target=TARGET):
+    if record.get('container_uuid')!=CONTAINER_UUID or record.get('data_uuid')!=DATA_UUID or record.get('mountpoint')!=target:raise ValueError('unexpected root record')
+    matches=[v for v in c['Volumes'] if v['APFSVolumeUUID']==record['volume_uuid']]
+    if len(matches)!=1 or matches[0]['Name']!=name:raise ValueError('recorded volume is absent')
+    mounted=info(record['volume_uuid']).get('MountPoint')
+    if mounted not in (target,'/System/Volumes/Data'+target):
+        if mounted:rpc('/usr/sbin/diskutil','unmount',record['volume_uuid'])
+        rpc('/bin/mkdir','-p',target)
+        if rpc('/bin/ls','-A',target).strip():raise ValueError('unmounted target directory is not empty')
+        rpc('/usr/sbin/diskutil','mount','-mountPoint',target,record['volume_uuid'])
+
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--create',action='store_true');parser.add_argument('--mount',action='store_true');args=parser.parse_args();c=container()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--create',action='store_true');parser.add_argument('--mount',action='store_true')
+    parser.add_argument('--system',action='store_true',help='verify or mount the separately recorded installed system volume')
+    args=parser.parse_args()
+    if args.system and args.create:parser.error('--system requires an existing installed volume record')
+    c=container()
+    if args.system:
+        record=json.loads(SYSTEM_MANIFEST.read_text())
+        if args.mount:mount_recorded(record,c,name=SYSTEM_NAME,target=SYSTEM_TARGET)
+        fs=verify(record,c,name=SYSTEM_NAME,target=SYSTEM_TARGET)
+        print(json.dumps(dict(record,verified=True,device=fs['DeviceIdentifier']),indent=2));return
     if MANIFEST.exists():
         record=json.loads(MANIFEST.read_text())
-        if record.get('container_uuid')!=CONTAINER_UUID or record.get('data_uuid')!=DATA_UUID or record.get('mountpoint')!=TARGET:raise ValueError('unexpected root record')
-        if args.mount:
-            matches=[v for v in c['Volumes'] if v['APFSVolumeUUID']==record['volume_uuid']]
-            if len(matches)!=1 or matches[0]['Name']!=NAME:raise ValueError('recorded volume is absent')
-            mounted=info(record['volume_uuid']).get('MountPoint')
-            if mounted not in (TARGET,'/System/Volumes/Data'+TARGET):
-                if mounted:rpc('/usr/sbin/diskutil','unmount',record['volume_uuid'])
-                rpc('/bin/mkdir','-p',TARGET)
-                if rpc('/bin/ls','-A',TARGET).strip():raise ValueError('unmounted target directory is not empty')
-                rpc('/usr/sbin/diskutil','mount','-mountPoint',TARGET,record['volume_uuid'])
+        if args.mount:mount_recorded(record,c)
         fs=verify(record,c)
         if not record.get('case_probe_pass'):raise ValueError('native case-sensitivity probe has not passed')
         print(json.dumps(dict(record,verified=True,device=fs['DeviceIdentifier']),indent=2));return

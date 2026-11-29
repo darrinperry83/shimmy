@@ -104,11 +104,11 @@ int main(int argc,char **argv)
     const char *network=argc==6&&systemd&&!strcmp(argv[4],"--network-interface")?argv[5]:NULL;
     if (argc!=3 && !(systemd && argc==4) &&
         !(network && network[0] && strlen(network)<IFNAMSIZ)) return 1;
+    bool installed=systemd&&!strcmp(argv[1],"/Library/RDXNU/arch-system");
     int hv=0;size_t n=sizeof(hv);struct utsname u;
-    if(strcmp(argv[1],"/Library/RDXNU/arch-root") || geteuid() || sysctlbyname("kern.hv_vmm_present",&hv,&n,NULL,0) || hv!=1 ||
+    if((!installed && strcmp(argv[1],"/Library/RDXNU/arch-root")) || geteuid() || sysctlbyname("kern.hv_vmm_present",&hv,&n,NULL,0) || hv!=1 ||
        uname(&u) || !strstr(u.version,"ARM64_VMAPPLE")) return 1;
     if(systemd){int gate=0;size_t bytes=sizeof(gate);if(sysctlbyname("kern.rdxnu_linux_vfork",&gate,&bytes,NULL,0)||gate!=1){fputs("TTY_SYSTEMD_SPAWN_GATE_REQUIRED\n",stderr);return 1;}}
-    if(systemd){int gate=0;size_t size=sizeof(gate);if(sysctlbyname("kern.rdxnu_linux_vfork",&gate,&size,NULL,0)||gate!=1){fputs("TTY_SYSTEMD_SPAWN_GATE_REQUIRED\n",stderr);return 1;}}
     uuid_t expected;struct attrlist request={.bitmapcount=ATTR_BIT_MAP_COUNT,.volattr=ATTR_VOL_INFO|ATTR_VOL_UUID};
     struct {uint32_t bytes;uuid_t value;} volume={0};struct statfs rootfs;
     if(uuid_parse(argv[2],expected)||getattrlist(argv[1],&request,&volume,sizeof(volume),0)||volume.bytes!=sizeof(volume)||
@@ -169,7 +169,8 @@ int main(int argc,char **argv)
             _exit(121);
         }
         char *shell_args[]={"/usr/bin/rdxnu-tty-live",NULL};
-        char *init_args[]={"/usr/lib/systemd/systemd","--system","--unit=rdxnu-installer.target","--log-target=console","--log-level=info","--log-color=no",NULL};
+        char *init_args[]={"/usr/lib/systemd/systemd","--system","--log-target=console","--log-level=info","--log-color=no",
+            installed?NULL:"--unit=rdxnu-installer.target",NULL};
         char **args=systemd?init_args:shell_args,*env[]={NULL};execve(args[0],args,env);perror("TTY_SESSION_EXEC_ERROR");_exit(122);
     }
     close(input[0]);close(output[1]);close(config[0]);unsigned short size[4]={(unsigned short)screen.rows,(unsigned short)screen.cols,0,0};

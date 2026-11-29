@@ -144,6 +144,25 @@ updates remain pacman package transactions; this archive supplies the live and
 recovery/reinstallation environment.
 
 
+## Boot the installed volume in the VM
+
+The VM launcher can start an installed root on the separate case-sensitive
+APFS volume `RDXNUArchSystem`. It uses `out/installer/vm-system-volume.json` to
+verify the recorded UUID, APFS container, mountpoint, and ownership. The
+installed root must be configured before it can be selected.
+
+```sh
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --stop
+python3 experiments/xnu-linux-abi/installer/vm_volume.py --system --mount
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --start --systemd --installed
+```
+
+The installed root uses its own systemd default target. To open the recovery
+root, stop the console and restart it without `--installed`. Both commands
+require the verified disposable VM.
+
+## Console and update verification
+
 The core device/PTY backend is now implemented and natively exercised by the
 mounts profile. For the separate original Arch Bash PTY and native display/HID
 session, see [../terminal/README.md](../terminal/README.md). Run the scripted

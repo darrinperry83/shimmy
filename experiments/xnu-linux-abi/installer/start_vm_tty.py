@@ -5,7 +5,7 @@ The launch job lives outside LaunchDaemons: this is an explicit development
 session, not an unverified persistent boot profile or a full init boot claim.
 """
 import argparse,hashlib,json,os,plistlib,re,shlex,shutil,subprocess,time
-from vm_volume import ABI,MANIFEST,TARGET,container,verify,rpc,volume_lock,ensure_root_idle,prepare_resolver_loopback
+from vm_volume import ABI,MANIFEST,TARGET,SYSTEM_MANIFEST,SYSTEM_NAME,SYSTEM_TARGET,container,verify,rpc,volume_lock,ensure_root_idle,prepare_resolver_loopback
 LABEL='org.rdxnu.tty-console'
 OUT=ABI/'out/terminal'
 GATE=OUT/'console-spawn-gate.json'
@@ -31,7 +31,10 @@ def deploy(source,remote):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--start',action='store_true');group.add_argument('--stop',action='store_true');parser.add_argument('--systemd',action='store_true',help='use original systemd/getty/login over a native PTY (experimental spawn)')
     parser.add_argument('--network-interface',help='assign one native VM interface to the systemd domain')
+    parser.add_argument('--installed',action='store_true',help='boot the verified installed Arch volume')
     args=parser.parse_args()
+    if args.installed and not (args.start and args.systemd):
+        parser.error('--installed requires --start --systemd')
     network=args.network_interface
     if network is not None and (not args.start or not args.systemd or
             not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}',network)):
@@ -48,17 +51,27 @@ def main():
     ensure_root_idle();restore_gate()
     bootargs=rpc('/usr/sbin/sysctl','-n','kern.bootargs').decode()
     if 'amfi_get_out_of_my_way=1' not in bootargs:raise ValueError('the entitled VM-only HID prototype requires the explicit --with-vm-hid-server development boot profile')
-    volume=json.loads(MANIFEST.read_text());verify(volume,container())
-    root=json.loads((ABI/'out/installer/vm-root.json').read_text())
-    if not root.get('native_apfs_root_deployed') or root['volume_uuid']!=volume['volume_uuid']:raise ValueError('installer root is not verified')
+    target=SYSTEM_TARGET if args.installed else TARGET
+    volume=json.loads((SYSTEM_MANIFEST if args.installed else MANIFEST).read_text())
+    if args.installed:
+        verify(volume,container(),name=SYSTEM_NAME,target=target)
+        if volume.get('install_state')!='configured' or volume['volume_uuid']==json.loads(MANIFEST.read_text())['volume_uuid']:
+            raise ValueError('installed root is not verified')
+    else:
+        verify(volume,container())
+        root=json.loads((ABI/'out/installer/vm-root.json').read_text())
+        if not root.get('native_apfs_root_deployed') or root['volume_uuid']!=volume['volume_uuid']:raise ValueError('installer root is not verified')
     fixture=json.loads((OUT/'session-verification.json').read_text())
     if not fixture['linux_reference_pass']:raise ValueError('Linux shell reference required')
     hashes={}
-    for source,remote,key in [(OUT/'session-live',TARGET+'/usr/bin/rdxnu-tty-live','linux_live_session_elf_sha256'),(OUT/'tty-console','/Library/RDXNU-P0/tty-console','native_console_sha256')]:
+    binaries=[(OUT/'tty-console','/Library/RDXNU-P0/tty-console','native_console_sha256')]
+    if not args.installed:
+        binaries.insert(0,(OUT/'session-live',target+'/usr/bin/rdxnu-tty-live','linux_live_session_elf_sha256'))
+    for source,remote,key in binaries:
         if digest(source)!=fixture[key]:raise ValueError('fixture changed: '+str(source))
         hashes[remote]=deploy(source,remote);rpc('/bin/chmod','755',remote)
     uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
-    console=['/Library/RDXNU-P0/tty-console',TARGET,volume['volume_uuid']]
+    console=['/Library/RDXNU-P0/tty-console',target,volume['volume_uuid']]
     if args.systemd:console.append('--systemd')
     if network is not None:console.extend(['--network-interface',network])
     wrapper=OUT/'tty-console-start.sh'
@@ -89,7 +102,7 @@ def main():
         time.sleep(1)
     ready='TTY_CONSOLE_DISPLAY_READY' in log and prompt in log and 'state = running' in state
     (OUT/'vm-console.log').write_text(log)
-    report=dict(kernel_uuid=uuid,volume_uuid=volume['volume_uuid'],fixture_sha256=hashes,console_started=ready,session_mode='systemd' if args.systemd else 'shell',experimental_spawn_enabled=args.systemd,amfi_development_policy=True,standalone_hid_service=True,typed_keyboard_input_pass=False,full_job_control_pass=False,full_init_boot_pass=False)
+    report=dict(kernel_uuid=uuid,volume_uuid=volume['volume_uuid'],root_role='installed' if args.installed else 'installer',fixture_sha256=hashes,console_started=ready,session_mode='systemd' if args.systemd else 'shell',experimental_spawn_enabled=args.systemd,amfi_development_policy=True,standalone_hid_service=True,typed_keyboard_input_pass=False,full_job_control_pass=False,full_init_boot_pass=False)
     (OUT/'vm-console-start.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(log)
     if not ready:
         if status():rpc('/bin/launchctl','bootout','system/'+LABEL)
