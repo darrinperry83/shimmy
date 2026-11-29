@@ -306,6 +306,34 @@ rd_linux_if_set_up(struct ifnet *ifp, uint64_t generation, uint32_t index, bool 
  end=s.index('\n\t\tbreak;',start)
  s=s[:start]+'''\t\trd_if_set_flags(ifp, SOCK_DOM(so), ifr, (uint16_t)~IFF_CANTCHANGE);'''+s[end:]
  edits[p]=(before,s.encode())
+ p,before,s=read('bsd/net/if_bridge.c')
+ s=replace_once(s,'static inline bool\nget_and_clear_promisc(','''uint32_t rd_linux_bridge_master(ifnet_t);
+
+/* Snapshot the bridge membership under the same locks as detach. */
+uint32_t
+rd_linux_bridge_master(ifnet_t interface)
+{
+    uint32_t index = 0;
+    struct bridge_softc *sc;
+
+    lck_mtx_lock(&bridge_list_mtx);
+    LIST_FOREACH(sc, &bridge_list, sc_list) {
+        BRIDGE_LOCK(sc);
+        if (bridge_lookup_member_if(sc, interface) != NULL) {
+            index = sc->sc_ifp->if_index;
+        }
+        BRIDGE_UNLOCK(sc);
+        if (index != 0) {
+            break;
+        }
+    }
+    lck_mtx_unlock(&bridge_list_mtx);
+    return index;
+}
+
+static inline bool
+get_and_clear_promisc(''')
+ edits[p]=(before,s.encode())
  p,before,s=read('bsd/netinet/in_pcb.h')
  anchor='#define INP2_CONNECTION_IDLE            0x00800000 /* Connection is idle */'
  edits[p]=(before,replace_once(s,anchor,anchor+'\n#define INP2_RDXNU_BIND_IF              0x01000000 /* Linux ingress interface binding */').encode())

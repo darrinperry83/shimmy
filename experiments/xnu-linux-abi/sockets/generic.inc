@@ -9,23 +9,6 @@ _Static_assert(sizeof(struct rd_genl_header)==4,"Linux Generic Netlink header");
 static const char rd_genl_control_name[]="nlctrl";
 static const char rd_genl_notify_name[]="notify";
 
-static size_t
-rd_genl_nest(struct rd_route_dump *reply, uint16_t type)
-{
-    struct rd_route_attribute attribute={.type=type};
-    size_t start=reply->used;
-    rd_route_put(reply,&attribute,sizeof(attribute));
-    return start;
-}
-
-static void
-rd_genl_end_nest(struct rd_route_dump *reply, size_t start)
-{
-    if (reply->error) return;
-    uint16_t length=(uint16_t)(reply->used-start);
-    memcpy(reply->bytes+start,&length,sizeof(length));
-}
-
 static void
 rd_genl_control_family(struct rd_route_dump *reply)
 {
@@ -41,18 +24,18 @@ rd_genl_control_family(struct rd_route_dump *reply)
     rd_route_attr(reply,RD_CTRL_VERSION,&version,sizeof(version));
     rd_route_attr(reply,RD_CTRL_HDRSIZE,&zero,sizeof(zero));
     rd_route_attr(reply,RD_CTRL_MAXATTR,&zero,sizeof(zero));
-    size_t operations=rd_genl_nest(reply,RD_CTRL_OPS);
-    size_t operation_entry=rd_genl_nest(reply,1);
+    size_t operations=rd_route_nest(reply,RD_CTRL_OPS);
+    size_t operation_entry=rd_route_nest(reply,1);
     rd_route_attr(reply,1,&operation,sizeof(operation));
     rd_route_attr(reply,2,&op_flags,sizeof(op_flags));
-    rd_genl_end_nest(reply,operation_entry);
-    rd_genl_end_nest(reply,operations);
-    size_t groups=rd_genl_nest(reply,RD_CTRL_GROUPS);
-    size_t group_entry=rd_genl_nest(reply,1);
+    rd_route_end_nest(reply,operation_entry);
+    rd_route_end_nest(reply,operations);
+    size_t groups=rd_route_nest(reply,RD_CTRL_GROUPS);
+    size_t group_entry=rd_route_nest(reply,1);
     rd_route_attr(reply,2,&group,sizeof(group));
     rd_route_attr(reply,1,rd_genl_notify_name,sizeof(rd_genl_notify_name));
-    rd_genl_end_nest(reply,group_entry);
-    rd_genl_end_nest(reply,groups);
+    rd_route_end_nest(reply,group_entry);
+    rd_route_end_nest(reply,groups);
     rd_route_header(reply,start,RD_GENL_CONTROL);
 }
 

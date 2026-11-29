@@ -169,6 +169,16 @@ family dumps. Requests for an unavailable family such as `nl80211` receive
 filter used by stock networkd, as well as Generic Netlink discovery and
 acknowledgements. Use `lo` on Linux or `lo0` in the XNU guest.
 
+Link dumps expose native bridge devices and their member interfaces.
+`AF_BRIDGE` dumps enumerate members with their native master index. Neighbor
+dumps read XNU's routing and link-layer cache, retain its address-scrubbing
+policy, and use incomplete, stale, or permanent states based on resolution
+and expiry. XNU gateways remain part of their routes, so the inventory of
+standalone nexthop IDs is empty.
+
+`sockets/native_topology_probe.py BRIDGE MEMBER PEER MAC` compares the
+Linux view to an existing bridge, member interface, and permanent ARP entry.
+
 ## Processed udev events
 
 Stock `systemd-udevd` sends processed device events to group 2 of
