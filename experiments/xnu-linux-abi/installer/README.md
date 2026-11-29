@@ -161,6 +161,32 @@ The installed root uses its own systemd default target. To open the recovery
 root, stop the console and restart it without `--installed`. Both commands
 require the verified disposable VM.
 
+## Install from VM recovery onto a fresh volume
+
+Prepare a fresh trial volume in the same APFS container and start the recovery
+shell. Any previously recorded system remains available for boot selection.
+
+```sh
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --stop
+python3 experiments/xnu-linux-abi/installer/vm_install_trial.py prepare
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --start --systemd
+```
+
+Run `bash /root/rdxnu-install-trial` in the Arch console. The script checks the
+mounted target, runs stock `pacstrap`, and configures a local console for this
+disposable VM. After it reports `RDXNU_DIRECT_PACSTRAP_PASS`, confirm the result
+and start the new system.
+
+```sh
+python3 experiments/xnu-linux-abi/installer/vm_install_trial.py finish
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --stop
+python3 experiments/xnu-linux-abi/installer/vm_volume.py --system --trial --mount
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --start --systemd --installed --trial
+```
+
+To return to the previous system, stop the console, then repeat the volume
+mount and console start without `--trial`.
+
 ## Console and update verification
 
 The core device/PTY backend is now implemented and natively exercised by the

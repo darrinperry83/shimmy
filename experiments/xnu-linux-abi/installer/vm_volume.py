@@ -17,6 +17,8 @@ MANIFEST=ABI/'out/installer/vm-volume.json'
 SYSTEM_NAME='RDXNUArchSystem'
 SYSTEM_TARGET='/Library/RDXNU/arch-system'
 SYSTEM_MANIFEST=ABI/'out/installer/vm-system-volume.json'
+TRIAL_NAME='RDXNUArchTrial'
+TRIAL_MANIFEST=ABI/'out/installer/vm-trial-volume.json'
 
 @contextmanager
 def volume_lock():
@@ -52,10 +54,13 @@ def container():
     if c['ContainerReference']!=data['APFSContainerReference']:raise ValueError('container reference changed during query')
     return c
 
-def verify(record,c,*,name=NAME,target=TARGET):
+def check_record(record,c,name,target):
     if record.get('container_uuid')!=CONTAINER_UUID or record.get('data_uuid')!=DATA_UUID or record.get('mountpoint')!=target:raise ValueError('unexpected root record')
     matches=[v for v in c['Volumes'] if v['APFSVolumeUUID']==record['volume_uuid']]
     if len(matches)!=1 or matches[0]['Name']!=name:raise ValueError('recorded root volume is absent or renamed')
+
+def verify(record,c,*,name=NAME,target=TARGET):
+    check_record(record,c,name,target)
     try:fs=info(target)
     except RuntimeError as error:raise ValueError('root target is not mounted; refusing Data fallback') from error
     if fs.get('VolumeUUID')!=record['volume_uuid'] or fs.get('APFSContainerReference')!=c['ContainerReference']:raise ValueError('target directory is not the recorded APFS volume; refusing Data fallback')
@@ -65,26 +70,59 @@ def verify(record,c,*,name=NAME,target=TARGET):
     return fs
 
 def mount_recorded(record,c,*,name=NAME,target=TARGET):
-    if record.get('container_uuid')!=CONTAINER_UUID or record.get('data_uuid')!=DATA_UUID or record.get('mountpoint')!=target:raise ValueError('unexpected root record')
-    matches=[v for v in c['Volumes'] if v['APFSVolumeUUID']==record['volume_uuid']]
-    if len(matches)!=1 or matches[0]['Name']!=name:raise ValueError('recorded volume is absent')
+    check_record(record,c,name,target)
     mounted=info(record['volume_uuid']).get('MountPoint')
     if mounted not in (target,'/System/Volumes/Data'+target):
-        if mounted:rpc('/usr/sbin/diskutil','unmount',record['volume_uuid'])
         rpc('/bin/mkdir','-p',target)
+        rpc('/bin/test','!','-L',target)
+        try:destination=info(target)
+        except RuntimeError:destination={}
+        if destination.get('MountPoint') in (target,'/System/Volumes/Data'+target):
+            raise ValueError('a different volume occupies the requested mountpoint')
         if rpc('/bin/ls','-A',target).strip():raise ValueError('unmounted target directory is not empty')
+        if mounted:rpc('/usr/sbin/diskutil','unmount',record['volume_uuid'])
         rpc('/usr/sbin/diskutil','mount','-mountPoint',target,record['volume_uuid'])
+
+def select_system(record,c,name,other_manifest,other_name):
+    check_record(record,c,name,SYSTEM_TARGET)
+    previous=None
+    if other_manifest.exists():
+        other=json.loads(other_manifest.read_text())
+        try:mounted=info(SYSTEM_TARGET)
+        except RuntimeError:mounted={}
+        if mounted.get('VolumeUUID')==other['volume_uuid']:
+            verify(other,c,name=other_name,target=SYSTEM_TARGET)
+            ensure_root_idle()
+            rpc('/usr/sbin/diskutil','unmount',other['volume_uuid'])
+            previous=other
+    try:
+        mount_recorded(record,c,name=name,target=SYSTEM_TARGET)
+        return verify(record,c,name=name,target=SYSTEM_TARGET)
+    except (RuntimeError, ValueError):
+        if previous is not None:
+            if info(record['volume_uuid']).get('MountPoint') in (
+                    SYSTEM_TARGET,'/System/Volumes/Data'+SYSTEM_TARGET):
+                rpc('/usr/sbin/diskutil','unmount',record['volume_uuid'])
+            mount_recorded(previous,c,name=other_name,target=SYSTEM_TARGET)
+            verify(previous,c,name=other_name,target=SYSTEM_TARGET)
+        raise
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--create',action='store_true');parser.add_argument('--mount',action='store_true')
     parser.add_argument('--system',action='store_true',help='verify or mount the separately recorded installed system volume')
+    parser.add_argument('--trial',action='store_true',help='select the system installed during a recovery trial')
     args=parser.parse_args()
+    if args.trial and not args.system:parser.error('--trial requires --system')
     if args.system and args.create:parser.error('--system requires an existing installed volume record')
     c=container()
     if args.system:
-        record=json.loads(SYSTEM_MANIFEST.read_text())
-        if args.mount:mount_recorded(record,c,name=SYSTEM_NAME,target=SYSTEM_TARGET)
-        fs=verify(record,c,name=SYSTEM_NAME,target=SYSTEM_TARGET)
+        manifest,name,other=(TRIAL_MANIFEST,TRIAL_NAME,SYSTEM_MANIFEST) if args.trial else (SYSTEM_MANIFEST,SYSTEM_NAME,TRIAL_MANIFEST)
+        record=json.loads(manifest.read_text())
+        if record.get('install_state')!='configured':raise ValueError('installed system is not configured')
+        if args.mount:
+            fs=select_system(record,c,name,other,SYSTEM_NAME if args.trial else TRIAL_NAME)
+        else:
+            fs=verify(record,c,name=name,target=SYSTEM_TARGET)
         print(json.dumps(dict(record,verified=True,device=fs['DeviceIdentifier']),indent=2));return
     if MANIFEST.exists():
         record=json.loads(MANIFEST.read_text())
