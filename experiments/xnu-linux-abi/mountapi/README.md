@@ -86,6 +86,11 @@ share the original filesystem data and preserve each mount's restrictions.
 Lazy unmount removes the whole cloned branch from the view while open files
 keep their native references.
 
+Private views can also bind individual regular files and Linux-owned
+character-device vnodes over existing file mountpoints. The device keeps its
+Linux identity and uses the source vnode's operations, including the
+`/dev/full` write behavior. Recursive binds retain these file attachments.
+
 `MS_PRIVATE` and `MS_SLAVE` accept private view mountpoints and the view root,
 including `MS_REC`. The view has no peer groups or propagation master, so a
 slave conversion leaves the mounts private, as on Linux for that topology.

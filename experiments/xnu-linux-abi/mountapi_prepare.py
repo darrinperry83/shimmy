@@ -83,6 +83,8 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
         '\tvnfs_param.vnfs_vops       = rd_bind ? rd_bind_vnode_ops : bindfs_vnodeop_p;')
     text = replace_once(text, '\tvnfs_param.vnfs_flags      = VNFS_ADDFSREF;',
         '\tvnfs_param.vnfs_flags      = VNFS_ADDFSREF | (rd_bind ? VNFS_CANTCACHE : 0);')
+    text = replace_once(text, '\tvnfs_param.vnfs_rdev       = 0;',
+        '\tvnfs_param.vnfs_rdev       = rd_bind && type == VCHR ? vnode_specrdev(lowervp) : 0;')
     edits[path] = before, text.encode()
     path, before, text = read('bsd/miscfs/bindfs/bind_vnops.c')
     edits[path] = before, (text+'\n'+(HERE/'mountapi/bind-vnodes.inc').read_text()).encode()
@@ -104,7 +106,11 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
     start=text.index('\nlookup_traverse_mountpoints(struct nameidata')
     end=text.index('\n/*',start+1)
     body=text[start:end]
-    body=replace_once(body,'\tmounted_on_dp = dp;','\tproc_t rd_proc=vfs_context_proc(ctx);\n\tbool rd_private=rd_linux_has_mount_view(rd_proc);\n\tmounted_on_dp = dp;')
+    body=replace_once(body, '\tif (dp->v_type != VDIR || cnp->cn_flags & NOCROSSMOUNT) {',
+        '\tproc_t rd_proc=vfs_context_proc(ctx);\n\tbool rd_private=rd_linux_has_mount_view(rd_proc);\n'
+        '\tif ((!rd_private && dp->v_type != VDIR) || cnp->cn_flags & NOCROSSMOUNT) {')
+    body=replace_once(body, '\t\tif (dp->v_type != VDIR) {',
+        '\t\tif (!rd_view_mount && dp->v_type != VDIR) {')
     body=replace_once(body, '''\twhile (dp->v_mountedhere) {
 \t\tvnode_lock_spin(dp);
 \t\tif ((mp = dp->v_mountedhere)) {
@@ -116,6 +122,7 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
 \t\t}''','''\twhile (rd_private || dp->v_mountedhere) {
         bool rd_view_mount=rd_private&&(mp=rd_linux_mntview_cross(rd_proc,dp));
         if(!rd_view_mount){
+            if(dp->v_type!=VDIR)break;
             vnode_lock_spin(dp);
             mp=dp->v_mountedhere;
             if(mp)mp->mnt_crossref++;

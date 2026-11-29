@@ -4,6 +4,7 @@
 #include <bindfs.h>
 
 extern const struct vnodeopv_desc rd_bind_opv;
+bool rd_bind_source_type(vnode_t);
 static vfstable_t rd_bind_table;
 
 static const unsigned rd_bind_inherited_flags =
@@ -28,12 +29,11 @@ rd_bind_mount(mount_t mp, vnode_t source, user_addr_t data, vfs_context_t ctx)
     if (!source || data)
         return EINVAL;
     mount_t lower = vnode_mount(source);
-    if (vnode_vtype(source) != VDIR)
-        return ENOTSUP;
-
     const char *lower_type = lower->mnt_vfsstat.f_fstypename;
     bool owned = rd_mount_owner(lower) == rd_linux_domain_id(p);
     if (rd_linux_has_mount_view(p)) {
+        if (!rd_bind_source_type(source))
+            return ENOTSUP;
         if (!owned) {
             proc_dirs_lock_shared(p);
             vnode_t root = p->p_fd.fd_rdir;
@@ -45,7 +45,7 @@ rd_bind_mount(mount_t mp, vnode_t source, user_addr_t data, vfs_context_t ctx)
     } else {
         if (!owned)
             return EPERM;
-        if (strcmp(lower_type, "tmpfs"))
+        if (vnode_vtype(source) != VDIR || strcmp(lower_type, "tmpfs"))
             return ENOTSUP;
     }
 

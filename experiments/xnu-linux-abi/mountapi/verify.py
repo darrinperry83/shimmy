@@ -17,7 +17,7 @@ def main():
  run(base+['sh','-c','cc -O2 -Wall -Wextra -Werror /work/mountapi/probe.c -o /work/out/mountapi/dynamic'])
  artifact=json.loads((ABI/'installer/evidence.json').read_text())['root_artifact'];archive=ABI/artifact['root_archive']
  if digest(archive)!=artifact['archive_sha256']:raise ValueError('root archive changed')
- command='mkdir /rdroot && tar -xpf /work/'+artifact['root_archive']+' -C /rdroot && cp /work/out/mountapi/dynamic /rdroot/usr/bin/mountapi-probe && mount --bind /rdroot /rdroot && chroot /rdroot /usr/bin/mountapi-probe'
+ command='mkdir /rdroot && tar -xpf /work/'+artifact['root_archive']+' -C /rdroot && cp /work/out/mountapi/dynamic /rdroot/usr/bin/mountapi-probe && mount --bind /rdroot /rdroot && mount --bind /dev /rdroot/dev && chroot /rdroot /usr/bin/mountapi-probe'
  root=run(base[:3]+['--privileged']+base[3:]+['sh','-c',command])
  if any(root.count(marker+'\n')!=1 for marker in ('LINUX_MOUNTAPI_PASS','LINUX_BIND_SUBTREE_PASS','LINUX_PRIVATE_MOUNT_VIEW_PASS')):raise ValueError('missing reference markers')
  run(['xcrun','clang','-O2','-Wall','-Wextra','-Werror',str(HERE/'run.c'),'-o',str(OUT/'run')])

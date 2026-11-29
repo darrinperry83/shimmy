@@ -95,6 +95,35 @@ static int mountinfo_has(const char *target)
     fclose(info);
     return found;
 }
+static int file_binds(void)
+{
+    const char *target="/tmp/view-private/device";
+    int placeholder=open(target,O_CREAT|O_WRONLY,0600);
+    CHECK(placeholder>=0&&write(placeholder,"file",4)==4&&close(placeholder)==0);
+    errno=0;CHECK(mount("/dev/null","/tmp/view-alias",NULL,MS_BIND,NULL)==-1&&errno==ENOTDIR);
+    CHECK(mount("/dev/full",target,NULL,MS_BIND,NULL)==0);
+    int full=open(target,O_WRONLY);
+    CHECK(full>=0);
+    errno=0;CHECK(write(full,"x",1)==-1&&errno==ENOSPC&&close(full)==0);
+    struct stat source,alias;
+    CHECK(stat("/dev/null",&source)==0);
+    CHECK(mount("/dev/null",target,NULL,MS_BIND,NULL)==0);
+    CHECK(stat(target,&alias)==0&&S_ISCHR(alias.st_mode));
+    CHECK(source.st_rdev==alias.st_rdev&&source.st_ino==alias.st_ino&&source.st_dev==alias.st_dev);
+    CHECK(mountinfo_has(target)==2);
+    int null=open(target,O_RDWR);
+    char data[5]={};
+    CHECK(null>=0&&read(null,data,1)==0&&write(null,"x",1)==1);
+    CHECK(umount2(target,MNT_DETACH)==0&&umount2(target,MNT_DETACH)==0);
+    CHECK(write(null,"x",1)==1&&close(null)==0);
+    placeholder=open(target,O_RDONLY);
+    CHECK(placeholder>=0&&read(placeholder,data,4)==4&&!strcmp(data,"file")&&close(placeholder)==0);
+    CHECK(mount(target,"/tmp/view-plain",NULL,MS_BIND,NULL)==0);
+    CHECK(stat("/tmp/view-plain",&alias)==0&&S_ISREG(alias.st_mode));
+    CHECK(stat(target,&source)==0&&alias.st_ino==source.st_ino);
+    CHECK(umount2("/tmp/view-plain",MNT_DETACH)==0);
+    return 0;
+}
 static int mount_view_child(int ready,int resume,int observe)
 {
     CHECK(unshare(CLONE_NEWNS)==0);
@@ -107,6 +136,7 @@ static int mount_view_child(int ready,int resume,int observe)
     CHECK(access("/tmp/view-private/under",F_OK)==0);
     CHECK(mount("tmpfs","/tmp/view-private","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
     CHECK(mountinfo_has("/tmp/view-private")==1);
+    CHECK(file_binds()==0);
     int fd=open("/tmp/view-private/secret",O_CREAT|O_RDWR,0600);
     CHECK(fd>=0&&write(fd,"private",7)==7);
     CHECK(mkdir("/tmp/view-private/kid",0700)==0);
@@ -116,10 +146,16 @@ static int mount_view_child(int ready,int resume,int observe)
     CHECK(mount("tmpfs","/tmp/view-private/kid","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
     int nested=open("/tmp/view-private/kid/nested",O_CREAT|O_WRONLY,0600);
     CHECK(nested>=0&&write(nested,"nested",6)==6&&close(nested)==0);
+    int device=open("/tmp/view-private/kid/device",O_CREAT|O_WRONLY,0600);
+    CHECK(device>=0&&close(device)==0);
+    CHECK(mount("/dev/null","/tmp/view-private/kid/device",NULL,MS_BIND,NULL)==0);
     CHECK(mount("/","/tmp/view-tree",NULL,MS_BIND|MS_REC,NULL)==0);
     CHECK(access("/tmp/view-tree/etc/os-release",R_OK)==0);
     CHECK(mountinfo_has("/tmp/view-tree/tmp")==1);
     CHECK(mountinfo_has("/tmp/view-tree/tmp/view-private/kid")==2);
+    CHECK(mountinfo_has("/tmp/view-tree/tmp/view-private/kid/device")==1);
+    device=open("/tmp/view-tree/tmp/view-private/kid/device",O_RDWR);
+    CHECK(device>=0&&write(device,"x",1)==1&&close(device)==0);
     CHECK(mountinfo_has("/tmp/view-tree/tmp/view-tree")==0);
     errno=0;CHECK(access("/tmp/view-tree/tmp/view-private/kid/covered",F_OK)==-1&&errno==ENOENT);
     nested=open("/tmp/view-tree/tmp/view-private/kid/nested",O_RDONLY);
@@ -166,6 +202,7 @@ static int mount_view(int observe)
     CHECK(mkdir("/tmp/view-later",0700)==0&&mkdir("/tmp/view-alias",0700)==0);
     CHECK(mkdir("/tmp/view-tree",0700)==0);
     int fd=open("/tmp/view-private/under",O_CREAT|O_WRONLY,0600);CHECK(fd>=0&&close(fd)==0);
+    fd=open("/tmp/view-plain",O_CREAT|O_WRONLY,0600);CHECK(fd>=0&&close(fd)==0);
     int ready[2],resume[2];
     CHECK(pipe(ready)==0&&pipe(resume)==0);
     pid_t child=fork();CHECK(child>=0);
@@ -192,6 +229,8 @@ int main(int argc,char **argv)
 {
     CHECK(mount("tmpfs","/tmp","tmpfs",MS_NOSUID|MS_NODEV,"mode=1777,size=8m")==0);
     CHECK(mount("proc","/proc","proc",MS_NOSUID|MS_NODEV,NULL)==0);
+    if(argc==2&&!strcmp(argv[1],"native-observer"))
+        CHECK(mount("devtmpfs","/dev","devtmpfs",MS_NOSUID,NULL)==0);
     CHECK(bind_subtree()==0);
     CHECK(mount_view(argc==2&&!strcmp(argv[1],"native-observer"))==0);
     CHECK(mkdir("/tmp/attached",0700)==0);

@@ -6,6 +6,19 @@
 
 vop_t *rd_bind_vnode_ops;
 
+bool
+rd_bind_source_type(vnode_t source)
+{
+    enum vtype type = vnode_vtype(source);
+    if (type != VCHR)
+        return type == VDIR || type == VREG || type == VLNK;
+    /* These aliases can only name devices furnished by the Linux domain. */
+    while (!strcmp(vnode_mount(source)->mnt_vfsstat.f_fstypename, "rdbindfs"))
+        source = BINDVPTOLOWERVP(source);
+    const char *fs = vnode_mount(source)->mnt_vfsstat.f_fstypename;
+    return !strcmp(fs, "rddevfs") || !strcmp(fs, "rddevpts");
+}
+
 static int
 rd_bind_lookup(struct vnop_lookup_args *args)
 {
@@ -27,8 +40,7 @@ rd_bind_lookup(struct vnop_lookup_args *args)
     if (!error)
         error = VNOP_LOOKUP(lower, &child, name, args->a_context);
     if (!error) {
-        enum vtype type = vnode_vtype(child);
-        if (type != VDIR && type != VREG && type != VLNK)
+        if (!rd_bind_source_type(child))
             error = ENOTSUP;
         else
             error = bind_nodeget(vnode_mount(directory), child, directory,
@@ -164,7 +176,9 @@ rd_bind_open(struct vnop_open_args *args)
     int error = vnode_getwithref(lower);
     if (error)
         return error;
-    if ((args->a_mode & FWRITE) && (vfs_isrdonly(vnode_mount(args->a_vp)) ||
+    if (vnode_vtype(lower) == VCHR && (vnode_mount(args->a_vp)->mnt_flag & MNT_NODEV))
+        error = EACCES;
+    else if ((args->a_mode & FWRITE) && (vfs_isrdonly(vnode_mount(args->a_vp)) ||
         vfs_isrdonly(vnode_mount(lower))))
         error = EROFS;
 #if CONFIG_MACF
@@ -246,6 +260,47 @@ rd_bind_mmap_check(__unused struct vnop_mmap_check_args *args)
 }
 
 static int
+rd_bind_read(struct vnop_read_args *args)
+{
+    if (vnode_vtype(args->a_vp) != VCHR)
+        return bindfs_read(args);
+    vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
+    int error = vnode_getwithref(lower);
+    if (!error) {
+        error = VNOP_READ(lower, args->a_uio, args->a_ioflag, args->a_context);
+        vnode_put(lower);
+    }
+    return error;
+}
+
+static int
+rd_bind_ioctl(struct vnop_ioctl_args *args)
+{
+    if (vnode_vtype(args->a_vp) != VCHR)
+        return bindfs_default((struct vnop_generic_args *)args);
+    vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
+    int error = vnode_getwithref(lower);
+    if (!error) {
+        error = VNOP_IOCTL(lower, args->a_command, args->a_data, args->a_fflag, args->a_context);
+        vnode_put(lower);
+    }
+    return error;
+}
+
+static int
+rd_bind_select(struct vnop_select_args *args)
+{
+    if (vnode_vtype(args->a_vp) != VCHR)
+        return bindfs_default((struct vnop_generic_args *)args);
+    vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
+    if (vnode_getwithref(lower))
+        return 0;
+    int ready = VNOP_SELECT(lower, args->a_which, args->a_fflags, args->a_wql, args->a_context);
+    vnode_put(lower);
+    return ready;
+}
+
+static int
 rd_bind_write(struct vnop_write_args *args)
 {
     vnode_t lower = BINDVPTOLOWERVP(args->a_vp);
@@ -279,8 +334,10 @@ static const struct vnodeopv_entry_desc rd_bind_entries[] = {
     {&vnop_setattr_desc, (vop_t)rd_bind_setattr},
     {&vnop_mmap_check_desc, (vop_t)rd_bind_mmap_check},
     {&vnop_close_desc, (vop_t)bindfs_close},
-    {&vnop_read_desc, (vop_t)bindfs_read},
+    {&vnop_read_desc, (vop_t)rd_bind_read},
     {&vnop_write_desc, (vop_t)rd_bind_write},
+    {&vnop_ioctl_desc, (vop_t)rd_bind_ioctl},
+    {&vnop_select_desc, (vop_t)rd_bind_select},
     {&vnop_readlink_desc, (vop_t)bindfs_readlink},
     {&vnop_fsync_desc, (vop_t)bindfs_fsync},
     {&vnop_pathconf_desc, (vop_t)bindfs_pathconf},

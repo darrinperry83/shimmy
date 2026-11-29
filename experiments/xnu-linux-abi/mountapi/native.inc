@@ -353,7 +353,19 @@ rd_fs_attach_private(struct rd_fscontext *fs,struct rd_mntview *view,
     struct nameidata *nd,vfs_context_t ctx)
 {
     vnode_t covered=nd->ni_vp;
-    int error=prepare_coveredvp(covered,ctx,&nd->ni_cnd,rd_fs_types[fs->kind].native,0);
+    bool directory=vnode_vtype(covered)==VDIR;
+    if(directory!=(vnode_vtype(fs->root)==VDIR))return ENOTDIR;
+    const char *type=rd_fs_types[fs->kind].native;
+    int error=0;
+    if(directory){
+        error=prepare_coveredvp(covered,ctx,&nd->ni_cnd,type,0);
+    }else{
+        if(fs->kind!=RD_FS_BIND||
+            (vnode_vtype(covered)!=VREG&&vnode_vtype(covered)!=VCHR))return ENOTSUP;
+#if CONFIG_MACF
+        error=mac_mount_check_mount(ctx,covered,&nd->ni_cnd,type);
+#endif
+    }
     if(error)return error;
     struct rd_mntentry *entry=NULL;
     error=rd_fs_stage_attachment(fs,&entry,covered);
@@ -363,10 +375,12 @@ rd_fs_attach_private(struct rd_fscontext *fs,struct rd_mntview *view,
         view->entries=entry;
         lck_mtx_unlock(&view->lock);
     }
-    vnode_lock_spin(covered);
-    CLR(covered->v_flag,VMOUNT);
-    wakeup(&covered->v_flag);
-    vnode_unlock(covered);
+    if(directory){
+        vnode_lock_spin(covered);
+        CLR(covered->v_flag,VMOUNT);
+        wakeup(&covered->v_flag);
+        vnode_unlock(covered);
+    }
     return error;
 }
 
