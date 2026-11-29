@@ -130,7 +130,7 @@ rd_soreceive_record(struct socket *so, struct sockaddr **psa, struct uio *uio,
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/net/route_private.h')
  anchor='extern void sin_set_ifscope(struct sockaddr *, unsigned int);'
- s=replace_once(s,anchor,'''extern int rd_route_socket_add_locked(struct sockaddr *, struct sockaddr *,
+ s=replace_once(s,anchor,(HERE/'sockets/ipv4_route_metadata.h').read_text()+'''extern int rd_route_socket_add_locked(struct sockaddr *, struct sockaddr *,
     struct sockaddr *, int, struct rtentry **, unsigned int);
 extern void rd_linux_rtnl_route_locked(struct rtentry *, int);
 '''+anchor)
@@ -175,21 +175,6 @@ rd_route_socket_add_locked(struct sockaddr *dst, struct sockaddr *gateway,
 
 /*
  * Do appropriate manipulations''')
- s=replace_once(s,'''static int
-rtrequest_common_locked(int req, struct sockaddr *dst0,''','''void rd_linux_rtnl_route(uint32_t, int, int, const struct sockaddr *,
-    const struct sockaddr *, const struct sockaddr *);
-
-void
-rd_linux_rtnl_route_locked(struct rtentry *rt, int operation)
-{
-    RT_LOCK_ASSERT_HELD(rt);
-    if (rt->rt_ifp != NULL)
-        rd_linux_rtnl_route(rt->rt_ifp->if_index, operation, rt->rt_flags,
-            rt_key(rt), rt_mask(rt), rt->rt_gateway);
-}
-
-static int
-rtrequest_common_locked(int req, struct sockaddr *dst0,''')
  s=replace_once(s,'''struct rtentry **ret_nrt, unsigned int ifscope)
 {
 \tint error = 0;

@@ -8,6 +8,7 @@
 #include <net/if_types.h>
 #include <net/kpi_interface.h>
 #include <net/route.h>
+#include <net/route_private.h>
 #include <sys/kpi_mbuf.h>
 #include <sys/sockio_private.h>
 #include <sys/sysctl.h>
@@ -47,7 +48,8 @@ enum {
     RD_RTM_NEWNEIGH=28, RD_RTM_GETNEIGH=30, RD_RTM_GETNEXTHOP=106,
     RD_AF_BRIDGE=7, RD_AF_PACKET=17,
     RD_RT_TABLE_MAIN=254, RD_RT_TABLE_LOCAL=255,
-    RD_RTA_DST=1, RD_RTA_OIF=4, RD_RTA_GATEWAY=5, RD_RTA_TABLE=15,
+    RD_RTA_DST=1, RD_RTA_OIF=4, RD_RTA_GATEWAY=5, RD_RTA_PRIORITY=6,
+    RD_RTA_PREFSRC=7, RD_RTA_TABLE=15,
     RD_RTN_UNICAST=1, RD_RTN_LOCAL=2, RD_RTN_BROADCAST=3, RD_RTN_MULTICAST=5,
     RD_RTN_BLACKHOLE=6, RD_RTN_UNREACHABLE=7, RD_RTPROT_KERNEL=2,
     RD_RT_SCOPE_LINK=253, RD_RT_SCOPE_HOST=254,
@@ -392,7 +394,8 @@ rd_route_exportable(int flags, const struct sockaddr *gateway)
 static int
 rd_route_table_message(struct rd_route_dump *dump, int flags, uint32_t index,
     struct sockaddr_storage *dst, const struct sockaddr_storage *netmask,
-    struct sockaddr_storage *gw, uint32_t table, uint16_t message)
+    struct sockaddr_storage *gw, uint32_t table, uint16_t message,
+    const struct rd_ipv4_route_metadata *metadata)
 {
     sa_family_t family=dst->ss_family;
     if (family!=AF_INET && family!=AF_INET6) return 0;
@@ -422,6 +425,10 @@ rd_route_table_message(struct rd_route_dump *dump, int flags, uint32_t index,
     else if (flags&RTF_MULTICAST) entry.type=RD_RTN_MULTICAST;
     else if (flags&RTF_BLACKHOLE) entry.type=RD_RTN_BLACKHOLE;
     else if (flags&RTF_REJECT) entry.type=RD_RTN_UNREACHABLE;
+    if (metadata) {
+        entry.protocol=metadata->protocol;
+        entry.scope=metadata->scope;
+    }
 
     size_t base=dump->used;
     rd_route_put(dump,NULL,sizeof(struct rd_route_header));
@@ -430,6 +437,10 @@ rd_route_table_message(struct rd_route_dump *dump, int flags, uint32_t index,
     if (prefix) rd_route_attr(dump,RD_RTA_DST,destination,(uint16_t)length);
     if (index) rd_route_attr(dump,RD_RTA_OIF,&index,sizeof(index));
     if (through_gateway) rd_route_attr(dump,RD_RTA_GATEWAY,gateway,(uint16_t)length);
+    if (metadata && metadata->priority)
+        rd_route_attr(dump,RD_RTA_PRIORITY,&metadata->priority,sizeof(metadata->priority));
+    if (metadata && metadata->preferred)
+        rd_route_attr(dump,RD_RTA_PREFSRC,&metadata->preferred,sizeof(metadata->preferred));
     rd_route_header(dump,base,message);
     return dump->error;
 }
@@ -475,8 +486,8 @@ rd_route_neighbor_message(struct rd_route_dump *dump, const struct rt_msghdr2 *h
 }
 
 static int
-rd_route_table_entry(struct rd_route_dump *dump, const struct rt_msghdr2 *header,
-    const uint8_t *cursor, size_t remaining, uint32_t selector, bool neighbors)
+rd_route_neighbor_entry(struct rd_route_dump *dump, const struct rt_msghdr2 *header,
+    const uint8_t *cursor, size_t remaining, uint32_t index)
 {
     struct sockaddr_storage addresses[3]={};
     for (unsigned i=0;i<=RTAX_NETMASK;i++) {
@@ -489,12 +500,29 @@ rd_route_table_entry(struct rd_route_dump *dump, const struct rt_msghdr2 *header
         cursor+=padded;
         remaining-=padded;
     }
-    if (neighbors) return rd_route_neighbor_message(dump,header,
-        &addresses[RTAX_DST],&addresses[RTAX_GATEWAY],selector);
-    if (!rd_route_exportable(header->rtm_flags,(const struct sockaddr *)&addresses[RTAX_GATEWAY])) return 0;
-    return rd_route_table_message(dump,header->rtm_flags,header->rtm_index,
-        &addresses[RTAX_DST],&addresses[RTAX_NETMASK],&addresses[RTAX_GATEWAY],
-        selector,RD_RTM_NEWROUTE);
+    return rd_route_neighbor_message(dump,header,&addresses[RTAX_DST],&addresses[RTAX_GATEWAY],index);
+}
+
+struct rd_route_walk { struct rd_route_dump *dump; uint32_t table; };
+
+int rd_linux_rtnl_route_row(void *, uint32_t, int, const struct sockaddr *,
+    const struct sockaddr *, const struct sockaddr *, const struct rd_ipv4_route_metadata *);
+int rd_linux_rtnl_walk_routes(int, void *);
+
+int
+rd_linux_rtnl_route_row(void *context, uint32_t index, int flags, const struct sockaddr *dst,
+    const struct sockaddr *mask, const struct sockaddr *gateway,
+    const struct rd_ipv4_route_metadata *metadata)
+{
+    if (!dst || !rd_route_exportable(flags,gateway)) return 0;
+    struct rd_route_walk *walk=context;
+    struct sockaddr_storage local={}, netmask={}, peer={};
+    memcpy(&local,dst,MIN(dst->sa_len,sizeof(local)));
+    if (mask) memcpy(&netmask,mask,MIN(mask->sa_len,sizeof(netmask)));
+    if (gateway && gateway->sa_family==dst->sa_family)
+        memcpy(&peer,gateway,MIN(gateway->sa_len,sizeof(peer)));
+    return rd_route_table_message(walk->dump,flags,index,&local,&netmask,&peer,walk->table,
+        RD_RTM_NEWROUTE,metadata);
 }
 
 static int
@@ -510,6 +538,10 @@ rd_route_table_snapshot(proc_t p, struct rd_route_dump *dump, uint8_t family,
     int policy=mac_system_check_sysctlbyname(kauth_cred_get(),name,mib,(u_int)count,0,0,0,0);
     if (policy) return policy;
 #endif
+    if (!neighbors) {
+        struct rd_route_walk walk={.dump=dump,.table=selector};
+        return rd_linux_rtnl_walk_routes(mib[3],&walk);
+    }
     int error=kernel_sysctl(p,mib,count,NULL,&required,NULL,0);
     if (error || !required) return error;
     enum { RD_NATIVE_ROUTE_LIMIT=256*1024 };
@@ -532,8 +564,8 @@ rd_route_table_snapshot(proc_t p, struct rd_route_dump *dump, uint8_t family,
             error=EIO;
             break;
         }
-        error=rd_route_table_entry(dump,&header,snapshot+off+sizeof(header),
-            header.rtm_msglen-sizeof(header),selector,neighbors);
+        error=rd_route_neighbor_entry(dump,&header,snapshot+off+sizeof(header),
+            header.rtm_msglen-sizeof(header),selector);
         off+=header.rtm_msglen;
     }
     kfree_data(snapshot,capacity);
@@ -685,6 +717,8 @@ rd_route_ack(struct rd_uevent *endpoint, const struct rd_route_header *header,
     return rd_route_send_dump(endpoint,&reply);
 }
 
+static void rd_route_flush_events(void);
+
 static int
 rd_route_mutate(proc_t p, struct rd_uevent *endpoint,
     const struct rd_route_header *header, const uint8_t *request, uint32_t port)
@@ -719,6 +753,7 @@ rd_route_mutate(proc_t p, struct rd_uevent *endpoint,
         }
     }
     rd_linux_domain_release(domain);
+    if (!error) rd_route_flush_events();
     return error || (header->flags&RD_NL_ACK)?
         rd_route_ack(endpoint,header,request,port,error):0;
 }
@@ -866,11 +901,14 @@ struct rd_route_event {
     uint32_t mtu, group;
     int route_flags;
     uint16_t message, interface_flags;
+    bool has_route_metadata;
+    struct rd_ipv4_route_metadata route_metadata;
     char name[IFNAMSIZ];
     struct sockaddr_storage local, mask, peer;
 };
 
 static LCK_SPIN_DECLARE(rd_route_event_lock,&rd_sock_group);
+static LCK_MTX_DECLARE(rd_route_delivery_lock,&rd_sock_group);
 enum { RD_ROUTE_EVENT_LIMIT=64 };
 static struct rd_route_event rd_route_events[RD_ROUTE_EVENT_LIMIT];
 static unsigned rd_route_first, rd_route_count;
@@ -884,9 +922,12 @@ rd_route_subscribed(struct rd_uevent *endpoint, uint32_t groups)
 }
 
 static void
-rd_route_deliver(thread_call_param_t arg0 __unused, thread_call_param_t arg1 __unused)
+rd_route_flush_events(void)
 {
-    for (;;) {
+    /* Linux announces a successful mutation before acknowledging the request.
+     * Drain outside the native network locks, in FIFO order with the worker. */
+    lck_mtx_lock(&rd_route_delivery_lock);
+    for (unsigned delivered=0;delivered<RD_ROUTE_EVENT_LIMIT;delivered++) {
         struct rd_route_event event;
         lck_spin_lock(&rd_route_event_lock);
         uint32_t overflow=rd_route_overflow;
@@ -898,7 +939,7 @@ rd_route_deliver(thread_call_param_t arg0 __unused, thread_call_param_t arg1 __u
             rd_route_count--;
         }
         lck_spin_unlock(&rd_route_event_lock);
-        if (!queued && !overflow) return;
+        if (!queued && !overflow) break;
 
         uint8_t bytes[256]={};
         struct rd_route_dump dump={.bytes=bytes,.capacity=sizeof(bytes)};
@@ -915,7 +956,8 @@ rd_route_deliver(thread_call_param_t arg0 __unused, thread_call_param_t arg1 __u
                 if (interface) ifnet_release(interface);
             } else if (event.group==RD_ROUTE_IPV4_ROUTE_GROUP || event.group==RD_ROUTE_IPV6_ROUTE_GROUP) {
                 int error=rd_route_table_message(&dump,event.route_flags,event.link.index,
-                    &event.local,&event.mask,&event.peer,0,event.message);
+                    &event.local,&event.mask,&event.peer,0,event.message,
+                    event.has_route_metadata?&event.route_metadata:NULL);
                 if (error) dump.used=0;
             } else {
                 int error=rd_route_addr_message(&dump,event.link.index,event.interface_flags,
@@ -949,6 +991,13 @@ rd_route_deliver(thread_call_param_t arg0 __unused, thread_call_param_t arg1 __u
         }
         lck_mtx_unlock(&rd_uevent_lock);
     }
+    lck_mtx_unlock(&rd_route_delivery_lock);
+}
+
+static void
+rd_route_deliver(thread_call_param_t arg0 __unused, thread_call_param_t arg1 __unused)
+{
+    rd_route_flush_events();
 }
 
 static int
@@ -1017,11 +1066,12 @@ rd_linux_rtnl_address(ifnet_t interface, bool removed, const struct sockaddr *lo
 }
 
 void rd_linux_rtnl_route(uint32_t, int, int, const struct sockaddr *,
-    const struct sockaddr *, const struct sockaddr *);
+    const struct sockaddr *, const struct sockaddr *, const struct rd_ipv4_route_metadata *);
 
 void
 rd_linux_rtnl_route(uint32_t index, int operation, int flags, const struct sockaddr *dst,
-    const struct sockaddr *mask, const struct sockaddr *gateway)
+    const struct sockaddr *mask, const struct sockaddr *gateway,
+    const struct rd_ipv4_route_metadata *metadata)
 {
     if (!rd_linux_rtnl_watching() || !rd_route_exportable(flags,gateway) || !index || !dst ||
         (dst->sa_family!=AF_INET && dst->sa_family!=AF_INET6)) return;
@@ -1030,6 +1080,10 @@ rd_linux_rtnl_route(uint32_t index, int operation, int flags, const struct socka
         .group=dst->sa_family==AF_INET?RD_ROUTE_IPV4_ROUTE_GROUP:RD_ROUTE_IPV6_ROUTE_GROUP,
         .message=operation==RTM_DELETE?RD_RTM_DELROUTE:RD_RTM_NEWROUTE,
     };
+    if (metadata) {
+        event.has_route_metadata=true;
+        event.route_metadata=*metadata;
+    }
     memcpy(&event.local,dst,MIN(dst->sa_len,sizeof(event.local)));
     if (mask) memcpy(&event.mask,mask,MIN(mask->sa_len,sizeof(event.mask)));
     /* Link-layer gateway addresses are not part of Linux route messages. */

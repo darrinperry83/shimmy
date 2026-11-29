@@ -4,10 +4,11 @@ enum { RD_NL_REPLACE=0x100, RD_NL_EXCL=0x200, RD_NL_CREATE=0x400, RD_NL_APPEND=0
 enum { RD_IFA_ADDRESS=1, RD_IFA_LOCAL=2, RD_IFA_LABEL=3, RD_IFA_BROADCAST=4,
     RD_IFA_CACHEINFO=6, RD_IFA_FLAGS=8, RD_IFA_RT_PRIORITY=9, RD_IFA_PROTO=11 };
 enum { RD_IFA_PERMANENT=0x80, RD_IFA_NOPREFIXROUTE=0x200 };
-enum { RD_RTA_PRIORITY=6, RD_RTA_PREFSRC=7, RD_RTA_PREF=20, RD_RTA_EXPIRES=23 };
+enum { RD_RTA_PREF=20, RD_RTA_EXPIRES=23 };
 
 int rd_linux_if_ipv4_address(ifnet_t,uint64_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
-int rd_linux_if_ipv4_route(ifnet_t,uint64_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
+int rd_linux_if_ipv4_route(ifnet_t,uint64_t,uint32_t,uint32_t,uint32_t,uint32_t,
+    const struct rd_ipv4_route_metadata *,uint32_t);
 
 static int
 rd_ipv4_operation(const struct rd_route_header *header,uint32_t *operation)
@@ -129,7 +130,8 @@ rd_route_ipv4_route(ifnet_t interface,uint64_t generation,const struct rd_route_
         !(operation==RD_IPV4_DELETE && message.scope==255))) return ENOTSUP;
     if (message.destination_prefix>32) return EINVAL;
 
-    uint32_t destination=0,index=0,gateway=0,preferred=0,table=message.table,seen=0;
+    struct rd_ipv4_route_metadata metadata={.protocol=message.protocol,.scope=message.scope};
+    uint32_t destination=0,index=0,gateway=0,table=message.table,seen=0;
     const uint8_t *bytes=request+fixed;
     size_t length=header->length-fixed;
     while (length) {
@@ -149,8 +151,8 @@ rd_route_ipv4_route(ifnet_t interface,uint64_t generation,const struct rd_route_
         case RD_RTA_DST: field=&destination; break;
         case RD_RTA_OIF: field=&index; break;
         case RD_RTA_GATEWAY: field=&gateway; break;
-        case RD_RTA_PREFSRC: field=&preferred; break;
-        case RD_RTA_PRIORITY: continue;
+        case RD_RTA_PREFSRC: field=&metadata.preferred; break;
+        case RD_RTA_PRIORITY: field=&metadata.priority; break;
         case RD_RTA_EXPIRES: continue; /* DHCP networkd owns expiry and renewal. */
         case RD_RTA_TABLE: field=&table; break;
         default: return ENOTSUP;
@@ -164,5 +166,5 @@ rd_route_ipv4_route(ifnet_t interface,uint64_t generation,const struct rd_route_
     /* Darwin selects one route per prefix and interface scope. The Linux
      * priority cannot select among multiple routes within that scope. */
     return rd_linux_if_ipv4_route(interface,generation,index,destination,mask,gateway,
-        preferred,operation);
+        &metadata,operation);
 }

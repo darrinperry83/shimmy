@@ -1,16 +1,115 @@
 /* Applied to BSD rtsock.c. Installed routes remain scoped to the assigned ifnet. */
 int rd_linux_if_ipv4_route(struct ifnet *, uint64_t, uint32_t, uint32_t,
-    uint32_t, uint32_t, uint32_t, uint32_t);
+    uint32_t, uint32_t, const struct rd_ipv4_route_metadata *, uint32_t);
+void rd_linux_rtnl_route(uint32_t, int, int, const struct sockaddr *,
+    const struct sockaddr *, const struct sockaddr *, const struct rd_ipv4_route_metadata *);
+int rd_linux_rtnl_route_row(void *, uint32_t, int, const struct sockaddr *,
+    const struct sockaddr *, const struct sockaddr *, const struct rd_ipv4_route_metadata *);
+int rd_linux_rtnl_walk_routes(int, void *);
+
+/* Protected by rnh_lock. Only Linux-configured routes allocate attributes.
+ * The native delete path unlinks them before an rtentry can be reused. */
+struct rd_route_attributes {
+    struct rd_route_attributes *next;
+    struct rtentry *route;
+    struct rd_ipv4_route_metadata data;
+};
+
+static struct rd_route_attributes *rd_route_attributes[64];
+
+static struct rd_route_attributes **
+rd_route_attributes_slot(struct rtentry *route)
+{
+    LCK_MTX_ASSERT(rnh_lock, LCK_MTX_ASSERT_OWNED);
+    size_t bucket = ((uintptr_t)route >> 4) % 64;
+    struct rd_route_attributes **slot = &rd_route_attributes[bucket];
+    while (*slot && (*slot)->route != route) {
+        slot = &(*slot)->next;
+    }
+    return slot;
+}
+
+static void
+rd_route_attributes_update(struct rtentry *route, struct rd_route_attributes **spare)
+{
+    struct rd_route_attributes **slot = rd_route_attributes_slot(route);
+    if (*slot) {
+        (*slot)->data = (*spare)->data;
+    } else {
+        (*spare)->route = route;
+        *slot = *spare;
+        *spare = NULL;
+    }
+}
+
+void
+rd_linux_rtnl_route_locked(struct rtentry *route, int operation)
+{
+    RT_LOCK_ASSERT_HELD(route);
+    struct rd_route_attributes **slot = NULL;
+    struct rd_route_attributes *attributes = NULL;
+    if (operation == RTM_DELETE ||
+        (route->rt_flags & (RTF_STATIC | RTF_IFSCOPE)) == (RTF_STATIC | RTF_IFSCOPE)) {
+        slot = rd_route_attributes_slot(route);
+        attributes = *slot;
+    }
+    if (route->rt_ifp != NULL) {
+        rd_linux_rtnl_route(route->rt_ifp->if_index, operation, route->rt_flags,
+            rt_key(route), rt_mask(route), route->rt_gateway,
+            attributes ? &attributes->data : NULL);
+    }
+    if (attributes && operation == RTM_DELETE) {
+        *slot = attributes->next;
+        kfree_type(struct rd_route_attributes, attributes);
+    }
+}
+
+static int
+rd_linux_rtnl_walk_route(struct radix_node *node, void *context)
+{
+    struct rtentry *route = rn_rtentry(node);
+    RT_LOCK(route);
+    struct rd_route_attributes *attributes = NULL;
+    if ((route->rt_flags & (RTF_STATIC | RTF_IFSCOPE)) == (RTF_STATIC | RTF_IFSCOPE)) {
+        attributes = *rd_route_attributes_slot(route);
+    }
+    int error = 0;
+    if (route->rt_ifp != NULL) {
+        error = rd_linux_rtnl_route_row(context, route->rt_ifp->if_index, route->rt_flags,
+            rt_key(route), rt_mask(route), route->rt_gateway,
+            attributes ? &attributes->data : NULL);
+    }
+    RT_UNLOCK(route);
+    return error;
+}
+
+int
+rd_linux_rtnl_walk_routes(int family, void *context)
+{
+    static const int families[] = {AF_INET, AF_INET6};
+    int error = 0;
+    lck_mtx_lock(rnh_lock);
+    for (unsigned i = 0; i < sizeof(families) / sizeof(families[0]) && !error; i++) {
+        int af = families[i];
+        struct radix_node_head *head = rt_tables[af];
+        if (head && (!family || family == af)) {
+            error = head->rnh_walktree(head, rd_linux_rtnl_walk_route, context);
+        }
+    }
+    lck_mtx_unlock(rnh_lock);
+    return error;
+}
 
 int
 rd_linux_if_ipv4_route(struct ifnet *ifp, uint64_t generation, uint32_t index,
-    uint32_t destination, uint32_t mask, uint32_t gateway, uint32_t preferred,
-    uint32_t operation)
+    uint32_t destination, uint32_t mask, uint32_t gateway,
+    const struct rd_ipv4_route_metadata *metadata, uint32_t operation)
 {
     if (!ifnet_get_ioref(ifp)) {
         return ENODEV;
     }
     int error = 0;
+    struct rd_route_attributes *spare = NULL;
     if (generation != ifp->if_creation_generation_id) {
         error = ENODEV;
         goto done;
@@ -26,15 +125,23 @@ rd_linux_if_ipv4_route(struct ifnet *ifp, uint64_t generation, uint32_t index,
     struct sockaddr_in inet_gateway = {.sin_len = sizeof(inet_gateway), .sin_family = AF_INET,
         .sin_addr.s_addr = gateway};
     struct sockaddr_in source = {.sin_len = sizeof(source), .sin_family = AF_INET,
-        .sin_addr.s_addr = preferred};
+        .sin_addr.s_addr = metadata->preferred};
     struct sockaddr_dl link = {.sdl_len = sizeof(link), .sdl_family = AF_LINK,
         .sdl_index = (uint16_t)index, .sdl_type = ifnet_type(ifp)};
     struct sockaddr *net = mask == UINT32_MAX ? NULL : (struct sockaddr *)&netmask;
     struct sockaddr *gate = gateway != 0 ? (struct sockaddr *)&inet_gateway : (struct sockaddr *)&link;
-    struct sockaddr *ifa = preferred != 0 ? (struct sockaddr *)&source : NULL;
+    struct sockaddr *ifa = metadata->preferred != 0 ? (struct sockaddr *)&source : NULL;
     int flags = RTF_STATIC | RTF_IFSCOPE | (net == NULL ? RTF_HOST : 0) |
         (gateway != 0 ? RTF_GATEWAY : 0);
 
+    if (operation != 0) {
+        spare = kalloc_type(struct rd_route_attributes, Z_WAITOK | Z_ZERO);
+        if (!spare) {
+            error = ENOMEM;
+            goto done;
+        }
+        spare->data = *metadata;
+    }
     lck_mtx_lock(rnh_lock);
     struct rtentry *existing = rt_lookup(TRUE, (struct sockaddr *)&dst, net,
         rt_tables[AF_INET], index);
@@ -65,6 +172,7 @@ rd_linux_if_ipv4_route(struct ifnet *ifp, uint64_t generation, uint32_t index,
                 error = rt_setgate(existing, rt_key(existing), gate);
                 if (!error) {
                     rt_setif(existing, (struct sockaddr *)&link, ifa, gate, index);
+                    rd_route_attributes_update(existing, &spare);
                     rd_linux_rtnl_route_locked(existing, RTM_CHANGE);
                 }
             }
@@ -90,6 +198,7 @@ rd_linux_if_ipv4_route(struct ifnet *ifp, uint64_t generation, uint32_t index,
         rt_setif(route, (struct sockaddr *)&link, ifa, gate, index);
         bool matches = route->rt_ifp == ifp;
         if (matches) {
+            rd_route_attributes_update(route, &spare);
             rd_linux_rtnl_route_locked(route, RTM_ADD);
         }
         RT_REMREF_LOCKED(route);
@@ -103,6 +212,9 @@ rd_linux_if_ipv4_route(struct ifnet *ifp, uint64_t generation, uint32_t index,
 unlock:
     lck_mtx_unlock(rnh_lock);
 done:
+    if (spare) {
+        kfree_type(struct rd_route_attributes, spare);
+    }
     ifnet_decr_iorefcnt(ifp);
     return error;
 }
