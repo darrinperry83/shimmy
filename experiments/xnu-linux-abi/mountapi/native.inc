@@ -331,24 +331,37 @@ rd_linux_mount_setattr(proc_t p,int fd,user_addr_t path,uint64_t flags,
     lck_mtx_unlock(&fs->lock);fp_drop(p,fd,fp,0);return error;
 }
 static int
+rd_fs_stage_attachment(struct rd_fscontext *fs,struct rd_mntentry **slot,
+    vnode_t covered)
+{
+    int error=vnode_ref(covered);
+    if(error)return error;
+    error=rd_mntentry_add(slot,fs->mp,fs->root,covered,fs);
+    if(error){
+        vnode_rele(covered);
+        return error;
+    }
+    vnode_rele(fs->anchor);
+    fs->anchor=covered;
+    fs->mp->mnt_vnodecovered=covered;
+    fs->attached=fs->private_attached=true;
+    return 0;
+}
+
+static int
 rd_fs_attach_private(struct rd_fscontext *fs,struct rd_mntview *view,
     struct nameidata *nd,vfs_context_t ctx)
 {
     vnode_t covered=nd->ni_vp;
     int error=prepare_coveredvp(covered,ctx,&nd->ni_cnd,rd_fs_types[fs->kind].native,0);
     if(error)return error;
-    error=vnode_ref(covered);
+    struct rd_mntentry *entry=NULL;
+    error=rd_fs_stage_attachment(fs,&entry,covered);
     if(!error){
         lck_mtx_lock(&view->lock);
-        error=rd_mntentry_add(&view->entries,fs->mp,fs->root,covered,fs);
-        if(!error){
-            vnode_rele(fs->anchor);
-            fs->anchor=covered;
-            fs->mp->mnt_vnodecovered=covered;
-            fs->attached=fs->private_attached=true;
-        }
+        entry->next=view->entries;
+        view->entries=entry;
         lck_mtx_unlock(&view->lock);
-        if(error)vnode_rele(covered);
     }
     vnode_lock_spin(covered);
     CLR(covered->v_flag,VMOUNT);

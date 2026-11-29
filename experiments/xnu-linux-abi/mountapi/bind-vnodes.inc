@@ -1,6 +1,6 @@
-/* Vnodes for a Linux-domain clone of an owned tmpfs root. The native
+/* Vnodes for a Linux-domain bind mount. The native
  * bindfs cache keeps each attachment's vnode identity separate while the
- * backing tmpfs supplies file data, attributes, and directory entries. */
+ * backing filesystem supplies file data, attributes, and directory entries. */
 #include <security/mac_framework.h>
 #include <sys/file.h>
 

@@ -7,6 +7,7 @@ void rd_linux_mount_error(struct proc *,uint64_t,int64_t);
 int rd_linux_getdents(struct proc *,int,user_addr_t,size_t,user_ssize_t *);
 int rd_linux_mount_authorize(struct proc *);
 int rd_linux_bind_private(proc_t,user_addr_t);
+int rd_linux_bind_tree(proc_t,user_addr_t,user_addr_t);
 int rd_linux_bind_mount(proc_t,user_addr_t,user_addr_t);
 bool rd_linux_has_mount_view(proc_t);
 int rd_linux_mntview_tmpfs(proc_t,user_addr_t,user_addr_t,uint64_t);
@@ -113,6 +114,9 @@ static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *s
     }
     if(flags&32){e=rd_linux_remount(p,a1,get_saved_state_reg(state,4),flags);return e?-rd_linux_errno(e):0;}
     if(flags&4096){
+        if(flags==(4096|recursive)&&rd_linux_has_mount_view(p)){
+            e=rd_linux_bind_tree(p,a0,a1);return e?-rd_linux_errno(e):0;
+        }
         if(flags!=4096)return -95;
         e=rd_linux_bind_mount(p,a0,a1);return e?-rd_linux_errno(e):0;
     }

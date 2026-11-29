@@ -93,6 +93,7 @@ static int rd_mount_escape(const char *source,char *out,size_t capacity)
 static dev_t rd_bind_device(mount_t);
 static int rd_bind_source_path(mount_t,char *,int,vfs_context_t);
 static mount_t rd_bind_backing_mount(mount_t);
+static mount_t rd_bind_storage_mount(mount_t);
 static int rd_mount_report_one(mount_t mp,void *argument)
 {
     struct rd_mount_report *r=argument;proc_t p=vfs_context_proc(r->ctx);
@@ -118,7 +119,7 @@ static int rd_mount_report_one(mount_t mp,void *argument)
         flags&MNT_STRICTATIME?",strictatime":"");
     const char *type=mp->mnt_vfsstat.f_fstypename;
     bool bind=!strcmp(type,"rdbindfs");
-    if(bind)type="tmpfs";
+    if(bind)type=rd_bind_storage_mount(mp)->mnt_vfsstat.f_fstypename;
     const char *source_root="/";
     if(bind&&r->info){
         error=rd_bind_source_path(mp,r->path,MAXPATHLEN,r->ctx);
@@ -130,7 +131,7 @@ static int rd_mount_report_one(mount_t mp,void *argument)
     uint64_t id=vfs_mount_id(mp)+1,parent=id;
     if(mp->mnt_vnodecovered)parent=vfs_mount_id(vnode_mount(mp->mnt_vnodecovered))+1;
     dev_t device=bind?rd_bind_device(mp):mp->mnt_vfsstat.f_fsid.val[0];
-    bool super_readonly=vfs_isrdonly(bind?rd_bind_backing_mount(mp):mp);
+    bool super_readonly=vfs_isrdonly(bind?rd_bind_storage_mount(mp):mp);
     int bytes;
     if(r->info)bytes=snprintf(r->line,MAXPATHLEN*8+512,"%llu %llu %u:%u %s %s %s - %s %s %s\n",
         id,parent,(unsigned)major(device),(unsigned)minor(device),source_root,r->escaped,options,type,type,super_readonly?"ro":"rw");

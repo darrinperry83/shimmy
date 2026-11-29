@@ -177,19 +177,35 @@ rd_mntview_detach(proc_t p,mount_t mp)
     if(!view)return EINVAL;
     struct rd_mntentry *removed=NULL;
     lck_mtx_lock(&view->lock);
-    for(struct rd_mntentry *entry=view->entries;entry;entry=entry->next)
-        if(entry->mount!=mp&&vnode_mount(entry->covered)==mp){
-            lck_mtx_unlock(&view->lock);
-            rd_linux_mntns_release(&view->base);
-            return ENOTSUP;
-        }
     for(struct rd_mntentry **slot=&view->entries;*slot;slot=&(*slot)->next){
         if((*slot)->mount==mp){removed=*slot;*slot=removed->next;break;}
+    }
+    if(removed){
+        removed->next=NULL;
+        struct rd_mntentry **tail=&removed->next;
+        /* Walk the disappearing branch while the original view stays locked. */
+        for(struct rd_mntentry *parent=removed;parent;parent=parent->next){
+            for(struct rd_mntentry **slot=&view->entries;*slot;){
+                struct rd_mntentry *entry=*slot;
+                if(vnode_mount(entry->covered)!=parent->mount){
+                    slot=&entry->next;
+                    continue;
+                }
+                *slot=entry->next;
+                entry->next=NULL;
+                *tail=entry;
+                tail=&entry->next;
+            }
+        }
     }
     lck_mtx_unlock(&view->lock);
     rd_linux_mntns_release(&view->base);
     if(!removed)return EINVAL;
-    rd_mntentry_release(removed);
+    while(removed){
+        struct rd_mntentry *entry=removed;
+        removed=entry->next;
+        rd_mntentry_release(entry);
+    }
     return 0;
 }
 

@@ -109,6 +109,29 @@ static int mount_view_child(int ready,int resume,int observe)
     CHECK(mountinfo_has("/tmp/view-private")==1);
     int fd=open("/tmp/view-private/secret",O_CREAT|O_RDWR,0600);
     CHECK(fd>=0&&write(fd,"private",7)==7);
+    CHECK(mkdir("/tmp/view-private/kid",0700)==0);
+    CHECK(mount("tmpfs","/tmp/view-private/kid","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
+    int covered=open("/tmp/view-private/kid/covered",O_CREAT|O_WRONLY,0600);
+    CHECK(covered>=0&&close(covered)==0);
+    CHECK(mount("tmpfs","/tmp/view-private/kid","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
+    int nested=open("/tmp/view-private/kid/nested",O_CREAT|O_WRONLY,0600);
+    CHECK(nested>=0&&write(nested,"nested",6)==6&&close(nested)==0);
+    CHECK(mount("/","/tmp/view-tree",NULL,MS_BIND|MS_REC,NULL)==0);
+    CHECK(access("/tmp/view-tree/etc/os-release",R_OK)==0);
+    CHECK(mountinfo_has("/tmp/view-tree/tmp")==1);
+    CHECK(mountinfo_has("/tmp/view-tree/tmp/view-private/kid")==2);
+    CHECK(mountinfo_has("/tmp/view-tree/tmp/view-tree")==0);
+    errno=0;CHECK(access("/tmp/view-tree/tmp/view-private/kid/covered",F_OK)==-1&&errno==ENOENT);
+    nested=open("/tmp/view-tree/tmp/view-private/kid/nested",O_RDONLY);
+    CHECK(nested>=0);
+    CHECK(umount2("/tmp/view-tree",MNT_DETACH)==0);
+    CHECK(mountinfo_has("/tmp/view-tree/tmp/view-private/kid")==0);
+    char nested_data[7]={};
+    CHECK(read(nested,nested_data,6)==6&&strcmp(nested_data,"nested")==0&&close(nested)==0);
+    CHECK(access("/tmp/view-private/kid/nested",F_OK)==0);
+    CHECK(umount2("/tmp/view-private/kid",MNT_DETACH)==0);
+    CHECK(access("/tmp/view-private/kid/covered",F_OK)==0);
+    CHECK(umount2("/tmp/view-private/kid",MNT_DETACH)==0);
     CHECK(mount("/tmp/view-private","/tmp/view-alias",NULL,MS_BIND,NULL)==0);
     CHECK(mount(NULL,"/tmp",NULL,MS_REC|MS_SLAVE,NULL)==0);
     CHECK(access("/tmp/view-alias/secret",F_OK)==0);
@@ -141,6 +164,7 @@ static int mount_view(int observe)
 {
     CHECK(mkdir("/tmp/view-private",0700)==0);
     CHECK(mkdir("/tmp/view-later",0700)==0&&mkdir("/tmp/view-alias",0700)==0);
+    CHECK(mkdir("/tmp/view-tree",0700)==0);
     int fd=open("/tmp/view-private/under",O_CREAT|O_WRONLY,0600);CHECK(fd>=0&&close(fd)==0);
     int ready[2],resume[2];
     CHECK(pipe(ready)==0&&pipe(resume)==0);

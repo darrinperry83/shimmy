@@ -28,10 +28,26 @@ rd_bind_mount(mount_t mp, vnode_t source, user_addr_t data, vfs_context_t ctx)
     if (!source || data)
         return EINVAL;
     mount_t lower = vnode_mount(source);
-    if (rd_mount_owner(lower) != rd_linux_domain_id(p))
-        return EPERM;
-    if (vnode_vtype(source) != VDIR || strcmp(lower->mnt_vfsstat.f_fstypename, "tmpfs"))
+    if (vnode_vtype(source) != VDIR)
         return ENOTSUP;
+
+    const char *lower_type = lower->mnt_vfsstat.f_fstypename;
+    bool owned = rd_mount_owner(lower) == rd_linux_domain_id(p);
+    if (rd_linux_has_mount_view(p)) {
+        if (!owned) {
+            proc_dirs_lock_shared(p);
+            vnode_t root = p->p_fd.fd_rdir;
+            bool root_volume = root && vnode_isvroot(root) && vnode_mount(root) == lower;
+            proc_dirs_unlock_shared(p);
+            if (!root_volume || strcmp(lower_type, "apfs"))
+                return EPERM;
+        }
+    } else {
+        if (!owned)
+            return EPERM;
+        if (strcmp(lower_type, "tmpfs"))
+            return ENOTSUP;
+    }
 
     vnode_t root;
     error = bind_nodeget(mp, source, NULLVP, &root, NULL, 1);
@@ -94,6 +110,8 @@ static int
 rd_bind_source_path(mount_t mp, char *path, int capacity, vfs_context_t ctx)
 {
     vnode_t lower=BINDVPTOLOWERVP((vnode_t)vfs_fsprivate(mp));
+    while(!strcmp(vnode_mount(lower)->mnt_vfsstat.f_fstypename,"rdbindfs"))
+        lower=BINDVPTOLOWERVP(lower);
     int error=vnode_getwithref(lower);
     if(!error){
         error=build_path(lower,path,capacity,&capacity,
@@ -103,10 +121,19 @@ rd_bind_source_path(mount_t mp, char *path, int capacity, vfs_context_t ctx)
     return error;
 }
 
+static mount_t
+rd_bind_storage_mount(mount_t mp)
+{
+    do {
+        mp = rd_bind_backing_mount(mp);
+    } while (!strcmp(mp->mnt_vfsstat.f_fstypename, "rdbindfs"));
+    return mp;
+}
+
 static dev_t
 rd_bind_device(mount_t mp)
 {
-    return rd_bind_backing_mount(mp)->mnt_vfsstat.f_fsid.val[0];
+    return rd_bind_storage_mount(mp)->mnt_vfsstat.f_fsid.val[0];
 }
 
 void
@@ -121,8 +148,10 @@ static void
 rd_bind_statfs_identity(mount_t mp, struct statfs64 *stats)
 {
     if (!strcmp(stats->f_fstypename, "rdbindfs")) {
-        stats->f_fsid = rd_bind_backing_mount(mp)->mnt_vfsstat.f_fsid;
-        strlcpy(stats->f_fstypename, "tmpfs", sizeof(stats->f_fstypename));
+        mount_t storage = rd_bind_storage_mount(mp);
+        stats->f_fsid = storage->mnt_vfsstat.f_fsid;
+        strlcpy(stats->f_fstypename, storage->mnt_vfsstat.f_fstypename,
+            sizeof(stats->f_fstypename));
     }
 }
 

@@ -67,7 +67,8 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
             f'        rd_bind_statfs_identity(mp, {stats});\n    '+original)
     edits[path] = before, (text+'\n'+(HERE/'mountapi/bind.inc').read_text()+'\n'+
                           (HERE/'mountapi/namespace.inc').read_text()+'\n'+
-                          (HERE/'mountapi/native.inc').read_text()).encode()
+                          (HERE/'mountapi/native.inc').read_text()+'\n'+
+                          (HERE/'mountapi/tree.inc').read_text()).encode()
     # Keep Apple's public bindfs registration at its stock configuration.
     # The Linux-only backend needs the vnode helpers on macOS as well.
     path, before, text = read('bsd/conf/files')

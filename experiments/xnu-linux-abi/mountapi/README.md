@@ -79,6 +79,13 @@ reports select the caller's or target process's view as appropriate. The
 fixture synchronizes with a native Darwin process to verify that the private
 attachment is invisible during its lifetime.
 
+`MS_BIND | MS_REC` builds a private clone of the source directory and its
+visible Linux mount attachments before publishing them together. A Linux view
+can bind its own APFS root volume and mounts it already owns. The aliases
+share the original filesystem data and preserve each mount's restrictions.
+Lazy unmount removes the whole cloned branch from the view while open files
+keep their native references.
+
 `MS_PRIVATE` and `MS_SLAVE` accept private view mountpoints and the view root,
 including `MS_REC`. The view has no peer groups or propagation master, so a
 slave conversion leaves the mounts private, as on Linux for that topology.
@@ -98,8 +105,9 @@ the same target. Deferred cleanup never disconnects the replacement. Guest
 mount/move/unmount commands share a topology mutex; ordinary I/O does not.
 Unpublished roots cannot escape through `..`, and getcwd reports ENOENT.
 
-Recursive detach and reattaching an already-published mount descriptor remain
-unsupported. The old covered vnode is retained as a metadata anchor until the
+Recursive detach of globally published mounts and reattaching a mount
+descriptor that has already been attached remain unsupported. The old covered
+vnode is retained as a metadata anchor until the
 detached filesystem is reclaimed, so it can keep the former parent filesystem
 busy longer than Linux does. Complete detached-tree/parent lifetime semantics
 remain unqualified. The leaf lifecycle supports systemd's credentials
