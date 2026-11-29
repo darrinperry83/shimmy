@@ -16,7 +16,11 @@ static int64_t rd_linux_mountapi_dispatch(proc_t p,arm_saved_state_t *s,uint64_t
     else if(nr==430)error=rd_linux_fsopen(p,a,(unsigned)b,&result);
     else if(nr==431)error=rd_linux_fsconfig(p,(int)a,(unsigned)b,c,d,(int)e);
     else if(nr==432)error=rd_linux_fsmount(p,(int)a,(unsigned)b,(unsigned)c,&result);
-    else if(nr==442)error=rd_linux_mount_setattr(p,(int)a,b,c,d,e);
+    else if(nr==442){
+        rd_linux_mount_command_begin();
+        error=rd_linux_mount_setattr(p,(int)a,b,c,d,e);
+        rd_linux_mount_command_end();
+    }
     else {rd_linux_mount_command_begin();error=rd_linux_move_mount(p,(int)a,b,(int)c,d,(unsigned)e);rd_linux_mount_command_end();}
     return error?-rd_linux_errno(error):result;
 }

@@ -97,6 +97,13 @@ own mountpoints, and name lookup, mountinfo, getcwd and proc fd paths follow
 the current view. Moves that replace the process root and attached
 descriptor-based moves remain pending.
 
+Private bind attachments support recursive read-only attributes through
+`mount_setattr` and individual read-only changes through bind remounts.
+The attribute belongs to the mount view and appears in mountinfo and statfs.
+The underlying filesystem and sibling views remain writable. The native
+remount path also supports a private tmpfs when its attachment owns the
+filesystem exclusively.
+
 `MS_PRIVATE` and `MS_SLAVE` accept private view mountpoints and the view root,
 including `MS_REC`. The view has no peer groups or propagation master, so a
 slave conversion leaves the mounts private, as on Linux for that topology.

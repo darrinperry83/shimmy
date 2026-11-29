@@ -5,6 +5,14 @@
 #include <sys/file.h>
 
 vop_t *rd_bind_vnode_ops;
+bool rd_linux_mntview_readonly(proc_t,mount_t);
+
+static bool
+rd_bind_readonly(vnode_t vnode,vfs_context_t ctx)
+{
+    mount_t mount=vnode_mount(vnode);
+    return vfs_isrdonly(mount)||rd_linux_mntview_readonly(vfs_context_proc(ctx),mount);
+}
 
 bool
 rd_bind_source_type(vnode_t source)
@@ -91,7 +99,7 @@ rd_bind_change_directory(vnode_t directory, vnode_t child,
         vnode_put(lower);
         return error;
     }
-    if (vfs_isrdonly(vnode_mount(directory)) || vfs_isrdonly(vnode_mount(lower)))
+    if (rd_bind_readonly(directory,ctx) || vfs_isrdonly(vnode_mount(lower)))
         error = EROFS;
     if (!error) {
         kauth_action_t action = entry ? KAUTH_VNODE_DELETE_CHILD :
@@ -178,7 +186,7 @@ rd_bind_open(struct vnop_open_args *args)
         return error;
     if (vnode_vtype(lower) == VCHR && (vnode_mount(args->a_vp)->mnt_flag & MNT_NODEV))
         error = EACCES;
-    else if ((args->a_mode & FWRITE) && (vfs_isrdonly(vnode_mount(args->a_vp)) ||
+    else if (vnode_vtype(lower) != VCHR && (args->a_mode & FWRITE) && (rd_bind_readonly(args->a_vp,args->a_context) ||
         vfs_isrdonly(vnode_mount(lower))))
         error = EROFS;
 #if CONFIG_MACF
@@ -206,7 +214,7 @@ rd_bind_setattr(struct vnop_setattr_args *args)
     int error = vnode_getwithref(lower);
     if (error)
         return error;
-    if (vfs_isrdonly(vnode_mount(args->a_vp)) || vfs_isrdonly(vnode_mount(lower))) {
+    if (rd_bind_readonly(args->a_vp,ctx) || vfs_isrdonly(vnode_mount(lower))) {
         vnode_put(lower);
         return EROFS;
     }
@@ -307,7 +315,8 @@ rd_bind_write(struct vnop_write_args *args)
     int error = vnode_getwithref(lower);
     if (error)
         return error;
-    if (vfs_isrdonly(vnode_mount(args->a_vp)) || vfs_isrdonly(vnode_mount(lower)))
+    if (vnode_vtype(lower) != VCHR &&
+        (rd_bind_readonly(args->a_vp,args->a_context) || vfs_isrdonly(vnode_mount(lower))))
         error = EROFS;
 #if CONFIG_MACF
     if (!error)

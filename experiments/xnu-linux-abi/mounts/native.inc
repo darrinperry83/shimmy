@@ -199,10 +199,10 @@ int rd_linux_unmount_tmpfs(proc_t p,user_addr_t path,uint64_t flags)
     if(flags&2){error=rd_linux_detach_leaf(p,mp);vnode_put(vp);return error;}
     mount_ref(mp,0);vnode_put(vp);return safedounmount(mp,0,ctx);
 }
+static int rd_mntview_remount(proc_t,vnode_t,uint64_t);
 int rd_linux_remount(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags)
 {
     int error=rd_linux_mount_authorize(p);if(error)return error;
-    if(rd_linux_has_mount_view(p))return ENOTSUP;
     if(!(flags&32)||(flags&~(32ULL|1|2|4|8|1024|4096|0x1000000)))return ENOTSUP;
     if((flags&1024)&&(flags&0x1000000))return EINVAL;
     char options[256]={};size_t length=0;
@@ -212,7 +212,8 @@ int rd_linux_remount(proc_t p,user_addr_t path,user_addr_t data,uint64_t flags)
     NDINIT(&nd,LOOKUP,OP_MOUNT,FOLLOW|WANTPARENT|AUDITVNPATH1,UIO_USERSPACE64,path,ctx);
     error=namei(&nd);if(error)return error;
     mount_t mp=vnode_mount(nd.ni_vp);
-    if(!vnode_isvroot(nd.ni_vp))error=EINVAL;
+    if(rd_linux_has_mount_view(p))error=rd_mntview_remount(p,nd.ni_vp,flags);
+    else if(!vnode_isvroot(nd.ni_vp))error=EINVAL;
     else if(rd_mount_owner(mp)!=rd_linux_domain_id(p))error=EPERM;
     else if(((flags&4096)!=0)!=(!strcmp(mp->mnt_vfsstat.f_fstypename,"rdbindfs")))error=EINVAL;
     else{

@@ -80,6 +80,8 @@ struct rd_mount_report {vfs_context_t ctx;proc_t target;uint64_t domain;uio_t ui
 int rd_build_path_in_mount_view(vnode_t,char *,int,int *,vfs_context_t,const void *,vnode_t);
 int rd_linux_mount_build_path(proc_t,vnode_t,char *,int,int *,vfs_context_t,vnode_t);
 vnode_t rd_mntview_path_parent(const void *,mount_t);
+bool rd_mntview_path_readonly(const void *,mount_t);
+bool rd_linux_mntview_readonly(proc_t,mount_t);
 static int rd_mntview_report(struct rd_mntns *,struct rd_mount_report *);
 static int rd_mount_escape(const char *source,char *out,size_t capacity)
 {
@@ -116,6 +118,7 @@ static int rd_mount_report_one(mount_t mp,void *argument)
     error=rd_mount_escape(r->path,r->escaped,MAXPATHLEN*4);
     if(error){r->error=error;goto done;}
     uint32_t flags=mp->mnt_flag;char options[96];
+    if(rd_mntview_path_readonly(r->entries,mp))flags|=MNT_RDONLY;
     snprintf(options,sizeof(options),"%s%s%s%s%s%s",flags&MNT_RDONLY?"ro":"rw",
         flags&MNT_NOSUID?",nosuid":"",flags&MNT_NODEV?",nodev":"",
         flags&MNT_NOEXEC?",noexec":"",flags&MNT_NOATIME?",noatime":"",

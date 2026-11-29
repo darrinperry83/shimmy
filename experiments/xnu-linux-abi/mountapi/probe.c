@@ -168,6 +168,51 @@ static int moved_mount_tree(void)
     CHECK(umount2(from,MNT_DETACH)==0);
     return 0;
 }
+static int readonly_mount_tree(void)
+{
+    const char *source="/tmp/attr-source",*alias="/tmp/attr-alias";
+    CHECK(mkdir(source,0700)==0&&mkdir(alias,0700)==0);
+    CHECK(mkdir("/tmp/attr-source/kid",0700)==0);
+    CHECK(mount("tmpfs","/tmp/attr-source/kid","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
+    int file=open("/tmp/attr-source/kid/data",O_CREAT|O_WRONLY,0600);
+    CHECK(file>=0&&write(file,"data",4)==4&&close(file)==0);
+    CHECK(mount(source,alias,NULL,MS_BIND|MS_REC,NULL)==0);
+    pid_t child=fork();CHECK(child>=0);
+    if(!child){
+        CHECK(unshare(CLONE_NEWNS)==0);
+        const char *path="/tmp/attr-alias/kid/data";
+        struct mount_attr ro={.attr_set=MOUNT_ATTR_RDONLY};
+        file=open(path,O_WRONLY);
+        CHECK(file>=0);
+        errno=0;CHECK(syscall(SYS_mount_setattr,AT_FDCWD,alias,AT_RECURSIVE,&ro,sizeof(ro))==-1&&errno==EBUSY);
+        CHECK(close(file)==0);
+        CHECK(syscall(SYS_mount_setattr,AT_FDCWD,alias,AT_SYMLINK_NOFOLLOW|AT_RECURSIVE,&ro,sizeof(ro))==0);
+        struct statfs state;
+        CHECK(statfs(alias,&state)==0&&(state.f_flags&ST_RDONLY));
+        CHECK(statfs(path,&state)==0&&(state.f_flags&ST_RDONLY));
+        errno=0;CHECK(open(path,O_WRONLY)==-1&&errno==EROFS);
+        errno=0;CHECK(unlink(path)==-1&&errno==EROFS);
+        errno=0;CHECK(mkdir("/tmp/attr-alias/kid/forbidden",0700)==-1&&errno==EROFS);
+        file=open("/tmp/attr-source/kid/data",O_WRONLY);
+        CHECK(file>=0&&close(file)==0);
+        CHECK(mount(NULL,"/tmp/attr-alias/kid",NULL,MS_REMOUNT|MS_BIND|MS_NOSUID|MS_NODEV,NULL)==0);
+        file=open(path,O_WRONLY);
+        CHECK(file>=0&&close(file)==0);
+        CHECK(statfs(alias,&state)==0&&(state.f_flags&ST_RDONLY));
+        CHECK(mkdir("/tmp/attr-local",0700)==0);
+        CHECK(mount("tmpfs","/tmp/attr-local","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
+        CHECK(mount(NULL,"/tmp/attr-local",NULL,MS_REMOUNT|MS_BIND|MS_NOSUID|MS_NODEV|MS_RDONLY,NULL)==0);
+        errno=0;CHECK(mkdir("/tmp/attr-local/forbidden",0700)==-1&&errno==EROFS);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(child,&status,0)==child&&status==0);
+    CHECK(mkdir("/tmp/attr-alias/writable",0700)==0);
+    file=open("/tmp/attr-alias/kid/data",O_WRONLY);
+    CHECK(file>=0&&close(file)==0);
+    CHECK(umount2(alias,MNT_DETACH)==0&&umount2("/tmp/attr-source/kid",MNT_DETACH)==0);
+    return 0;
+}
 static int mount_view_child(int ready,int resume,int observe)
 {
     CHECK(unshare(CLONE_NEWNS)==0);
@@ -182,6 +227,7 @@ static int mount_view_child(int ready,int resume,int observe)
     CHECK(mountinfo_has("/tmp/view-private")==1);
     CHECK(file_binds()==0);
     CHECK(moved_mount_tree()==0);
+    CHECK(readonly_mount_tree()==0);
     int fd=open("/tmp/view-private/secret",O_CREAT|O_RDWR,0600);
     CHECK(fd>=0&&write(fd,"private",7)==7);
     CHECK(mkdir("/tmp/view-private/kid",0700)==0);

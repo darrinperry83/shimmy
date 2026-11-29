@@ -57,14 +57,17 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
         body = replace_once(body, old, new)
     text = text[:start]+body+text[end:]
     text = replace_once(text, '#include "rdxnu_linux_statfs.h"',
-        '#include "rdxnu_linux_statfs.h"\nstatic void rd_bind_statfs_identity(mount_t, struct statfs64 *);')
+        '#include "rdxnu_linux_statfs.h"\nbool rd_linux_mntview_readonly(proc_t,mount_t);'
+        '\nstatic void rd_bind_statfs_identity(mount_t, struct statfs64 *);')
     for stats in ('sfsp', '&sfs'):
         original = (f'error = (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)'
                     f'?rd_linux_statfs_copyout({stats},uap->buf):copyout(')
         # Each statfs entry point holds an iocount on a vnode of this mount.
         text = replace_once(text, original,
-            f'if (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX)\n'
-            f'        rd_bind_statfs_identity(mp, {stats});\n    '+original)
+            f'if (os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX) {{\n'
+            f'        rd_bind_statfs_identity(mp, {stats});\n'
+            f'        if(rd_linux_mntview_readonly(p,mp)) ({stats})->f_flags|=MNT_RDONLY;\n'
+            f'    }}\n    '+original)
     edits[path] = before, (text+'\n'+(HERE/'mountapi/bind.inc').read_text()+'\n'+
                           (HERE/'mountapi/namespace.inc').read_text()+'\n'+
                           (HERE/'mountapi/native.inc').read_text()+'\n'+
@@ -243,5 +246,11 @@ bool rd_linux_has_mount_view(proc_t);
                 if(rd_mount_view||(rd_dotdot&&(rd_private||dp->v_mount!=rd_start_mp)))break;''')
     text=replace_once(text,'\t\tif ((locked || can_check_v_mountedhere(vp)) &&',
         '\t\tif(rd_mount_view)break;\n\t\tif ((locked || can_check_v_mountedhere(vp)) &&')
+    edits[path] = before, text.encode()
+    path, before, text = read('bsd/vfs/vfs_subr.c')
+    text = replace_once(text, 'int\nvnode_authorize(vnode_t vp,',
+        'bool rd_linux_mntview_readonly(proc_t,mount_t);\n\nint\nvnode_authorize(vnode_t vp,')
+    text = replace_once(text, '(vp->v_mount->mnt_flag & MNT_RDONLY) &&\n\t    ((vp->v_type == VREG)',
+        '((vp->v_mount->mnt_flag & MNT_RDONLY) || rd_linux_mntview_readonly(vfs_context_proc(ctx),vp->v_mount)) &&\n\t    ((vp->v_type == VREG)')
     edits[path] = before, text.encode()
     return edits
