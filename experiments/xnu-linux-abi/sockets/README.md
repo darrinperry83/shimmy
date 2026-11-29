@@ -234,6 +234,12 @@ route attributes in both multicast notifications and dumps. After `install`,
 replacing the on-link route preserves the learned neighbor. `down` checks route
 removal and rejection of route creation on the down link.
 
+The IPv4 renewal socket uses native XNU IP ToS and queue classes, with Linux
+`SO_PRIORITY` readback. `IP_FREEBIND` permits binding before the IPv4 address
+exists while retaining the native outbound source-address checks.
+`sockets/dhcp_socket_probe.py` verifies the options and per-socket bind
+permission in the disposable guest.
+
 `sockets/link_admin_probe.py` checks netlink acknowledgements, link
 notifications, denial of access to the second interface, and denial after
 the process drops the capability. Run it with two disposable interfaces

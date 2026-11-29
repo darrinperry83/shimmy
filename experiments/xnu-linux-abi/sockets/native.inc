@@ -31,6 +31,7 @@ struct rd_sock {
  struct rd_udp_error *error_first,*error_last;
  unsigned error_count;
  uint32_t unicast_if; /* protected by the native socket lock */
+ int32_t priority; /* Linux SO_PRIORITY value, protected by the native socket lock */
  struct rd_sock_identity own,peer;
 };
 enum {
@@ -448,6 +449,9 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
   int family=SOCK_DOM(so);
   int inet_option=rd_inet_native_option(family,a[1],a[2]);
   if(inet_option)error=rd_inet_option(p,so,nr==208,inet_option,a);
+  else if(((family==AF_INET||family==AF_INET6)&&a[1]==RD_SOL_SOCKET&&a[2]==RD_SO_PRIORITY)||
+      (family==AF_INET&&a[1]==IPPROTO_IP&&a[2]==RD_IP_FREEBIND&&so->so_type!=SOCK_RAW))
+   error=rd_inet_priority_or_freebind(s,so,nr==208,a);
   else if(((family==AF_INET||family==AF_INET6)&&a[1]==RD_SOL_SOCKET&&
       (a[2]==RD_SO_BINDTODEVICE||a[2]==RD_SO_BINDTOIFINDEX))||
       (family==AF_INET&&a[1]==IPPROTO_IP&&a[2]==RD_IP_UNICAST_IF)||

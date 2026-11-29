@@ -421,8 +421,29 @@ get_and_clear_promisc(''')
  edits[p]=(before,s.encode())
  p,before,s=read('bsd/netinet/in_pcb.h')
  anchor='#define INP2_CONNECTION_IDLE            0x00800000 /* Connection is idle */'
- edits[p]=(before,replace_once(s,anchor,anchor+'\n#define INP2_RDXNU_BIND_IF              0x01000000 /* Linux ingress interface binding */').encode())
+ edits[p]=(before,replace_once(s,anchor,anchor+'''
+#define INP2_RDXNU_BIND_IF              0x01000000 /* Linux ingress interface binding */
+#define INP2_RDXNU_FREEBIND             0x02000000 /* Linux IPv4 bind before address assignment */''').encode())
  p,before,s=read('bsd/netinet/in_pcb.c')
+ start=s.index('\nin_pcbbind(struct inpcb *inp,')
+ end=s.index('\n}',start)+2
+ binding=s[start:end]
+ binding=replace_once(binding,'''\tASSERT((inp->inp_flags2 & INP2_BIND_IN_PROGRESS) != 0);
+
+\tif (TAILQ_EMPTY(&in_ifaddrhead))''','''\tASSERT((inp->inp_flags2 & INP2_BIND_IN_PROGRESS) != 0);
+    /* Snapshot the Linux option before the native bind drops the socket lock. */
+    bool freebind=(inp->inp_flags2 & INP2_RDXNU_FREEBIND)!=0;
+
+\tif (!freebind && TAILQ_EMPTY(&in_ifaddrhead))''')
+ binding=replace_once(binding,'''\t\t\tifa = ifa_ifwithaddr(SA(&sin));
+\t\t\tif (ifa == NULL) {''','''\t\t\tifa = ifa_ifwithaddr(SA(&sin));
+\t\t\tif (ifa == NULL && !freebind) {''')
+ binding=replace_once(binding,'''\t\t\t} else {
+\t\t\t\t/*
+\t\t\t\t * Opportunistically determine the outbound''','''\t\t\t} else if (ifa != NULL) {
+\t\t\t\t/*
+\t\t\t\t * Opportunistically determine the outbound''')
+ s=s[:start]+binding+s[end:]
  anchor='_inp_restricted_recv(struct inpcb *inp, struct ifnet *ifp)\n{\n\tVERIFY(inp != NULL);'
  edits[p]=(before,replace_once(s,anchor,anchor+"""\n
     if (ifp && (inp->inp_flags2 & INP2_RDXNU_BIND_IF) && inp->inp_boundifp != ifp) {

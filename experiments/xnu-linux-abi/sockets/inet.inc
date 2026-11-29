@@ -66,7 +66,8 @@ rd_sock_encode_inet_address(const struct sockaddr *sa, unsigned char *bytes, uin
 
 enum {
     RD_SOL_SOCKET=1,
-    RD_IP_TTL=2, RD_IP_PKTINFO=8, RD_IP_RECVTTL=12,
+    RD_SO_PRIORITY=12,
+    RD_IP_TOS=1, RD_IP_TTL=2, RD_IP_PKTINFO=8, RD_IP_RECVTTL=12, RD_IP_FREEBIND=15,
     RD_IP_UNICAST_IF=50, RD_IPV6_UNICAST_IF=76,
     RD_IPV6_UNICAST_HOPS=16, RD_IPV6_RECVPKTINFO=49, RD_IPV6_RECVHOPLIMIT=51,
     RD_IPV6_PKTINFO=50, RD_IPV6_HOPLIMIT=52,
@@ -79,6 +80,7 @@ rd_inet_native_option(int family, uint64_t level, uint64_t name)
     if (family!=AF_INET && family!=AF_INET6) return 0;
     if (level==IPPROTO_IP && family==AF_INET) {
         switch (name) {
+        case RD_IP_TOS: return IP_TOS;
         case RD_IP_TTL: return IP_TTL;
         case RD_IP_PKTINFO: return IP_PKTINFO;
         case RD_IP_RECVTTL: return IP_RECVTTL;
@@ -124,6 +126,74 @@ rd_inet_option(proc_t p, struct socket *so, bool set, int name, const uint64_t a
     if (!error) error=set?sosetoptlock(so,&option,1):sogetoptlock(so,&option,1);
     length=(uint32_t)option.sopt_valsize;
     return error||set?error:copyout(&length,args[4],sizeof(length));
+}
+
+static int
+rd_inet_priority_or_freebind(struct rd_sock *owner, struct socket *so, bool set,
+    const uint64_t args[6])
+{
+    bool priority=args[1]==RD_SOL_SOCKET;
+    int32_t value=0;
+    uint32_t length=(uint32_t)args[4];
+    if (set) {
+        if (!length || (priority && length<sizeof(value))) return EINVAL;
+        if (length>=sizeof(value)) {
+            if (copyin(args[3],&value,sizeof(value))) return EFAULT;
+        } else {
+            uint8_t enabled;
+            if (copyin(args[3],&enabled,sizeof(enabled))) return EFAULT;
+            value=enabled;
+        }
+        if (priority && (uint32_t)value>6) {
+            kauth_cred_t cred=kauth_cred_get();
+            if (!rd_linux_cap_authorize(cred,RDXNU_CAP_NET_RAW) &&
+                !rd_linux_cap_authorize(cred,RDXNU_CAP_NET_ADMIN)) return EPERM;
+        }
+    } else if (copyin(args[4],&length,sizeof(length))) {
+        return EFAULT;
+    }
+
+    /* Use native queue classes for the 802.1D priorities. Larger Linux
+     * classifier values still round-trip without inventing a Darwin class. */
+    static const int classes[]={SO_TC_BE,SO_TC_BK,SO_TC_BK,SO_TC_BE,
+        SO_TC_VI,SO_TC_VI,SO_TC_VO,SO_TC_CTL};
+    int native_value=value;
+    if (priority) {
+        native_value=(uint32_t)value<sizeof(classes)/sizeof(classes[0])?
+            classes[value]:SO_TC_BE;
+    }
+    struct sockopt option={
+        .sopt_dir=set?SOPT_SET:SOPT_GET,.sopt_level=priority?SOL_SOCKET:IPPROTO_IP,
+        .sopt_name=priority?SO_TRAFFIC_CLASS:RD_IP_FREEBIND,
+        .sopt_val=CAST_USER_ADDR_T(&native_value),.sopt_valsize=sizeof(native_value),
+        .sopt_p=kernproc,
+    };
+    int error=rd_inet_check_option(so,&option);
+    if (error) return error;
+    socket_lock(so,1);
+    if (priority) {
+        if (set) {
+            error=sosetoptlock(so,&option,0);
+            if (!error) owner->priority=value;
+        } else {
+            value=owner->priority;
+        }
+    } else {
+        struct inpcb *pcb=sotoinpcb(so);
+        if (!pcb) {
+            error=EINVAL;
+        } else if (set) {
+            if (value) pcb->inp_flags2|=INP2_RDXNU_FREEBIND;
+            else pcb->inp_flags2&=~INP2_RDXNU_FREEBIND;
+        } else {
+            value=(pcb->inp_flags2&INP2_RDXNU_FREEBIND)!=0;
+        }
+    }
+    socket_unlock(so,1);
+    if (error || set) return error;
+    length=MIN(length,(uint32_t)sizeof(value));
+    if (length && copyout(&value,args[3],length)) return EFAULT;
+    return copyout(&length,args[4],sizeof(length));
 }
 
 static int
