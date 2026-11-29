@@ -2,6 +2,10 @@
 #include <errno.h>
 #include <stdint.h>
 #include <signal.h>
+#include <pthread.h>
+#include <poll.h>
+#include <spawn.h>
+#include <stdatomic.h>
 #include <sys/resource.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -135,7 +139,139 @@ static int creation_rollback(void){
  if(result!=-EAGAIN||error||s.marker)return 47;
  puts("LINUX_VFORK_CREATION_ROLLBACK_PASS");return 0;
 }
+extern char **environ;
+struct concurrent_child {
+ _Atomic unsigned *ready;
+ void *stack;
+ int error;
+};
+struct orphan_child {
+ void *stack;
+ int go,report;
+ volatile unsigned marker;
+};
+static void orphan_child(void *arg){
+ struct orphan_child *lane=arg;
+ char token='r';
+ lane->marker=MAGIC;
+ if(write(lane->report,&token,1)!=1||read(lane->go,&token,1)!=1||lane->marker!=MAGIC)
+  syscall(SYS_exit,58);
+ token='d';
+ if(write(lane->report,&token,1)!=1)syscall(SYS_exit,59);
+ syscall(SYS_exit,0);
+}
+static void *orphan_spawn(void *arg){
+ struct orphan_child *lane=arg;
+ long pid=rd_clone_vfork(0x4111,(char *)lane->stack+SIZE,orphan_child,lane,0);
+ /* Both threads should remain in clone until they are terminated. */
+ if(pid<0)_exit(60);
+ return NULL;
+}
+static int read_token(int fd,char expected){
+ struct pollfd poll_fd={.fd=fd,.events=POLLIN};
+ char token;
+ return poll(&poll_fd,1,3000)==1&&read(fd,&token,1)==1&&token==expected;
+}
+static int owner_death(void){
+ int report[2],go[2][2];
+ if(pipe(report)||pipe(go[0])||pipe(go[1]))return 61;
+ pid_t owner=fork();
+ if(owner<0)return 62;
+ if(owner==0){
+  close(report[0]);
+  struct orphan_child lanes[2]={{.go=go[0][0],.report=report[1]},{.go=go[1][0],.report=report[1]}};
+  for(unsigned i=0;i<2;i++){
+   close(go[i][1]);
+   lanes[i].stack=mmap(NULL,SIZE,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+   if(lanes[i].stack==MAP_FAILED)_exit(63);
+  }
+  pthread_t thread;
+  if(pthread_create(&thread,NULL,orphan_spawn,&lanes[0]))_exit(64);
+  orphan_spawn(&lanes[1]);
+  _exit(65);
+ }
+ close(report[1]);close(go[0][0]);close(go[1][0]);
+ int ready=read_token(report[0],'r')&&read_token(report[0],'r');
+ int sent=kill(owner,SIGKILL);
+ int status=0;pid_t exited;
+ uint64_t deadline=now()+2000000000ULL;
+ while((exited=waitpid(owner,&status,WNOHANG))==0&&now()<deadline)
+  usleep(1000);
+ int done[2]={0,0};
+ if(ready){
+  char token='g';
+  for(unsigned i=0;i<2;i++)
+   done[i]=write(go[i][1],&token,1)==1&&read_token(report[0],'d');
+ }
+ close(go[0][1]);close(go[1][1]);close(report[0]);
+ if(!exited)waitpid(owner,&status,0);
+ printf("VFORK_OWNER_DEATH ready=%d owners_reaped=%d borrowers_finished=%d,%d\n",
+  ready,exited==owner,done[0],done[1]);
+ if(!ready||sent||exited!=owner||!WIFSIGNALED(status)||WTERMSIG(status)!=SIGKILL||!done[0]||!done[1])return 66;
+ puts("LINUX_VFORK_OWNER_DEATH_PASS");return 0;
+}
+/* Both children must run while their own callers are parked in clone and
+ * while the other child still holds the very same map. */
+static void concurrent_child(void *arg){
+ struct concurrent_child *lane=arg;
+ atomic_fetch_add(lane->ready,1);
+ uint64_t deadline=now()+2000000000ULL;
+ while(atomic_load(lane->ready)!=2&&now()<deadline){}
+ syscall(SYS_exit,atomic_load(lane->ready)==2?37:49);
+}
+static int check_spawn(const char *program){
+ pid_t child_pid;
+ char *args[]={(char *)program,"spawn-child",NULL};
+ int error=posix_spawn(&child_pid,program,NULL,NULL,args,environ);
+ if(error)return error;
+ int status;
+ if(waitpid(child_pid,&status,0)!=child_pid)return errno;
+ if(!WIFEXITED(status)||WEXITSTATUS(status)!=41)return EIO;
+ error=posix_spawn(&child_pid,"/rdxnu-no-such-vfork-program",NULL,NULL,args,environ);
+ return error==ENOENT?0:EIO;
+}
+static void *concurrent_spawn(void *arg){
+ struct concurrent_child *lane=arg;
+ long pid=rd_clone_vfork(0x4111,(char *)lane->stack+SIZE,concurrent_child,lane,0);
+ int status=0;
+ if(pid<0)lane->error=(int)-pid;
+ else if(waitpid(pid,&status,0)!=pid||!WIFEXITED(status)||WEXITSTATUS(status)!=37)lane->error=EIO;
+ return NULL;
+}
+static void *spawn_sibling(void *arg){
+ int fd=*(int *)arg;
+ char token;
+ return read(fd,&token,1)==1&&token=='s'?NULL:arg;
+}
+static int concurrent(const char *program){
+ _Atomic unsigned ready=0;
+ struct concurrent_child lanes[2]={{.ready=&ready},{.ready=&ready}};
+ for(unsigned i=0;i<2;i++){
+  lanes[i].stack=mmap(NULL,SIZE,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+  if(lanes[i].stack==MAP_FAILED)return 50;
+ }
+ pthread_t thread;
+ if(pthread_create(&thread,NULL,concurrent_spawn,&lanes[0]))return 51;
+ concurrent_spawn(&lanes[1]);
+ if(pthread_join(thread,NULL))return 52;
+ printf("VFORK_CONCURRENT errors=%d,%d shared=%u\n",lanes[0].error,lanes[1].error,atomic_load(&ready));
+ for(unsigned i=0;i<2;i++)munmap(lanes[i].stack,SIZE);
+ if(lanes[0].error||lanes[1].error||atomic_load(&ready)!=2)return 53;
+ /* Keep a live sibling through both the exec success and the errno path. */
+ int hold[2];
+ if(pipe(hold))return 54;
+ if(pthread_create(&thread,NULL,spawn_sibling,&hold[0]))return 55;
+ int error=check_spawn(program);
+ char token='s';void *sibling_result;
+ if(write(hold[1],&token,1)!=1||pthread_join(thread,&sibling_result)||sibling_result)return 56;
+ close(hold[0]);close(hold[1]);
+ printf("VFORK_THREADED_POSIX_SPAWN error=%d\n",error);
+ if(error)return 57;
+ puts("LINUX_VFORK_MULTITHREADED_PASS");return 0;
+}
 int main(int argc,char **argv){
+ setvbuf(stdout,NULL,_IONBF,0);
+ if(argc==2&&!strcmp(argv[1],"spawn-child"))return 41;
  if(argc==3&&!strcmp(argv[1],"exec-child")){
   char token=0;if(read(atoi(argv[2]),&token,1)!=1||token!=42)return 26;
   return 42;
@@ -147,5 +283,7 @@ int main(int argc,char **argv){
   for(int mode=0;mode<4;mode++){int error=check(argv[0],mode);if(error)return error;}
  control=cow_control(MAGIC);if(control)return control;
  int rollback=creation_rollback();if(rollback)return rollback;
+ int threaded=concurrent(argv[0]);if(threaded)return threaded;
+ int death=owner_death();if(death)return death;
  puts("LINUX_VFORK_SHARED_VM_PASS");return 0;
 }

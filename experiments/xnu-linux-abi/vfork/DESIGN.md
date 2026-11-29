@@ -76,8 +76,8 @@ not a shared-VM pass.
 
 Accept only implemented clone flag combinations and require the replacement
 stack for the vfork path. glibc currently falls back from clone3 ENOSYS to legacy
-clone. Nested sharing, other CLONE_VM combinations, pidfds and Linux threads
-remain separate contracts; never report them working through this one probe.
+clone. Nested sharing, other CLONE_VM combinations and pidfds remain separate
+contracts. Thread creation has its own fixture in `threads/`.
 
 Before enabling the new path, add abnormal owner termination, repeated exec/exit,
 creation rollback, memory-ledger lifetime, parent/child signal state separation,
@@ -95,15 +95,20 @@ single-owner setup/assertions; ordinary Darwin and Linux COW forks keep the
 native map-copy path. Committed child exec and child termination detach and wake
 the parent. Final task destruction clears the weak borrower key before reuse.
 
-The gate accepts only legacy clone flags `0x4111`, an aligned nonzero replacement
-stack, no TLS replacement, and a single-threaded owner. Nested borrowing, other
-CLONE_VM combinations, clone3 and Linux threads remain unsupported. The parent
-wait holds no proc reference, so native exec can drain references normally.
+The gate accepts legacy clone flags `0x4111` and an aligned nonzero replacement
+stack. Each calling thread waits for its own child. Sibling threads can run
+and launch their own children using the same native map. When the owner halts,
+the map stays live until the last child or outstanding fork reservation
+releases it. A terminating caller can leave its wait while the child keeps
+the map reference. The wait holds no proc reference, so native exec can drain
+references normally.
 
 The fixture repeats all four child outcomes three times, checks separate signal
 masks/dispositions, and forces failed native fork creation with an unprivileged
 NPROC soft limit of zero. The native supervisor supplies a finite inherited hard
 limit so Darwin does not clamp an inherited root infinity during restoration.
-All native map-bookkeeping, domain and vfork-record counts must return to zero.
-Abnormal owner termination and physical-driver/MTE accounting are still pending;
-the gate must stay disabled by default until their contracts are qualified.
+It also checks two concurrent borrowers, libc posix_spawn success and failure
+with a live sibling thread, and two borrowers surviving termination of their
+owner. All native map-bookkeeping, domain and vfork-record counts must return
+to zero. The experimental gate remains off by default pending physical-driver
+and MTE accounting qualification.

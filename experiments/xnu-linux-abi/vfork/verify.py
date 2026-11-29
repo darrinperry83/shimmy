@@ -7,7 +7,7 @@ OUT=HERE.parent/'out/vfork'
 IMAGE='sha256:0151e70bd01e7e4c891e903edf1dacba81656f04c6150bfce78d5a570e4df443'
 def main():
  OUT.mkdir(exist_ok=True)
- command=['docker','run','--rm','--network','none','-v',str(HERE.parent)+':/work',IMAGE,'sh','-c','cc -O2 -Wall -Wextra -Werror /work/vfork/probe.c /work/vfork/clone.S -o /work/out/vfork/dynamic && /work/out/vfork/dynamic']
+ command=['docker','run','--rm','--network','none','-v',str(HERE.parent)+':/work',IMAGE,'sh','-c','cc -O2 -Wall -Wextra -Werror -pthread /work/vfork/probe.c /work/vfork/clone.S -o /work/out/vfork/dynamic && /work/out/vfork/dynamic']
  result=subprocess.run(command,capture_output=True,text=True,timeout=40)
  if result.returncode or 'LINUX_VFORK_SHARED_VM_PASS\n' not in result.stdout:raise RuntimeError(result.stdout+result.stderr)
  nonroot=subprocess.run(['docker','run','--rm','--network','none','--user','65534:65534','-v',str(HERE.parent)+':/work:ro',IMAGE,'/work/out/vfork/dynamic'],capture_output=True,text=True,timeout=40)
