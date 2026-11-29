@@ -130,12 +130,12 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
     edits[path] = before, (text+'\n'+(HERE/'mountapi/bind-vnodes.inc').read_text()).encode()
     path, before, text = read('bsd/vfs/vfs_vnops.c')
     text = replace_once(text, 'int\nvn_stat_noauth(',
-        'void rd_linux_bind_stat_device(vnode_t, dev_t *);\nint\nvn_stat_noauth(')
+        'void rd_linux_stat_device(vnode_t, dev_t *);\nint\nvn_stat_noauth(')
     text = replace_once(text, '\t\tsb64->st_dev = va.va_fsid;',
         '\t\tsb64->st_dev = va.va_fsid;\n'
         '\t\tproc_t rd_proc = vfs_context_proc(ctx);\n'
         '\t\tif (rd_proc && (os_atomic_load(&rd_proc->p_ladvflag, relaxed) & P_RDXNU_LINUX))\n'
-        '\t\t\trd_linux_bind_stat_device(vp, &sb64->st_dev);')
+        '\t\t\trd_linux_stat_device(vp, &sb64->st_dev);')
     edits[path] = before, text.encode()
     path, before, text = read('bsd/vfs/vfs_lookup.c')
     text = replace_once(text, 'int rd_linux_procfd_resolve(',

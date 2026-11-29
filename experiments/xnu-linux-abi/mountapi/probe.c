@@ -5,6 +5,7 @@
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <linux/mount.h>
 #include <sched.h>
@@ -21,6 +22,46 @@ static int context(void)
 {return syscall(SYS_fsopen,"tmpfs",FSOPEN_CLOEXEC);}
 static int detached(int fs)
 {return syscall(SYS_fsmount,fs,FSMOUNT_CLOEXEC,MOUNT_ATTR_NOSUID|MOUNT_ATTR_NODEV|MOUNT_ATTR_NOEXEC);}
+static int mountinfo_device(const char *path, dev_t device)
+{
+    FILE *info = fopen("/proc/self/mountinfo", "re");
+    CHECK(info);
+    char line[4096], target[1024];
+    unsigned int maj, min;
+    int found = 0;
+    while (fgets(line, sizeof(line), info)) {
+        if (sscanf(line, "%*u %*u %u:%u %*s %1023s", &maj, &min, target) == 3 &&
+                !strcmp(path, target) && makedev(maj, min) == device)
+            found = 1;
+    }
+    CHECK(fclose(info) == 0 && found);
+    return 0;
+}
+
+static int root_device_identity(void)
+{
+    const char *alias = "/tmp/root-device-bind";
+    struct stat root, descriptor, source, bound;
+    struct statx extended;
+    struct statfs fs;
+    int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    CHECK(fd >= 0 && fstat(fd, &descriptor) == 0 && close(fd) == 0);
+    CHECK(stat("/", &root) == 0 && root.st_dev == descriptor.st_dev);
+    CHECK(statx(AT_FDCWD, "/", 0, STATX_BASIC_STATS, &extended) == 0);
+    CHECK(makedev(extended.stx_dev_major, extended.stx_dev_minor) == root.st_dev);
+    CHECK(statfs("/", &fs) == 0);
+    if (fs.f_type == 0x4253584e) /* APFS */
+        CHECK(major(root.st_dev) == 0);
+    CHECK(mountinfo_device("/", root.st_dev) == 0);
+    CHECK(stat("/etc", &source) == 0 && source.st_dev == root.st_dev);
+    CHECK(mkdir(alias, 0700) == 0 && mount("/etc", alias, NULL, MS_BIND, NULL) == 0);
+    CHECK(stat(alias, &bound) == 0 && bound.st_dev == root.st_dev && bound.st_ino == source.st_ino);
+    CHECK(mountinfo_device(alias, root.st_dev) == 0);
+    CHECK(umount2(alias, MNT_DETACH) == 0 && rmdir(alias) == 0);
+    dprintf(STDOUT_FILENO, "LINUX_ROOT_DEVICE_IDENTITY_PASS\n");
+    return 0;
+}
+
 static int bind_mountinfo(const char *target,int readonly)
 {
     FILE *info=fopen("/proc/self/mountinfo","re");
@@ -333,6 +374,7 @@ static int shared_mount_tree(void)
 static int mount_view_child(int ready,int resume,int observe)
 {
     CHECK(unshare(CLONE_NEWNS)==0);
+    CHECK(root_device_identity()==0);
     CHECK(mount(NULL,"/tmp",NULL,MS_REC|MS_PRIVATE,NULL)==0);
     CHECK(mount(NULL,"/tmp",NULL,MS_REC|MS_SLAVE,NULL)==0);
     CHECK(mount(NULL,"/",NULL,MS_REC|MS_SLAVE,NULL)==0);

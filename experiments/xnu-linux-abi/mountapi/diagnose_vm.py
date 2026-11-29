@@ -12,7 +12,7 @@ OUT=ABI/'out/mountapi'
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def main():
  suffix=''
- markers=(b'LINUX_MOUNTAPI_PASS\n',b'LINUX_BIND_SUBTREE_PASS\n',b'LINUX_PRIVATE_MOUNT_VIEW_PASS\n',b'LINUX_MOUNT_MOVE_ROOT_PASS\n',b'LINUX_BIND_FILE_MMAP_PASS\n',b'LINUX_MOUNT_SHARED_PEERS_PASS\n',b'NATIVE_PRIVATE_MOUNT_HIDDEN_PASS\n')
+ markers=(b'LINUX_MOUNTAPI_PASS\n',b'LINUX_ROOT_DEVICE_IDENTITY_PASS\n',b'LINUX_BIND_SUBTREE_PASS\n',b'LINUX_PRIVATE_MOUNT_VIEW_PASS\n',b'LINUX_MOUNT_MOVE_ROOT_PASS\n',b'LINUX_BIND_FILE_MMAP_PASS\n',b'LINUX_MOUNT_SHARED_PEERS_PASS\n',b'NATIVE_PRIVATE_MOUNT_HIDDEN_PASS\n')
  uuid=rpc('/usr/sbin/sysctl','-n','kern.uuid').decode().strip()
  vm_out=ABI/'out/vmapple'
  candidate=vm_out/'staged'/uuid.lower()

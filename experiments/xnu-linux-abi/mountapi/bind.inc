@@ -131,17 +131,27 @@ rd_bind_storage_mount(mount_t mp)
 }
 
 static dev_t
-rd_bind_device(mount_t mp)
+rd_mount_device(mount_t mp)
 {
-    return rd_bind_storage_mount(mp)->mnt_vfsstat.f_fsid.val[0];
+    const struct vfsstatfs *stats = &mp->mnt_vfsstat;
+    dev_t device = stats->f_fsid.val[0];
+
+    /* The APFS volume is mounted by XNU and has no Linux block node.
+     * Report it as anonymous to Linux while retaining the native volume
+     * minor to distinguish APFS volumes and preserve bind identity. */
+    if (!strcmp(stats->f_fstypename, "apfs"))
+        return makedev(0, minor(device));
+    return device;
 }
 
 void
-rd_linux_bind_stat_device(vnode_t vp, dev_t *device)
+rd_linux_stat_device(vnode_t vp, dev_t *device)
 {
     mount_t mp = vnode_mount(vp);
     if (!strcmp(mp->mnt_vfsstat.f_fstypename, "rdbindfs"))
-        *device = rd_bind_device(mp);
+        *device = rd_mount_device(rd_bind_storage_mount(mp));
+    else if (!strcmp(mp->mnt_vfsstat.f_fstypename, "apfs"))
+        *device = rd_mount_device(mp);
 }
 
 static void

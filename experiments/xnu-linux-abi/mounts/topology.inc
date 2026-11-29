@@ -95,7 +95,7 @@ static int rd_mount_escape(const char *source,char *out,size_t capacity)
     }
     out[used]=0;return 0;
 }
-static dev_t rd_bind_device(mount_t);
+static dev_t rd_mount_device(mount_t);
 static int rd_bind_source_path(mount_t,char *,int,vfs_context_t);
 static mount_t rd_bind_backing_mount(mount_t);
 static mount_t rd_bind_storage_mount(mount_t);
@@ -123,9 +123,9 @@ static int rd_mount_report_one(mount_t mp,void *argument)
         flags&MNT_NOSUID?",nosuid":"",flags&MNT_NODEV?",nodev":"",
         flags&MNT_NOEXEC?",noexec":"",flags&MNT_NOATIME?",noatime":"",
         flags&MNT_STRICTATIME?",strictatime":"");
-    const char *type=mp->mnt_vfsstat.f_fstypename;
-    bool bind=!strcmp(type,"rdbindfs");
-    if(bind)type=rd_bind_storage_mount(mp)->mnt_vfsstat.f_fstypename;
+    bool bind=!strcmp(mp->mnt_vfsstat.f_fstypename,"rdbindfs");
+    mount_t storage=bind?rd_bind_storage_mount(mp):mp;
+    const char *type=storage->mnt_vfsstat.f_fstypename;
     const char *source_root="/";
     if(bind&&r->info){
         error=rd_bind_source_path(mp,r->path,MAXPATHLEN,r->ctx);
@@ -137,8 +137,8 @@ static int rd_mount_report_one(mount_t mp,void *argument)
     uint64_t id=vfs_mount_id(mp)+1,parent=id;
     vnode_t covered=rd_mntview_path_parent(r->entries,mp);
     if(covered)parent=vfs_mount_id(vnode_mount(covered))+1;
-    dev_t device=bind?rd_bind_device(mp):mp->mnt_vfsstat.f_fsid.val[0];
-    bool super_readonly=vfs_isrdonly(bind?rd_bind_storage_mount(mp):mp);
+    dev_t device=rd_mount_device(storage);
+    bool super_readonly=vfs_isrdonly(storage);
     int bytes;
     char propagation[40]={};
     uint64_t group=rd_mntview_path_peer_group(r->entries,mp);
