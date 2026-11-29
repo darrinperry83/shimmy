@@ -57,19 +57,19 @@ rd_sock_output_timestamp(struct mbuf **control,struct rd_sock_msg *msg,unsigned 
  return 0;
 }
 
-static uint32_t
-rd_sock_route_group(struct mbuf *control)
+static struct rd_sock_netlink_source
+rd_sock_netlink_source(struct mbuf *control)
 {
+ struct rd_sock_netlink_source source={};
  for(struct mbuf *m=control;m;m=m->m_next){
-  if(m->m_len<(int)CMSG_LEN(sizeof(uint32_t)))continue;
+  if(m->m_len<(int)CMSG_LEN(sizeof(source)))continue;
   struct cmsghdr *c=mtod(m,struct cmsghdr *);
-  if(c->cmsg_level==SOL_SOCKET&&c->cmsg_type==RD_SCM_ROUTE_GROUP&&c->cmsg_len==CMSG_LEN(sizeof(uint32_t))){
-   uint32_t group;
-   memcpy(&group,CMSG_DATA(c),sizeof(group));
-   return group;
+  if(c->cmsg_level==SOL_SOCKET&&c->cmsg_type==RD_SCM_NETLINK_SOURCE&&c->cmsg_len==CMSG_LEN(sizeof(source))){
+   memcpy(&source,CMSG_DATA(c),sizeof(source));
+   break;
   }
  }
- return 0;
+ return source;
 }
 
 static int rd_sock_output_controls(proc_t p,struct mbuf *control,struct rd_sock_msg *msg,bool passcred,unsigned timestamp,bool pktinfo,bool peek)
@@ -83,12 +83,13 @@ static int rd_sock_output_controls(proc_t p,struct mbuf *control,struct rd_sock_
   if(c->cmsg_len<CMSG_LEN(0)||c->cmsg_len>(uint32_t)m->m_len)return EIO;
   if(c->cmsg_level!=SOL_SOCKET)return ENOTSUP;
   uint32_t available=capacity>(uint32_t)used?capacity-(uint32_t)used:0;
-  if(c->cmsg_type==RD_SCM_ROUTE_GROUP){
+  if(c->cmsg_type==RD_SCM_NETLINK_SOURCE){
    if(!pktinfo)continue;
-   if(c->cmsg_len!=CMSG_LEN(sizeof(uint32_t)))return EIO;
+   struct rd_sock_netlink_source source;
+   if(c->cmsg_len!=CMSG_LEN(sizeof(source)))return EIO;
+   memcpy(&source,CMSG_DATA(c),sizeof(source));
    struct {uint64_t length;int32_t level,type;uint32_t group,pad;} output={
-           .length=MIN(available,20U),.level=270,.type=3};
-   memcpy(&output.group,CMSG_DATA(c),sizeof(output.group));
+           .length=MIN(available,20U),.level=270,.type=3,.group=source.group};
    size_t bytes=available<16?0:MIN(available,sizeof(output));
    if(bytes&&copyout(&output,msg->control+used,bytes))return EFAULT;
    if(bytes<20)msg->flags|=8;

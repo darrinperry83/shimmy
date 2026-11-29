@@ -526,53 +526,12 @@ rd_route_parse_getlink(const uint8_t *bytes, struct rd_route_link_query *query)
     return query->index || query->name[0] || query->alternate ? 0 : EINVAL;
 }
 
-/* The caller holds the Linux fileproc across send, pinning this endpoint. */
-static struct rd_uevent *
-rd_netlink_route_endpoint(struct socket *so)
-{
-    lck_spin_lock(&rd_sock_lock);
-    struct rd_sock *owner=rd_sock_find_locked(so);
-    struct rd_uevent *endpoint=owner?owner->uevent:NULL;
-    if (endpoint && endpoint->protocol!=RD_NETLINK_ROUTE) endpoint=NULL;
-    lck_spin_unlock(&rd_sock_lock);
-    return endpoint;
-}
-
-/* The native datagram queue consumes data on both delivery and rejection. */
 static int
 rd_route_queue(struct rd_uevent *endpoint, struct mbuf *data, uint32_t group)
 {
-    struct rd_sock *owner=endpoint->owner;
-    struct socket *so=owner->socket;
-    struct sockaddr source={.sa_len=2,.sa_family=AF_UNIX};
-    socket_lock(so,1);
-    lck_spin_lock(&rd_sock_lock);
-    bool credentials=owner->passcred;
-    lck_spin_unlock(&rd_sock_lock);
-    struct mbuf *control=sbcreatecontrol((caddr_t)&group,sizeof(group),RD_SCM_ROUTE_GROUP,SOL_SOCKET);
+    struct rd_sock_netlink_source source={.group=group};
     struct rd_sock_cred root={};
-    bool complete=control!=NULL;
-    if (complete && credentials) {
-        control->m_next=sbcreatecontrol((caddr_t)&root,sizeof(root),SCM_CREDS,SOL_SOCKET);
-        complete=control->m_next!=NULL;
-    }
-    int error=0;
-    if (!complete) {
-        if (control) m_freem(control);
-        m_freem(data);
-        error=ENOBUFS;
-    } else if (sbappendaddr(&so->so_rcv,&source,data,control,&error)) {
-        sorwakeup(so);
-    } else {
-        if (control) m_freem(control);
-        if (!error) error=ENOBUFS;
-    }
-    if (group && error==ENOBUFS) {
-        so->so_error=ENOBUFS;
-        sorwakeup(so);
-    }
-    socket_unlock(so,1);
-    return error;
+    return rd_netlink_queue(endpoint,data,source,&root);
 }
 
 static int
@@ -684,6 +643,15 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
     kfree_data(dump.bytes,RD_ROUTE_RESPONSE_MAX);
     if (!error) *result=length;
     return error;
+}
+
+static int
+rd_netlink_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
+    const struct rd_sock_msg *msg, uint64_t address_length, int64_t *result)
+{
+    if (endpoint->protocol==RD_NETLINK_ROUTE)
+        return rd_netlink_route_send(p,endpoint,uio,msg,address_length,result);
+    return rd_uevent_send(p,endpoint,uio,msg,address_length,result);
 }
 
 /* Routing callbacks can hold XNU network locks. Copy event state into a

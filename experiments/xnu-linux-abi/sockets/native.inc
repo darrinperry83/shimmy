@@ -35,9 +35,10 @@ enum {
  RD_SO_TIMESTAMP = 29,
  RD_SO_TIMESTAMPNS = 35,
  RD_SO_PEERGROUPS = 59,
- RD_SCM_ROUTE_GROUP = 0x52444752,
+ RD_SCM_NETLINK_SOURCE = 0x52444752,
  RD_SCM_PACKET_TIME = 0x52445453, /* Private, native Unix queue metadata. */
 };
+struct rd_sock_netlink_source {uint32_t group,port;};
 #define RD_SOCK_BUCKETS 256
 static struct rd_sock *rd_socks[RD_SOCK_BUCKETS];
 static uint32_t rd_sock_live;
@@ -252,14 +253,14 @@ static int rd_sock_message_uio(proc_t p,user_addr_t address,bool receive,struct 
  return rd_sock_uio(p,msg->iov,msg->iovlen,receive,uio);
 }
 
-static struct rd_uevent *rd_netlink_route_endpoint(struct socket *);
-static int rd_netlink_route_send(proc_t,struct rd_uevent *,uio_t,
+static struct rd_uevent *rd_netlink_endpoint(struct socket *);
+static int rd_netlink_send(proc_t,struct rd_uevent *,uio_t,
     const struct rd_sock_msg *,uint64_t,int64_t *);
 
 static int rd_sock_send(proc_t p,struct socket *so,uio_t uio,int flags,struct rd_sock_msg *msg,uint64_t address_length,int64_t *result)
 {
- struct rd_uevent *route=rd_netlink_route_endpoint(so);
- if(route)return rd_netlink_route_send(p,route,uio,msg,address_length,result);
+ struct rd_uevent *netlink=rd_netlink_endpoint(so);
+ if(netlink)return rd_netlink_send(p,netlink,uio,msg,address_length,result);
  struct sockaddr_storage address;
  struct sockaddr *to=NULL;
  if(msg->name){
@@ -397,8 +398,8 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
  struct fileproc *fp=NULL;error=fp_get_ftype(p,(int)a[0],DTYPE_SOCKET,ENOTSOCK,&fp);if(error)return -rd_linux_socket_errno(error);
  struct socket *so=fp_get_data(fp);if(fp->fp_glob->fg_ops->fo_close!=rd_sock_close){fp_drop(p,(int)a[0],fp,0);return -95;}
  struct rd_sock *s=__DECONST(struct rd_sock *,fp->fp_glob->fg_ops);int64_t value=0;
- bool route_send=s->uevent&&s->uevent->protocol==RD_NETLINK_ROUTE&&(nr==206||nr==211||nr==269);
- if(s->uevent&&nr!=207&&nr!=212&&!route_send&&!((nr==208||nr==209)&&a[1]==1&&(a[2]==2||a[2]==4||a[2]==7||a[2]==8||a[2]==16))){
+ bool netlink_send=s->uevent&&(nr==206||nr==211||nr==269);
+ if(s->uevent&&nr!=207&&nr!=212&&!netlink_send&&!((nr==208||nr==209)&&a[1]==1&&(a[2]==2||a[2]==4||a[2]==7||a[2]==8||a[2]==16))){
   error=rd_uevent_call(p,s->uevent,nr,a);
   fp_drop(p,(int)a[0],fp,0);return error?-rd_linux_socket_errno(error):0;
  }

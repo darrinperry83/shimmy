@@ -158,6 +158,15 @@ replacement and deletion, plus IPv6 route addition and deletion. It checks
 the group in both the sender address and the packet information, then
 unsubscribes. Run route changes only inside the disposable test system.
 
+## Processed udev events
+
+Stock `systemd-udevd` sends processed device events to group 2 of
+`NETLINK_KOBJECT_UEVENT`. RDXNU delivers these datagrams to subscribers in
+the sender's Linux domain with the sending socket's port and the process's
+credentials. Group 1 remains the source of kernel device events.
+`sockets/udev_broadcast_probe.py --xnu` checks delivery, credentials, group
+isolation, and rejection of unprivileged sends inside the disposable guest.
+
 ## DNS stub sockets
 
 Linux INET sockets use native IPv4 and IPv6 packet metadata and hop limits.
