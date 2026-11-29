@@ -101,6 +101,9 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
     text = replace_once(text, 'int rd_linux_procfd_resolve(',
                         'bool rd_linux_mount_detached(proc_t,mount_t);\n'
                         'bool rd_linux_has_mount_view(proc_t);\n'
+                        'uint64_t rd_linux_mount_view_generation(proc_t);\n'
+                        'int rd_linux_mount_view_issubdir(proc_t,vnode_t,vnode_t,vfs_context_t);\n'
+                        'int rd_linux_mount_view_parent(proc_t,mount_t,uint64_t,vnode_t *);\n'
                         'bool rd_linux_mount_is_owned(mount_t);\n'
                         'mount_t rd_linux_mntview_cross(proc_t,vnode_t);\nint rd_linux_procfd_resolve(')
     start=text.index('\nlookup_traverse_mountpoints(struct nameidata')
@@ -139,7 +142,45 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
     text=text[:start]+body+text[end:]
     text = replace_once(text, '\tif ((cnp->cn_flags & ISDOTDOT)) {', '''\tif ((cnp->cn_flags & ISDOTDOT)) {
         proc_t rd_proc=vfs_context_proc(ctx);
+        uint64_t rd_generation=rd_linux_mount_view_generation(rd_proc);
         bool rd_detached=(os_atomic_load(&rd_proc->p_ladvflag,relaxed)&P_RDXNU_LINUX)&&rd_linux_mount_detached(rd_proc,dp->v_mount);''')
+    text = replace_once(text, '\t\t\tsdir_error = vnode_issubdir(dp, ndp->ni_rootdir,\n\t\t\t    &is_subdir, vfs_context_kernel());',
+        '''        if (rd_generation) {
+                is_subdir = rd_linux_mount_view_issubdir(rd_proc, dp, ndp->ni_rootdir, ctx) == 0;
+                sdir_error = 0;
+            } else {
+                sdir_error = vnode_issubdir(dp, ndp->ni_rootdir, &is_subdir, vfs_context_kernel());
+            }''')
+    anchor='''\t\t\tif ((ndp->ni_flag & NAMEI_RESOLVE_BENEATH) && (cnp->cn_flags & ISDOTDOT) && (dp->v_mount->mnt_vnodecovered == ndp->ni_usedvp)) {
+\t\t\t\t/* Ensure ".." doesn't escape after mount point traversal */
+\t\t\t\terror = ENOTCAPABLE;
+\t\t\t\tgoto bad;
+\t\t\t}
+\t\t\ttdp = dp;
+\t\t\tdp = tdp->v_mount->mnt_vnodecovered;
+
+\t\t\tif ((vnode_getwithref(dp))) {
+\t\t\t\tvnode_put(tdp);
+\t\t\t\tdp = NULLVP;
+\t\t\t\terror = ENOENT;
+\t\t\t\tgoto bad;
+\t\t\t}'''
+    text=replace_once(text,anchor,'''            if (rd_generation) {
+                tdp = dp;
+                error = rd_linux_mount_view_parent(rd_proc, tdp->v_mount, rd_generation, &dp);
+                if (error) {
+                    vnode_put(tdp);
+                    dp = NULLVP;
+                    goto bad;
+                }
+                if ((ndp->ni_flag & NAMEI_RESOLVE_BENEATH) && dp == ndp->ni_usedvp) {
+                    vnode_put(tdp);
+                    error = ENOTCAPABLE;
+                    goto bad;
+                }
+            } else {
+'''+anchor+'''
+            }''')
     # Keep BENEATH/NODOTDOT prohibitions first. Detached roots have no namespace
     # parent: neither the metadata anchor nor the caller's chroot is '..'.
     anchor = '\t\tif (ndp->ni_rootdir && (ndp->ni_rootdir != rootvnode) &&\n\t\t    dp != ndp->ni_rootdir) {'
@@ -152,6 +193,35 @@ rd_dounmount(struct mount *mp,int flags,int withref,vfs_context_t ctx,bool detac
 \t\t    dp != ndp->ni_rootdir) {''')
     edits[path] = before, text.encode()
     path, before, text = read('bsd/vfs/vfs_cache.c')
+    start=text.index('int\nbuild_path_with_parent(vnode_t first_vp')
+    end=text.index('\nint\nbuild_path(vnode_t first_vp',start)
+    body=text[start:end]
+    body=replace_once(body, 'int\nbuild_path_with_parent(', 'static int\nrd_build_path(')
+    body=replace_once(body, 'int flags, vfs_context_t ctx)', 'int flags, vfs_context_t ctx,\n    const void *entries, vnode_t view_root)')
+    body=replace_once(body, 'proc_root_dir_vp = vfs_context_proc(ctx)->p_fd.fd_rdir;',
+        'proc_root_dir_vp = view_root ? view_root : vfs_context_proc(ctx)->p_fd.fd_rdir;')
+    body=replace_once(body, 'vp = vp->v_mount->mnt_vnodecovered;',
+        'vp = entries ? rd_mntview_path_parent(entries, vp->v_mount) : vp->v_mount->mnt_vnodecovered;')
+    body=replace_once(body, 'tvp = tvp->v_mount->mnt_vnodecovered;',
+        'tvp = entries ? rd_mntview_path_parent(entries, tvp->v_mount) : tvp->v_mount->mnt_vnodecovered;')
+    text=text[:start]+'''vnode_t rd_mntview_path_parent(const void *,mount_t);
+'''+body+'''
+int
+build_path_with_parent(vnode_t first_vp, vnode_t parent_vp, char *buff, int buflen,
+    int *outlen, size_t *mntpt_outlen, int flags, vfs_context_t ctx)
+{
+    return rd_build_path(first_vp, parent_vp, buff, buflen, outlen, mntpt_outlen,
+        flags, ctx, NULL, NULLVP);
+}
+
+int
+rd_build_path_in_mount_view(vnode_t vp, char *path, int capacity, int *length,
+    vfs_context_t ctx, const void *entries, vnode_t root)
+{
+    return rd_build_path(vp, NULLVP, path, capacity, length, NULL, 0, ctx,
+        entries, root);
+}
+'''+text[end:]
     anchor = 'int\ncache_lookup_path(struct nameidata *ndp, struct componentname *cnp, vnode_t dp,\n    vfs_context_t ctx, int *dp_authorized, vnode_t last_dp)\n{'
     text = replace_once(text, anchor, '''bool rd_linux_mount_detached(proc_t,mount_t);
 bool rd_linux_has_mount_view(proc_t);

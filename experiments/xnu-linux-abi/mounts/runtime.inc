@@ -298,7 +298,7 @@ static int rd_rt_readlink(struct vnop_readlink_args *ap)
         char *path=kalloc_data(MAXPATHLEN,Z_WAITOK);
         if(!path){vnode_put(target);return ENOMEM;}
         int length=MAXPATHLEN;
-        error=build_path(target,path,MAXPATHLEN,&length,0,ap->a_context);
+        error=rd_linux_mount_build_path(p,target,path,MAXPATHLEN,&length,ap->a_context,NULLVP);
         vnode_put(target);
         if(!error)error=uiomove(path,(int)strlen(path),ap->a_uio);
         kfree_data(path,MAXPATHLEN);
@@ -307,7 +307,8 @@ static int rd_rt_readlink(struct vnop_readlink_args *ap)
     if(node->key==RD_RT_FD_LINK){
         vnode_t target=NULLVP;error=rd_linux_procfd_resolve(ap->a_vp,&target,ap->a_context);if(error)return error;
         char *path=kalloc_data(MAXPATHLEN,Z_WAITOK);if(!path){vnode_put(target);return ENOMEM;}
-        int length=MAXPATHLEN;error=build_path(target,path,MAXPATHLEN,&length,0,ap->a_context);vnode_put(target);
+        int length=MAXPATHLEN;error=rd_linux_mount_build_path(vfs_context_proc(ap->a_context),
+            target,path,MAXPATHLEN,&length,ap->a_context,NULLVP);vnode_put(target);
         if(!error)error=uiomove(path,(int)strlen(path),ap->a_uio);kfree_data(path,MAXPATHLEN);return error;
     }
     if(node->key!=RD_RT_SELF)return EINVAL;

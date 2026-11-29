@@ -124,6 +124,50 @@ static int file_binds(void)
     CHECK(umount2("/tmp/view-plain",MNT_DETACH)==0);
     return 0;
 }
+static int moved_mount_tree(void)
+{
+    const char *from="/tmp/view-from",*to="/tmp/view-destination/slot";
+    CHECK(mkdir(from,0700)==0&&mkdir("/tmp/view-destination",0700)==0&&mkdir(to,0700)==0);
+    CHECK(mount("tmpfs",from,"tmpfs",MS_NOSUID,"size=1m")==0);
+    CHECK(mkdir("/tmp/view-from/kid",0700)==0);
+    CHECK(mount("tmpfs","/tmp/view-from/kid","tmpfs",MS_NOSUID,"size=1m")==0);
+    int device=open("/tmp/view-from/kid/null",O_CREAT|O_WRONLY,0600);
+    CHECK(device>=0&&close(device)==0);
+    CHECK(mount("/dev/null","/tmp/view-from/kid/null",NULL,MS_BIND,NULL)==0);
+    pid_t child=fork();CHECK(child>=0);
+    if(!child){
+        CHECK(unshare(CLONE_NEWNS)==0);
+        int dir=open("/tmp/view-from/kid",O_RDONLY|O_DIRECTORY);
+        CHECK(dir>=0&&fchdir(dir)==0);
+        struct statx before,after;
+        CHECK(statx(AT_FDCWD,from,0,STATX_MNT_ID,&before)==0&&(before.stx_mask&STATX_MNT_ID));
+        errno=0;CHECK(mount(from,"/tmp/view-from/kid",NULL,MS_MOVE,NULL)==-1&&errno==ELOOP);
+        CHECK(mountinfo_has(from)==1);
+        CHECK(mount(from,to,NULL,MS_MOVE,NULL)==0);
+        CHECK(statx(AT_FDCWD,to,0,STATX_MNT_ID,&after)==0&&before.stx_mnt_id==after.stx_mnt_id);
+        CHECK(mountinfo_has(from)==0&&mountinfo_has(to)==1);
+        CHECK(mountinfo_has("/tmp/view-destination/slot/kid/null")==1);
+        CHECK(access("/tmp/view-from/kid",F_OK)==-1&&errno==ENOENT);
+        char path[128],link[32];
+        CHECK(getcwd(path,sizeof(path))&&!strcmp(path,"/tmp/view-destination/slot/kid"));
+        snprintf(link,sizeof(link),"/proc/self/fd/%d",dir);
+        ssize_t length=readlink(link,path,sizeof(path)-1);
+        CHECK(length>0);
+        path[length]=0;
+        CHECK(!strcmp(path,"/tmp/view-destination/slot/kid"));
+        CHECK(chdir("../..")==0&&getcwd(path,sizeof(path))&&!strcmp(path,"/tmp/view-destination"));
+        device=openat(dir,"null",O_WRONLY);
+        CHECK(device>=0&&write(device,"x",1)==1&&close(device)==0&&close(dir)==0);
+        CHECK(unshare(CLONE_NEWNS)==0&&mountinfo_has(to)==1);
+        CHECK(umount2(to,MNT_DETACH)==0&&mountinfo_has(to)==0);
+        _exit(0);
+    }
+    int status;
+    CHECK(waitpid(child,&status,0)==child&&status==0);
+    CHECK(access("/tmp/view-from/kid/null",F_OK)==0&&mountinfo_has(from)==1&&mountinfo_has(to)==0);
+    CHECK(umount2(from,MNT_DETACH)==0);
+    return 0;
+}
 static int mount_view_child(int ready,int resume,int observe)
 {
     CHECK(unshare(CLONE_NEWNS)==0);
@@ -137,6 +181,7 @@ static int mount_view_child(int ready,int resume,int observe)
     CHECK(mount("tmpfs","/tmp/view-private","tmpfs",MS_NOSUID|MS_NODEV,"size=1m")==0);
     CHECK(mountinfo_has("/tmp/view-private")==1);
     CHECK(file_binds()==0);
+    CHECK(moved_mount_tree()==0);
     int fd=open("/tmp/view-private/secret",O_CREAT|O_RDWR,0600);
     CHECK(fd>=0&&write(fd,"private",7)==7);
     CHECK(mkdir("/tmp/view-private/kid",0700)==0);

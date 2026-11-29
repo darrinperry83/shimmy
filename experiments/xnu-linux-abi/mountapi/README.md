@@ -91,6 +91,12 @@ character-device vnodes over existing file mountpoints. The device keeps its
 Linux identity and uses the source vnode's operations, including the
 `/dev/full` write behavior. Recursive binds retain these file attachments.
 
+`MS_MOVE` reparents an attached branch inside the current private view. The
+mount ID, nested mounts and open files are preserved. Snapshots keep their
+own mountpoints, and name lookup, mountinfo, getcwd and proc fd paths follow
+the current view. Moves that replace the process root and attached
+descriptor-based moves remain pending.
+
 `MS_PRIVATE` and `MS_SLAVE` accept private view mountpoints and the view root,
 including `MS_REC`. The view has no peer groups or propagation master, so a
 slave conversion leaves the mounts private, as on Linux for that topology.

@@ -8,6 +8,7 @@ int rd_linux_getdents(struct proc *,int,user_addr_t,size_t,user_ssize_t *);
 int rd_linux_mount_authorize(struct proc *);
 int rd_linux_bind_private(proc_t,user_addr_t);
 int rd_linux_bind_tree(proc_t,user_addr_t,user_addr_t);
+int rd_linux_move_mount_path(proc_t,user_addr_t,user_addr_t);
 int rd_linux_bind_mount(proc_t,user_addr_t,user_addr_t);
 bool rd_linux_has_mount_view(proc_t);
 int rd_linux_mntview_tmpfs(proc_t,user_addr_t,user_addr_t,uint64_t);
@@ -102,6 +103,9 @@ static int64_t rd_linux_mount_dispatch_inner(struct proc *p,arm_saved_state_t *s
     if(nr==39){int e=rd_linux_unmount_tmpfs(p,a0,a1);return e?-rd_linux_errno(e):0;}
     int e=rd_linux_mount_authorize(p);if(e)return -rd_linux_errno(e);
     uint64_t flags=get_saved_state_reg(state,3);
+    if(flags==8192){
+        e=rd_linux_move_mount_path(p,a0,a1);return e?-rd_linux_errno(e):0;
+    }
     const uint64_t recursive=1ULL<<14, unbindable=1ULL<<17, make_private=1ULL<<18,
         make_slave=1ULL<<19, make_shared=1ULL<<20;
     uint64_t propagation=flags&(unbindable|make_private|make_slave|make_shared);

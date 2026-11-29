@@ -15,7 +15,10 @@ struct rd_mntview {
     struct rd_mntns base;
     lck_mtx_t lock;
     struct rd_mntentry *entries;
+    uint64_t move_generation;
 };
+int rd_build_path_in_mount_view(vnode_t,char *,int,int *,vfs_context_t,
+    const void *,vnode_t);
 static uint64_t rd_mntviews_live;
 static int rd_mntviews_enabled;
 SYSCTL_QUAD(_kern,OID_AUTO,rdxnu_mount_namespaces_live,CTLFLAG_RD,
@@ -111,6 +114,7 @@ rd_linux_unshare_mounts(proc_t p)
         /* Preserve the stacking order when taking another snapshot. Mount
          * commands serialize the source list while native refs are acquired. */
         struct rd_mntentry *reverse=NULL;
+        fresh->move_generation=old->move_generation;
         for(struct rd_mntentry *entry=old->entries;entry&&!error;entry=entry->next)
             error=rd_mntentry_add(&reverse,entry->mount,entry->root,entry->covered,entry->owner);
         while(reverse){
@@ -126,6 +130,176 @@ rd_linux_unshare_mounts(proc_t p)
     rd_linux_mount_command_end();
     if(old)rd_linux_mntns_release(&old->base);
     if(error)rd_linux_mntns_release(&fresh->base);
+    return error;
+}
+
+/* A pinned map is passed into XNU's path builder. Its name-cache lock
+ * must never nest a mount view lock or take new vnode references. */
+vnode_t
+rd_mntview_path_parent(const void *snapshot,mount_t mount)
+{
+    const struct rd_mntentry *entries=snapshot;
+    for(const struct rd_mntentry *entry=entries;entry;entry=entry->next)
+        if(entry->mount==mount)return entry->covered;
+    return mount->mnt_vnodecovered;
+}
+
+static void
+rd_mntentry_clear(struct rd_mntentry *entries)
+{
+    while(entries){
+        struct rd_mntentry *entry=entries;
+        entries=entry->next;
+        rd_mntentry_release(entry);
+    }
+}
+
+static int
+rd_mntview_copy_locked(struct rd_mntview *view,struct rd_mntentry **copy)
+{
+    int error=0;
+    for(struct rd_mntentry *entry=view->entries;entry&&!error;entry=entry->next)
+        error=rd_mntentry_add(copy,entry->mount,entry->root,entry->covered,entry->owner);
+    return error;
+}
+
+int
+rd_linux_mount_build_path(proc_t p,vnode_t vp,char *path,int capacity,
+    int *length,vfs_context_t ctx,vnode_t root)
+{
+    struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
+    struct rd_mntentry *entries=NULL;
+    int error=0;
+    if(view){
+        lck_mtx_lock(&view->lock);
+        if(view->move_generation)error=rd_mntview_copy_locked(view,&entries);
+        lck_mtx_unlock(&view->lock);
+        rd_linux_mntns_release(&view->base);
+    }
+    if(!error)
+        error=rd_build_path_in_mount_view(vp,path,capacity,length,ctx,entries,root);
+    rd_mntentry_clear(entries);
+    return error;
+}
+
+uint64_t
+rd_linux_mount_view_generation(proc_t p)
+{
+    if(!p||!(os_atomic_load(&p->p_ladvflag,relaxed)&P_RDXNU_LINUX))return 0;
+    struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
+    if(!view)return 0;
+    lck_mtx_lock(&view->lock);
+    uint64_t generation=view->move_generation;
+    lck_mtx_unlock(&view->lock);
+    rd_linux_mntns_release(&view->base);
+    return generation;
+}
+
+int
+rd_linux_mount_view_issubdir(proc_t p,vnode_t vp,vnode_t root,vfs_context_t ctx)
+{
+    char *path=kalloc_data(MAXPATHLEN,Z_WAITOK);
+    if(!path)return ENOMEM;
+    int length=MAXPATHLEN;
+    int error=rd_linux_mount_build_path(p,vp,path,MAXPATHLEN,&length,ctx,root);
+    kfree_data(path,MAXPATHLEN);
+    return error;
+}
+
+int
+rd_linux_mount_view_parent(proc_t p,mount_t mount,uint64_t generation,vnode_t *result)
+{
+    struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
+    if(!view)return EAGAIN;
+    vnode_t covered=NULLVP;
+    uint32_t vid=0;
+    lck_mtx_lock(&view->lock);
+    bool changed=view->move_generation!=generation;
+    if(!changed){
+        for(struct rd_mntentry *entry=view->entries;entry;entry=entry->next){
+            if(entry->mount!=mount)continue;
+            covered=entry->covered;
+            vid=vnode_vid(covered);
+            vnode_hold(covered);
+            break;
+        }
+    }
+    lck_mtx_unlock(&view->lock);
+    rd_linux_mntns_release(&view->base);
+    if(changed)return EAGAIN;
+    if(!covered){
+        if(rd_linux_mount_unpublished(mount))return ENOENT;
+        covered=mount->mnt_vnodecovered;
+        if(!covered||vnode_getwithref(covered))return ENOENT;
+    }else{
+        int error=vnode_getwithvid(covered,vid);
+        vnode_drop(covered);
+        if(error)return error;
+    }
+    *result=covered;
+    return 0;
+}
+
+static struct rd_mntentry *
+rd_mntview_entry(struct rd_mntview *view,mount_t mount)
+{
+    for(struct rd_mntentry *entry=view->entries;entry;entry=entry->next)
+        if(entry->mount==mount)return entry;
+    return NULL;
+}
+
+int
+rd_linux_move_mount_path(proc_t p,user_addr_t from,user_addr_t to)
+{
+    struct rd_mntview *view=(struct rd_mntview *)rd_linux_mntns_hold(p);
+    if(!view)return ENOTSUP;
+    vfs_context_t ctx=vfs_context_current();
+    struct nameidata source,target;
+    NDINIT(&source,LOOKUP,OP_MOUNT,FOLLOW|AUDITVNPATH1,UIO_USERSPACE64,from,ctx);
+    int error=namei(&source);
+    if(error)goto out;
+    NDINIT(&target,LOOKUP,OP_MOUNT,FOLLOW|AUDITVNPATH1,UIO_USERSPACE64,to,ctx);
+    error=namei(&target);
+    if(!error){
+        vnode_t covered=target.ni_vp;
+        mount_t moving=vnode_mount(source.ni_vp);
+        /* Changing the visible root also needs root-aware absolute lookup. */
+        proc_dirs_lock_shared(p);
+        bool root=p->p_fd.fd_rdir==covered||p->p_fd.fd_rdir==source.ni_vp;
+        proc_dirs_unlock_shared(p);
+        if(root)error=ENOTSUP;
+        else if(!vnode_isvroot(source.ni_vp))error=EINVAL;
+        else if((vnode_vtype(source.ni_vp)==VDIR)!=(vnode_vtype(covered)==VDIR))error=EINVAL;
+#if CONFIG_MACF
+        if(!error)error=mac_mount_check_mount(ctx,covered,&target.ni_cnd,
+            moving->mnt_vfsstat.f_fstypename);
+#endif
+        if(!error)error=vnode_ref(covered);
+        if(!error){
+            vnode_t previous=NULLVP;
+            lck_mtx_lock(&view->lock);
+            struct rd_mntentry *entry=rd_mntview_entry(view,moving);
+            if(!entry||entry->root!=source.ni_vp)error=EINVAL;
+            for(mount_t parent=vnode_mount(covered);parent&&!error;){
+                if(parent==moving){error=ELOOP;break;}
+                struct rd_mntentry *link=rd_mntview_entry(view,parent);
+                parent=link?vnode_mount(link->covered):NULL;
+            }
+            if(!error){
+                previous=entry->covered;
+                entry->covered=covered;
+                view->move_generation++;
+            }
+            lck_mtx_unlock(&view->lock);
+            vnode_rele(previous?previous:covered);
+        }
+        vnode_put(covered);
+        nameidone(&target);
+    }
+    vnode_put(source.ni_vp);
+    nameidone(&source);
+out:
+    rd_linux_mntns_release(&view->base);
     return error;
 }
 bool
@@ -181,6 +355,7 @@ rd_mntview_detach(proc_t p,mount_t mp)
         if((*slot)->mount==mp){removed=*slot;*slot=removed->next;break;}
     }
     if(removed){
+        if(view->move_generation)view->move_generation++;
         removed->next=NULL;
         struct rd_mntentry **tail=&removed->next;
         /* Walk the disappearing branch while the original view stays locked. */
@@ -219,14 +394,13 @@ rd_mntview_report(struct rd_mntns *base,struct rd_mount_report *report)
     struct rd_mntentry *entries=NULL;
     int error=0;
     lck_mtx_lock(&view->lock);
-    for(struct rd_mntentry *entry=view->entries;entry&&!error;entry=entry->next)
-        if(entry->mount!=root)error=rd_mntentry_add(&entries,entry->mount,entry->root,entry->covered,entry->owner);
+    error=rd_mntview_copy_locked(view,&entries);
     lck_mtx_unlock(&view->lock);
     bool done=error!=0;
-    while(entries){
-        struct rd_mntentry *entry=entries;entries=entry->next;
-        if(!done)done=rd_mount_report_one(entry->mount,report)==VFS_RETURNED_DONE;
-        rd_mntentry_release(entry);
-    }
+    report->entries=entries;
+    for(struct rd_mntentry *entry=entries;entry&&!done;entry=entry->next)
+        if(entry->mount!=root)done=rd_mount_report_one(entry->mount,report)==VFS_RETURNED_DONE;
+    report->entries=NULL;
+    rd_mntentry_clear(entries);
     return error;
 }

@@ -234,7 +234,7 @@ int rd_linux_getcwd(proc_t p,user_addr_t destination,uint64_t capacity,user_ssiz
     if(!cwd)return ENOENT;int error=vnode_getwithvid(cwd,vid);vnode_drop(cwd);if(error)return error;
     if(rd_linux_mount_detached(p,vnode_mount(cwd))){vnode_put(cwd);return ENOENT;}
     char *text=kalloc_data(MAXPATHLEN,Z_WAITOK);if(!text){vnode_put(cwd);return ENOMEM;}
-    int length=MAXPATHLEN;error=build_path(cwd,text,MAXPATHLEN,&length,0,vfs_context_current());vnode_put(cwd);
+    int length=MAXPATHLEN;error=rd_linux_mount_build_path(p,cwd,text,MAXPATHLEN,&length,vfs_context_current(),NULLVP);vnode_put(cwd);
     if(!error){size_t bytes=strlen(text)+1;if(bytes>capacity)error=ERANGE;else{error=copyout(text,destination,bytes);if(!error)*result=(user_ssize_t)bytes;}}
     kfree_data(text,MAXPATHLEN);return error;
 }

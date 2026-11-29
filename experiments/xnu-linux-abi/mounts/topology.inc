@@ -76,7 +76,10 @@ static void rd_mount_forget(mount_t mp)
         os_atomic_dec(&rd_owned_mounts_live,relaxed);
     }
 }
-struct rd_mount_report {vfs_context_t ctx;proc_t target;uint64_t domain;uio_t uio;off_t skip;bool info;int error;char *path,*escaped,*source_root,*line;};
+struct rd_mount_report {vfs_context_t ctx;proc_t target;uint64_t domain;uio_t uio;off_t skip;bool info;int error;char *path,*escaped,*source_root,*line;const void *entries;};
+int rd_build_path_in_mount_view(vnode_t,char *,int,int *,vfs_context_t,const void *,vnode_t);
+int rd_linux_mount_build_path(proc_t,vnode_t,char *,int,int *,vfs_context_t,vnode_t);
+vnode_t rd_mntview_path_parent(const void *,mount_t);
 static int rd_mntview_report(struct rd_mntns *,struct rd_mount_report *);
 static int rd_mount_escape(const char *source,char *out,size_t capacity)
 {
@@ -106,7 +109,7 @@ static int rd_mount_report_one(mount_t mp,void *argument)
     vnode_t root=NULLVP;int error=VFS_ROOT(mp,&root,r->ctx);
     if(error){r->error=error;goto done;}
     int length=MAXPATHLEN;
-    error=build_path(root,r->path,MAXPATHLEN,&length,0,r->ctx);
+    error=rd_build_path_in_mount_view(root,r->path,MAXPATHLEN,&length,r->ctx,r->entries,NULLVP);
     vnode_put(root);
     if(error==ENOENT){error=0;goto done;}
     if(error){r->error=error;goto done;}
@@ -129,7 +132,8 @@ static int rd_mount_report_one(mount_t mp,void *argument)
     }
     if(!strcmp(type,"rdprocfs"))type="proc";else if(!strcmp(type,"rdsysfs"))type="sysfs";else if(!strcmp(type,"rddevfs"))type="devtmpfs";else if(!strcmp(type,"rddevpts"))type="devpts";else if(!strcmp(type,"rdcgroup"))type="cgroup2";
     uint64_t id=vfs_mount_id(mp)+1,parent=id;
-    if(mp->mnt_vnodecovered)parent=vfs_mount_id(vnode_mount(mp->mnt_vnodecovered))+1;
+    vnode_t covered=rd_mntview_path_parent(r->entries,mp);
+    if(covered)parent=vfs_mount_id(vnode_mount(covered))+1;
     dev_t device=bind?rd_bind_device(mp):mp->mnt_vfsstat.f_fsid.val[0];
     bool super_readonly=vfs_isrdonly(bind?rd_bind_storage_mount(mp):mp);
     int bytes;
