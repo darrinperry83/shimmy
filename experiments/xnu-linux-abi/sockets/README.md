@@ -129,8 +129,9 @@ readiness remain separate work.
 
 ## Route netlink
 
-Native XNU link and address changes feed the Linux route socket multicast
-groups for links, IPv4 addresses, and IPv6 addresses. Linux subscribers receive
+Native XNU link, address and routing table changes feed the Linux route socket
+multicast groups for links, IPv4 and IPv6 addresses, and IPv4 and IPv6 routes.
+Linux subscribers receive
 the originating group in `sockaddr_nl` and, when requested, a
 `NETLINK_PKTINFO` control record. Unicast dump replies report group zero.
 The routing callbacks copy event state before returning. A kernel worker
@@ -138,8 +139,9 @@ delivers the records through the existing socket queues.
 
 Route table dumps use XNU's native routing table reader. Linux callers can
 enumerate IPv4 and IPv6 routes with their destination prefix, output interface,
-gateway, and main or local table. Route changes and route multicast
-notifications are separate from the dump interface.
+gateway, and main or local table. Route notifications use the same
+encoding as the dump. The kernel captures the native entry before its
+deletion, and captures the final interface after a routing socket addition.
 
 Inside the test Linux userspace, run
 `python3 sockets/route_table_probe.py GATEWAY INTERFACE` with the gateway and
@@ -150,6 +152,11 @@ Run `python3 sockets/route_probe.py` in the test Linux userspace. After it
 prints `RDXNU_ROUTE_SUBSCRIBED`, add and remove the test address
 `192.0.2.78/32` on the disposable guest's native loopback interface. The
 probe checks both notifications, their packet metadata, and membership removal.
+
+The `route_event_probe.py` test listens for IPv4 route addition, gateway
+replacement and deletion, plus IPv6 route addition and deletion. It checks
+the group in both the sender address and the packet information, then
+unsubscribes. Run route changes only inside the disposable test system.
 
 ## DNS stub sockets
 

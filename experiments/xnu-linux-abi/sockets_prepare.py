@@ -125,7 +125,90 @@ rd_soreceive_record(struct socket *so, struct sockaddr **psa, struct uio *uio,
  p,before,s=read('bsd/kern/kern_event.c')
  s=replace_once(s,'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY)error=ENOTSUP;', 'FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_RDXNU_INOTIFY&&FILEGLOB_DTYPE(target->fp_glob)!=DTYPE_SOCKET)error=ENOTSUP;')
  edits[p]=(before,s.encode())
+ p,before,s=read('bsd/net/route_private.h')
+ anchor='extern void sin_set_ifscope(struct sockaddr *, unsigned int);'
+ s=replace_once(s,anchor,'''extern int rd_route_socket_add_locked(struct sockaddr *, struct sockaddr *,
+    struct sockaddr *, int, struct rtentry **, unsigned int);
+extern void rd_linux_rtnl_route_locked(struct rtentry *, int);
+'''+anchor)
+ edits[p]=(before,s.encode())
+ p,before,s=read('bsd/net/route.c')
+ s=replace_once(s,'''static int rtrequest_common_locked(int, struct sockaddr *,
+    struct sockaddr *, struct sockaddr *, int, struct rtentry **,
+    unsigned int);''','''static int rtrequest_common_locked(int, struct sockaddr *,
+    struct sockaddr *, struct sockaddr *, int, struct rtentry **,
+    unsigned int, bool);''')
+ s=replace_once(s,'(flags & ~RTF_IFSCOPE), ret_nrt, IFSCOPE_NONE);',
+     '(flags & ~RTF_IFSCOPE), ret_nrt, IFSCOPE_NONE, false);')
+ s=replace_once(s,'''int
+rtrequest_scoped_locked(int req, struct sockaddr *dst,
+    struct sockaddr *gateway, struct sockaddr *netmask, int flags,
+    struct rtentry **ret_nrt, unsigned int ifscope)''','''static int
+rd_rtrequest_scoped_locked(int req, struct sockaddr *dst,
+    struct sockaddr *gateway, struct sockaddr *netmask, int flags,
+    struct rtentry **ret_nrt, unsigned int ifscope, bool defer_add_notification)''')
+ s=replace_once(s,'''\t           flags, ret_nrt, ifscope);
+}
+
+/*
+ * Do appropriate manipulations''','''\t           flags, ret_nrt, ifscope, defer_add_notification);
+}
+
+int
+rtrequest_scoped_locked(int req, struct sockaddr *dst,
+    struct sockaddr *gateway, struct sockaddr *netmask, int flags,
+    struct rtentry **ret_nrt, unsigned int ifscope)
+{
+    return rd_rtrequest_scoped_locked(req, dst, gateway, netmask, flags, ret_nrt, ifscope, false);
+}
+
+/* Defer the notification until PF_ROUTE applies the requested interface. */
+int
+rd_route_socket_add_locked(struct sockaddr *dst, struct sockaddr *gateway,
+    struct sockaddr *netmask, int flags, struct rtentry **ret_nrt, unsigned int ifscope)
+{
+    return rd_rtrequest_scoped_locked(RTM_ADD, dst, gateway, netmask, flags, ret_nrt, ifscope, true);
+}
+
+/*
+ * Do appropriate manipulations''')
+ s=replace_once(s,'''static int
+rtrequest_common_locked(int req, struct sockaddr *dst0,''','''void rd_linux_rtnl_route(uint32_t, int, int, const struct sockaddr *,
+    const struct sockaddr *, const struct sockaddr *);
+
+void
+rd_linux_rtnl_route_locked(struct rtentry *rt, int operation)
+{
+    RT_LOCK_ASSERT_HELD(rt);
+    if (rt->rt_ifp != NULL)
+        rd_linux_rtnl_route(rt->rt_ifp->if_index, operation, rt->rt_flags,
+            rt_key(rt), rt_mask(rt), rt->rt_gateway);
+}
+
+static int
+rtrequest_common_locked(int req, struct sockaddr *dst0,''')
+ s=replace_once(s,'''struct rtentry **ret_nrt, unsigned int ifscope)
+{
+\tint error = 0;
+\trtentry_ref_t rt;''','''struct rtentry **ret_nrt, unsigned int ifscope, bool defer_add_notification)
+{
+\tint error = 0;
+\trtentry_ref_t rt;''')
+ s=replace_once(s,'\t\told_rt_refcnt = rt->rt_refcnt;\n\t\trt->rt_flags &= ~RTF_UP;',
+     '\t\told_rt_refcnt = rt->rt_refcnt;\n        rd_linux_rtnl_route_locked(rt, RTM_DELETE);\n\t\trt->rt_flags &= ~RTF_UP;')
+ s=replace_once(s,'''\t\tif (req == RTM_ADD &&
+\t\t    !(rt->rt_flags & RTF_HOST) && rt_mask(rt) != NULL) {''','''        if (req == RTM_ADD && !defer_add_notification)
+            rd_linux_rtnl_route_locked(rt, RTM_ADD);
+\t\tif (req == RTM_ADD &&
+\t\t    !(rt->rt_flags & RTF_HOST) && rt_mask(rt) != NULL) {''')
+ edits[p]=(before,s.encode())
  p,before,s=read('bsd/net/rtsock.c')
+ s=replace_once(s,'error = rtrequest_scoped_locked(RTM_ADD,\n\t\t    info.rti_info[RTAX_DST],',
+     'error = rd_route_socket_add_locked(info.rti_info[RTAX_DST],')
+ s=replace_once(s,'\t\t\tRT_REMREF_LOCKED(saved_nrt);\n\t\t\tRT_UNLOCK(saved_nrt);',
+     '            rd_linux_rtnl_route_locked(saved_nrt, RTM_ADD);\n\t\t\tRT_REMREF_LOCKED(saved_nrt);\n\t\t\tRT_UNLOCK(saved_nrt);')
+ s=replace_once(s,'\t\t\troute_event_enqueue_nwk_wq_entry(rt, NULL, ROUTE_ENTRY_REFRESH, NULL, TRUE);',
+     '            rd_linux_rtnl_route_locked(rt, RTM_CHANGE);\n\t\t\troute_event_enqueue_nwk_wq_entry(rt, NULL, ROUTE_ENTRY_REFRESH, NULL, TRUE);')
  s=replace_once(s,'SYSCTL_NODE(_net, PF_ROUTE, routetable, CTLFLAG_RD | CTLFLAG_LOCKED,',
      'SYSCTL_NODE(_net, PF_ROUTE, routetable, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN,')
  s=replace_once(s,'void\nrt_ifmsg(struct ifnet *ifp)', '''bool rd_linux_rtnl_watching(void);

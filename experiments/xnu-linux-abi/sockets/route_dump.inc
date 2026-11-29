@@ -2,6 +2,7 @@
  * Related wire contracts also exist in src/netlink_route_snapshot.c. */
 #include <kern/thread_call.h>
 #include <net/if.h>
+#include <net/if_dl.h>
 #include <net/if_media.h>
 #include <net/if_private.h>
 #include <net/if_types.h>
@@ -32,7 +33,7 @@ enum {
 enum { RD_NL_REQUEST=1, RD_NL_ACK=4, RD_NL_CAPPED=0x100, RD_NL_DUMP=0x300 };
 enum {
     RD_NL_ERROR=2, RD_RTM_NEWLINK=16, RD_RTM_GETLINK=18, RD_RTM_GETADDR=22,
-    RD_RTM_NEWROUTE=24, RD_RTM_GETROUTE=26,
+    RD_RTM_NEWROUTE=24, RD_RTM_DELROUTE=25, RD_RTM_GETROUTE=26,
     RD_RT_TABLE_MAIN=254, RD_RT_TABLE_LOCAL=255,
     RD_RTA_DST=1, RD_RTA_OIF=4, RD_RTA_GATEWAY=5, RD_RTA_TABLE=15,
     RD_RTN_UNICAST=1, RD_RTN_LOCAL=2, RD_RTN_BROADCAST=3, RD_RTN_MULTICAST=5,
@@ -293,41 +294,39 @@ rd_route_interface_snapshot(struct rd_route_dump *dump, bool links, uint8_t fami
  * sockaddr scope handling. Use the kernel-buffer variant of the sysctl. */
 extern int kernel_sysctl(proc_t, int *, size_t, void *, size_t *, void *, size_t);
 
-static int
-rd_route_table_entry(struct rd_route_dump *dump, const struct rt_msghdr2 *header,
-    const uint8_t *cursor, size_t remaining, uint32_t table)
+static bool
+rd_route_exportable(int flags, const struct sockaddr *gateway)
 {
-    int flags=header->rtm_flags;
-    if (!(flags&RTF_UP)) return 0;
-    if ((flags&(RTF_WASCLONED|RTF_LLINFO)) && !(flags&(RTF_LOCAL|RTF_BROADCAST))) return 0;
+    if (!(flags&RTF_UP)) return false;
+    if (flags&(RTF_LOCAL|RTF_BROADCAST)) return true;
+    if (flags&RTF_WASCLONED) return false;
+    if (!(flags&RTF_LLINFO)) return true;
+    /* Darwin also marks explicit on-link host routes LLINFO. Those use a
+     * link-layer gateway with an interface index and no neighbor address. */
+    return (flags&RTF_STATIC) && gateway && gateway->sa_family==AF_LINK &&
+        gateway->sa_len>=offsetof(struct sockaddr_dl,sdl_data) &&
+        ((const struct sockaddr_dl *)gateway)->sdl_alen==0;
+}
 
-    struct sockaddr_storage addresses[3]={};
-    for (unsigned i=0;i<=RTAX_NETMASK;i++) {
-        if (!(header->rtm_addrs & (1U<<i))) continue;
-        if (remaining<4) return EIO;
-        size_t length=cursor[0], padded=length?(length+3)&~3UL:4;
-        if (padded>remaining || length>sizeof(addresses[i])) return EIO;
-        if (i==RTAX_DST && length<2) return EIO;
-        memcpy(&addresses[i],cursor,length);
-        cursor+=padded;
-        remaining-=padded;
-    }
-    sa_family_t family=addresses[RTAX_DST].ss_family;
+static int
+rd_route_table_message(struct rd_route_dump *dump, int flags, uint32_t index,
+    struct sockaddr_storage *dst, const struct sockaddr_storage *netmask,
+    struct sockaddr_storage *gw, uint32_t table, uint16_t message)
+{
+    sa_family_t family=dst->ss_family;
     if (family!=AF_INET && family!=AF_INET6) return 0;
     size_t length=family==AF_INET?4:16;
-    uint32_t index=header->rtm_index;
     uint32_t route_table=flags&(RTF_LOCAL|RTF_BROADCAST)?RD_RT_TABLE_LOCAL:RD_RT_TABLE_MAIN;
     if (table && table!=route_table) return 0;
     uint8_t destination[16]={}, mask[16]={}, gateway[16]={};
-    rd_route_address_bytes(&addresses[RTAX_DST],family,destination);
-    /* Routing masks may be shortened and carry no sa_family. The sockaddr
-     * copies above zero-extend them before extracting the address field. */
-    if (family==AF_INET) memcpy(mask,&((struct sockaddr_in *)&addresses[RTAX_NETMASK])->sin_addr,length);
-    else memcpy(mask,&((struct sockaddr_in6 *)&addresses[RTAX_NETMASK])->sin6_addr,length);
+    rd_route_address_bytes(dst,family,destination);
+    /* Routing masks may be shortened and carry no sa_family. */
+    if (family==AF_INET) memcpy(mask,&((const struct sockaddr_in *)netmask)->sin_addr,length);
+    else memcpy(mask,&((const struct sockaddr_in6 *)netmask)->sin6_addr,length);
     int prefix=flags&RTF_HOST?(int)length*8:rd_route_prefix(mask,length);
     if (prefix<0) return 0;
-    bool through_gateway=(flags&RTF_GATEWAY) && addresses[RTAX_GATEWAY].ss_family==family;
-    if (through_gateway) rd_route_address_bytes(&addresses[RTAX_GATEWAY],family,gateway);
+    bool through_gateway=(flags&RTF_GATEWAY) && gw->ss_family==family;
+    if (through_gateway) rd_route_address_bytes(gw,family,gateway);
 
     struct rd_route_entry entry={
         .family=(uint8_t)rd_sock_linux_family(family),.destination_prefix=(uint8_t)prefix,
@@ -350,8 +349,29 @@ rd_route_table_entry(struct rd_route_dump *dump, const struct rt_msghdr2 *header
     if (prefix) rd_route_attr(dump,RD_RTA_DST,destination,(uint16_t)length);
     if (index) rd_route_attr(dump,RD_RTA_OIF,&index,sizeof(index));
     if (through_gateway) rd_route_attr(dump,RD_RTA_GATEWAY,gateway,(uint16_t)length);
-    rd_route_header(dump,base,RD_RTM_NEWROUTE);
+    rd_route_header(dump,base,message);
     return dump->error;
+}
+
+static int
+rd_route_table_entry(struct rd_route_dump *dump, const struct rt_msghdr2 *header,
+    const uint8_t *cursor, size_t remaining, uint32_t table)
+{
+    struct sockaddr_storage addresses[3]={};
+    for (unsigned i=0;i<=RTAX_NETMASK;i++) {
+        if (!(header->rtm_addrs & (1U<<i))) continue;
+        if (remaining<4) return EIO;
+        size_t length=cursor[0], padded=length?(length+3)&~3UL:4;
+        if (padded>remaining || length>sizeof(addresses[i])) return EIO;
+        if (i==RTAX_DST && length<2) return EIO;
+        memcpy(&addresses[i],cursor,length);
+        cursor+=padded;
+        remaining-=padded;
+    }
+    if (!rd_route_exportable(header->rtm_flags,(const struct sockaddr *)&addresses[RTAX_GATEWAY])) return 0;
+    return rd_route_table_message(dump,header->rtm_flags,header->rtm_index,
+        &addresses[RTAX_DST],&addresses[RTAX_NETMASK],&addresses[RTAX_GATEWAY],
+        table,RD_RTM_NEWROUTE);
 }
 
 static int
@@ -649,6 +669,7 @@ rd_netlink_route_send(proc_t p, struct rd_uevent *endpoint, uio_t uio,
 struct rd_route_event {
     struct rd_route_link link;
     uint32_t mtu, group;
+    int route_flags;
     uint16_t message, interface_flags;
     char name[IFNAMSIZ];
     struct sockaddr_storage local, mask, peer;
@@ -696,6 +717,10 @@ rd_route_deliver(thread_call_param_t arg0 __unused, thread_call_param_t arg1 __u
                 }
                 rd_route_link_message(&dump,event.link,event.name,event.mtu,interface,event.message);
                 if (interface) ifnet_release(interface);
+            } else if (event.group==RD_ROUTE_IPV4_ROUTE_GROUP || event.group==RD_ROUTE_IPV6_ROUTE_GROUP) {
+                int error=rd_route_table_message(&dump,event.route_flags,event.link.index,
+                    &event.local,&event.mask,&event.peer,0,event.message);
+                if (error) dump.used=0;
             } else {
                 int error=rd_route_addr_message(&dump,event.link.index,event.interface_flags,
                     event.name,&event.local,&event.mask,&event.peer,event.message);
@@ -789,5 +814,27 @@ rd_linux_rtnl_address(ifnet_t interface, bool removed, const struct sockaddr *lo
     memcpy(&event.local,local,MIN(local->sa_len,sizeof(event.local)));
     memcpy(&event.mask,mask,MIN(mask->sa_len,sizeof(event.mask)));
     if (peer) memcpy(&event.peer,peer,MIN(peer->sa_len,sizeof(event.peer)));
+    rd_route_post(&event);
+}
+
+void rd_linux_rtnl_route(uint32_t, int, int, const struct sockaddr *,
+    const struct sockaddr *, const struct sockaddr *);
+
+void
+rd_linux_rtnl_route(uint32_t index, int operation, int flags, const struct sockaddr *dst,
+    const struct sockaddr *mask, const struct sockaddr *gateway)
+{
+    if (!rd_linux_rtnl_watching() || !rd_route_exportable(flags,gateway) || !index || !dst ||
+        (dst->sa_family!=AF_INET && dst->sa_family!=AF_INET6)) return;
+    struct rd_route_event event={
+        .link.index=index,.route_flags=flags,
+        .group=dst->sa_family==AF_INET?RD_ROUTE_IPV4_ROUTE_GROUP:RD_ROUTE_IPV6_ROUTE_GROUP,
+        .message=operation==RTM_DELETE?RD_RTM_DELROUTE:RD_RTM_NEWROUTE,
+    };
+    memcpy(&event.local,dst,MIN(dst->sa_len,sizeof(event.local)));
+    if (mask) memcpy(&event.mask,mask,MIN(mask->sa_len,sizeof(event.mask)));
+    /* Link-layer gateway addresses are not part of Linux route messages. */
+    if (gateway && gateway->sa_family==dst->sa_family)
+        memcpy(&event.peer,gateway,MIN(gateway->sa_len,sizeof(event.peer)));
     rd_route_post(&event);
 }
