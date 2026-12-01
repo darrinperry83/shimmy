@@ -43,6 +43,74 @@ getty, networkd and resolved. The compressed archive is 441,237,402 bytes, pinne
 by SHA-256 in [evidence.json](evidence.json). Native XNU full-init, interactive
 input, online package installation and target installation gates remain false.
 
+## Physical installation
+
+The planned installer uses Apple-supplied boot assets fetched locally for the
+supported Mac model and build. The host-side setup prepares a dedicated APFS
+System/Data group, stages matching Recovery and Preboot files, and registers
+an RDXNU entry with Apple Startup Options. A separate case-sensitive APFS
+volume holds the Arch root. Both share the existing APFS container.
+
+The release installer needs an explicit owner handoff in the test group's
+paired One True Recovery. The `physical_recovery.sh` helper defaults to a
+read-only check and verifies the model, boot environment build, APFS volumes,
+kernel file digest, recovery mode, and pairing before its `configure` action
+hands the collection to `kmutil`. It expects a release-specific
+`recovery-target.plist`, the kernel collection, and the native `sha256` helper
+in the same directory. Owner authorization happens locally in Recovery.
+
+The guided path packages `finish_physical_launcher.sh` and
+`finish_physical_install.sh` as **Finish RDXNU Installation**, launched from
+Startup Options using the installer media marker. The launcher checks pairing
+before prompting the owner, scopes the custom-kernel policy to the test group,
+and restores the ordinary startup entry after `kmutil` records the collection.
+Before changing the policy, it detects the board from the hardware device
+tree, locates the target container's Preboot volume, and copies the board's
+global restore ticket to the root of that group's `Restore` directory if
+needed. It requires the existing board-specific personalized ticket and
+preserves it. A missing global ticket previously produced `BYErrorDomain
+Code=504` despite a valid Recovery pairing. The launcher checks that the
+test group is in Permissive Security before invoking `kmutil`.
+
+After first boot, the live recovery environment should offer console access,
+network diagnostics, and installation using Arch's signed packages. Record the
+installed root's UUID and verify it again before using it as a boot or reinstall
+target. Normal package updates use pacman. Kernel and firmware updates follow
+the matched-build policy and retain the last known working boot entry until the
+replacement has booted. An eventual graphical installer can drive these same
+setup and recovery operations.
+
+On Mac14,5, the owner reached paired One True Recovery after selecting
+`RDXNU-Test` as the default startup disk and choosing **Options** from a
+power-button cold start. The installed custom boot object referenced by
+LocalPolicy was unpacked and matched the staged XNU collection byte for byte.
+The first custom boot stalled at the Apple logo. Native kernel execution and
+the live-to-installed Arch round trip remain open release gates. Apple disk
+identifiers can change in Recovery. Use the volume-group UUID for verification.
+
+### Check RDXNU-Test Recovery pairing
+
+On the development Mac, select the registered `RDXNU-Test` entry as the
+temporary startup disk using the Recovery-only setup prompt. Once it confirms
+the selection, shut down fully. Hold the power button until Startup Options
+appears and choose **Options → Continue**. In **Utilities → Terminal**, run:
+
+```sh
+bputil -d -v "$RDXNU_VOLUME_GROUP_UUID"
+```
+
+Set `RDXNU_VOLUME_GROUP_UUID` to the UUID printed by the setup prompt. This
+read-only check runs without mounting the test Data volume. The result must show **One True
+Recovery** and **Paired** before authorizing the custom kernel. If either is
+missing, keep the output for diagnosis and return to **Macintosh HD**.
+
+If an authorized T6020 collection stalls at the Apple logo, build a separate
+entry diagnostic with `make_physical_entry_checkpoint.py`. It redirects the
+original entry to a framebuffer marker and intentionally stops. A red tile
+in the upper-left corner confirms that iBoot passed control to the collection.
+An unchanged logo leaves the result inconclusive. Retain the original
+collection so it can be reauthorized from Recovery after the test.
+
 ## Installer root
 
 `prepare.py` captures an independently pinned, complete package root, including

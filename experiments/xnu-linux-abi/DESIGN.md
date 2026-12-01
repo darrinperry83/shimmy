@@ -198,15 +198,20 @@ python3 link_stock_collection.py --candidate out/t6020/*mounts
 python3 stage_boot_candidate.py --candidate out/t6020/*mounts
 ```
 
-For the first hardware experiment, boot a separate matching full Darwin
-installation with its own recovery and boot policy. The installed RMatrixOS
-Asahi stub is based on 22G74 and contains no matching 25F80 runtime system.
-Add an ordinary APFS volume in the existing container for the test macOS
-install. Let the installer create its System and Data volume group. The
-Arch root uses its own case-sensitive APFS volume. The installation target
-record binds the test volume's original UUID to the exact kernel bundle.
-Run `installer/inspect_physical_target.py <physical-target.json>` to
-recheck that identity and the installed build before using Recovery.
+The first physical path uses Apple's loader directly with the custom XNU
+collection. RDXNU-Test has its own APFS System/Data group, matching 25F80 boot
+files, and a paired Recovery image in the existing APFS container. The first
+registration succeeded, but Tahoe returned to Recovery while attempting to
+boot the stock kernel from that minimal System volume. The owner subsequently
+reached paired One True Recovery, and the custom boot object under `RDXNU-Test`
+was verified against the staged XNU collection. The custom boot then stalled
+at the Apple logo, so execution remains unverified. The existing RMatrixOS
+Asahi stub uses 22G74 and stays available as a separate boot entry.
+
+The installation target record binds the test group to the exact kernel
+bundle. Use `installer/inspect_physical_target.py <physical-target.json>`
+before entering Recovery. See [the physical installation flow](installer/README.md#physical-installation)
+for the owner handoff and the separate case-sensitive Arch root.
 The staged bundle includes a native syscall probe and the original Arch
 dynamic loader to identify the running kernel and test Linux ELF execution.
 The VM console uses AppleParavirtDisplay. Built-in display and keyboard

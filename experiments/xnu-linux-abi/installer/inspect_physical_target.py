@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import plistlib
+import re
 import subprocess
 from pathlib import Path
 
@@ -75,11 +76,31 @@ def inspect(record_path):
             volume.get('APFSVolumeGroupID') != group or not (system_match or snapshot_match)):
         raise ValueError('target mount is not the installed System volume or its booted snapshot')
     system_version = mountpoint / 'System/Library/CoreServices/SystemVersion.plist'
-    installed_build = plistlib.loads(system_version.read_bytes())['ProductBuildVersion']
-    state = 'matching_system' if installed_build == manifest['build'] else 'different_build'
+    guided_finish_enabled = (mountpoint / '.IAPhysicalMedia').is_file()
+    if guided_finish_enabled and not system_version.is_file():
+        system_version = system_version.with_name('SystemVersion-disabled.plist')
+    installed_build = None
+    state = 'paired_volume'
+    if system_version.is_file():
+        installed_build = plistlib.loads(system_version.read_bytes())['ProductBuildVersion']
+        if installed_build != manifest['build']:
+            state = 'different_build'
+        elif (mountpoint / 'sbin/launchd').is_file():
+            state = 'matching_system'
+        else:
+            state = 'matching_stub'
+    preboot = (Path('/System/Volumes/Preboot') / group / 'boot')
+    active_file = preboot / 'active'
+    active = active_file.read_text().strip() if active_file.is_file() else ''
+    registered = re.fullmatch(r'[A-Fa-f0-9]{96}', active) is not None and (preboot / active).is_dir()
+    caches = preboot / active / 'System/Library/Caches/com.apple.kernelcaches'
+    custom_object_present = registered and any(
+        path.is_file() for path in caches.glob('kernelcache.custom.*'))
     return dict(result, device=system['DeviceIdentifier'], volume_uuid=system['DiskUUID'],
                 state=state, installed_build=installed_build, target_volume_group=group,
-                inspected_mountpoint=str(mountpoint), booted_target=booted_target)
+                inspected_mountpoint=str(mountpoint), booted_target=booted_target,
+                guided_finish_enabled=guided_finish_enabled,
+                preboot_registered=registered, custom_boot_object_present=custom_object_present)
 
 
 def main():

@@ -24,6 +24,17 @@ def commands(data):
         yield cmd, offset
         offset += size
 
+def verify_boot_video_layout():
+    # Derive layout declarations from the pinned header, then compile assertions.
+    header = (HERE/'out/xnu/pexpert/pexpert/arm64/boot.h').read_text()
+    video = re.search(r'struct Boot_Video \{.*?\n\};', header, re.S).group(0)
+    boot = re.search(r'typedef struct boot_args \{.*?\n\} boot_args;', header, re.S).group(0)
+    layout = '#include <stdint.h>\n#include <stddef.h>\n#define BOOT_LINE_LENGTH 1024\n' + video + '\ntypedef struct Boot_Video Boot_Video;\n' + boot
+    for field, offset in [('v_baseAddr',40),('v_rowBytes',56),('v_width',64),('v_height',72),('v_depth',80)]:
+        layout += f'\n_Static_assert(offsetof(boot_args, Video) + offsetof(Boot_Video, {field}) == {offset}, "boot video offset");'
+    subprocess.run(['xcrun','clang','-arch','arm64e','-x','c','-fsyntax-only','-'], input=layout, text=True, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kernel', type=Path)
@@ -34,14 +45,7 @@ def main():
     args = parser.parse_args()
     if args.kernel.resolve() == args.output.resolve():
         raise ValueError('source and output must differ')
-    # Derive layout declarations from the pinned header, then compile assertions.
-    header = (HERE/'out/xnu/pexpert/pexpert/arm64/boot.h').read_text()
-    video = re.search(r'struct Boot_Video \{.*?\n\};', header, re.S).group(0)
-    boot = re.search(r'typedef struct boot_args \{.*?\n\} boot_args;', header, re.S).group(0)
-    layout = '#include <stdint.h>\n#include <stddef.h>\n#define BOOT_LINE_LENGTH 1024\n' + video + '\ntypedef struct Boot_Video Boot_Video;\n' + boot
-    for field, offset in [('v_baseAddr',40),('v_rowBytes',56),('v_width',64),('v_height',72),('v_depth',80)]:
-        layout += f'\n_Static_assert(offsetof(boot_args, Video) + offsetof(Boot_Video, {field}) == {offset}, "boot video offset");'
-    subprocess.run(['xcrun','clang','-arch','arm64e','-x','c','-fsyntax-only','-'], input=layout, text=True, check=True)
+    verify_boot_video_layout()
     source = args.kernel.read_bytes()
     if struct.unpack_from('<I', source)[0] != 0xfeedfacf or b'VMAPPLE' not in source:
         raise ValueError('expected VMAPPLE thin Mach-O kernel')
