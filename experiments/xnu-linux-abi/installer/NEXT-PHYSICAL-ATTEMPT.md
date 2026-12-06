@@ -1,8 +1,9 @@
 # Next physical Arch attempt — Mac14,5, build 25F80
 
 The isolated T6020 kernel, native init, and 172-package Arch root passed their
-static checks. The legacy Recovery payload still matches its original receipt;
-the current helper has a separate revision path because its source differs.
+static checks. Both the frozen legacy Recovery payload and a separately staged
+revision with the current helper verify against their own receipts. The
+generated `go` command now pins the revised payload.
 **Arch has not booted on the physical Mac.** A paired Recovery check has now
 been attempted, but its SIP result was not recorded. Capture that result before
 any new boot authorization.
@@ -26,9 +27,9 @@ file proves whether the custom kernel began executing. The previous custom
 boot also stalled at the Apple logo.
 
 **Stop after the paired Recovery check and return to Macintosh HD. Do not
-select RDXNU-Test for another boot yet.** The current Arch candidate needs a
-new receipt-verified Recovery payload, a recorded test-group SIP result with
-bit `0x2`, and an explicit owner-authorized `configure` before a controlled
+select RDXNU-Test for another boot yet.** The current Arch candidate now has a
+new receipt-verified Recovery payload, but still needs a recorded test-group
+SIP result with bit `0x2` and an explicit owner-authorized `configure` before a controlled
 attempt. If the next correctly configured attempt remains inconclusive, a
 separate framebuffer entry checkpoint can test whether iBoot transferred
 control to the collection; it intentionally halts and is not an Arch boot.
@@ -48,12 +49,12 @@ absent`; the current policy must be read in paired Recovery.
 
 The immutable legacy payload on RDXNU-Test Data contains an older
 `physical_recovery.sh` without the new `sip0` guard. Its files still match its
-own receipt, but the repository's source-based payload readiness check now
-reports `conflict`. The existing payload must not be configured as the next
-step. The [updated repository helper](physical_recovery.sh) fails closed on a
-missing or insufficient `sip0` value. `stage_physical_recovery_payload.py
---stage-revision` stages it in a separately named, receipt-verified payload
-without replacing the frozen legacy directory or changing boot policy.
+own receipt, but that legacy payload must not be configured as the next step.
+`stage_physical_recovery_payload.py --stage-revision` has staged the
+[updated repository helper](physical_recovery.sh) in a separate root-owned,
+receipt-verified directory. The updated helper fails closed on a missing or
+insufficient `sip0` value. Staging preserved the frozen legacy directory and
+did not change boot policy.
 The older `finish_physical_install.sh` and `test-entry.sh` flows target earlier
 boot experiments and are not the next Arch attempt.
 
@@ -110,7 +111,8 @@ In the **RDXNU-Test group's paired One True Recovery**, mount only its
 System and Data volumes. The test System UUID is
 `E29F545F-30D6-4978-81A7-A3117E41FD9B`; the test group/Data UUID is
 `ABE5A23B-AF88-4032-8A51-4EF19A07708E`. The installer has staged and
-verified the generated `go` shortcut at the root of test Data. Type just one
+verified the generated `go` shortcut at the root of test Data, pinned to the
+revised payload. Type just one
 command in Recovery Terminal:
 
 ```sh
@@ -142,11 +144,10 @@ so a policy display from before it would not qualify a later boot.
 If `sip0` is absent or its hexadecimal value lacks bit `0x2`, the copied cache
 cannot pass the pinned XNU mapping check under that policy. Establish a
 target-specific policy procedure in paired Recovery, then display the exact
-test group again before proceeding. A separately versioned, receipt-verified
-payload with the updated helper is also required. The explicit
-`--stage-revision` operation preserves the frozen legacy payload as evidence.
-Only after both gates pass should the owner-authorized restore-ticket,
-`kmutil configure-boot`, and controlled boot sequence be resumed.
+test group again before proceeding. The new versioned payload is staged and
+verified, but does not authorize a boot. Only after the policy gate passes
+should the owner-authorized restore-ticket, `kmutil configure-boot`, and
+controlled boot sequence be resumed.
 
 After a physical attempt, return to the ordinary Macintosh HD through
 Startup Options if needed. From primary macOS, compare against the existing

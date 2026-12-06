@@ -107,8 +107,11 @@ BUNDLE --stage` to publish a separate test-Data Recovery payload. These tools
 prepare a controlled physical attempt; they do not establish that dyld loads,
 Arch executes, the keyboard works, or systemd completes a boot.
 
-The current candidate's immutable payload is staged and independently verified
+The current candidate's legacy immutable payload is independently verified
 under `RDXNU-Test - Data/rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127`.
+An updated helper revision is staged in a separate root-owned directory keyed
+by its full helper SHA-256; the generated `go` command pins that revision. Both
+payloads retain their independent receipts.
 The test System remains read-only. The [current physical next steps](NEXT-PHYSICAL-ATTEMPT.md)
 first select RDXNU-Test as the startup installation with the Finder launcher
 [Select RDXNU Recovery.command](Select%20RDXNU%20Recovery.command) or its
@@ -130,8 +133,8 @@ Recovery showed paired but the SIP result was not retained; selecting
 RDXNU-Test as Startup Disk retried its existing boot object and stalled at the
 Apple logo. The active Preboot object predates the staged Arch candidate.
 Return to Macintosh HD after `go`; do not select RDXNU-Test to boot until the
-test-group SIP policy is recorded, a new receipt-verified payload is staged,
-and the candidate is explicitly authorized in paired Recovery. The read-only
+test-group SIP policy is recorded and the revised candidate is explicitly
+authorized in paired Recovery. The read-only
 post-attempt collector found no new Arch boot-status file or panic report, so
 kernel entry remains unproven. The [current physical next steps](NEXT-PHYSICAL-ATTEMPT.md)
 record the evidence and safe next diagnostic.
@@ -148,11 +151,11 @@ does not establish the independent SIP setting. A previous display of this
 test group showed Permissive Security with `sip0: absent`.
 
 The legacy Data-volume copy of `physical_recovery.sh` predates this SIP check.
-Do not run its `configure` action. Its frozen receipt still verifies, but it
-cannot be replaced in place. `stage_physical_recovery_payload.py
---stage-revision` creates a separate, receipt-verified payload containing the
-updated helper. That helper fails closed on missing or insufficient `sip0`
-before calling `kmutil`. This is an unbooted physical candidate; the first RDXNU-Test boot
+Do not run its `configure` action. Its frozen receipt still verifies and was
+not replaced. `stage_physical_recovery_payload.py --stage-revision` created a
+separate, receipt-verified payload containing the updated helper. That helper
+fails closed on missing or insufficient `sip0` before calling `kmutil`. This
+is an unbooted physical candidate; the first RDXNU-Test boot
 must be observed before calling Arch userspace operational.
 
 The exclusive preboot baseline is already saved under
