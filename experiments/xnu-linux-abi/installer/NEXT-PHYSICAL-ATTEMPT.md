@@ -23,6 +23,14 @@ missing or insufficient `sip0` value; it has not been copied into a new payload.
 The older `finish_physical_install.sh` and `test-entry.sh` flows target earlier
 boot experiments and are not the next Arch attempt.
 
+The earlier Recovery photo's `cmp: command not found` came from a superseded
+helper. Its following "root restore manifest ... missing or different" message
+was caused by that failed comparison. The currently staged helper uses its
+bundled SHA-256 tool instead. The test group's Preboot root restore manifest
+exists and matches the staged source; its personalized ticket also exists.
+There is no manifest to regenerate for the read-only check. The generated
+`go` shortcut invokes `inspect`, which stops before restore-ticket handling.
+
 The preboot evidence baseline at
 `experiments/xnu-linux-abi/out/installer/physical-attempt-baseline.json` was
 already captured. It records the exact test and Arch volume UUIDs, a
