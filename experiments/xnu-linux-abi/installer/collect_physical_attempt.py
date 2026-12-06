@@ -42,6 +42,8 @@ RECOVERY_REPORT_BODY = re.compile(
     r'pairing=(?P<pairing>yes|no)\n'
     r'sip_fs_bit_0x2=(?P<sip>yes|no)\n'
     r'staged_inspect=(?P<inspect>pass|fail)\n'
+    r'(?:(?:cache_restricted=(?P<cache>yes|no)\n'
+    r'access_gate=(?P<access>yes|no)\n))?'
     r'arch_candidate_installed_by_go=no\n\Z')
 
 
@@ -302,11 +304,17 @@ def recovery_check_state(data):
             raise ValueError('latest Recovery report format or time changed')
         if stamp != 'unavailable':
             datetime.strptime(stamp, '%Y%m%dT%H%M%SZ')
-        return dict(result, state='verified', captured_utc=stamp,
-                    pairing=body['pairing'], sip_fs_bit_0x2=body['sip'],
-                    staged_inspect=body['inspect'],
-                    arch_candidate_installed_by_go=False,
-                    sha256=hashlib.sha256(content).hexdigest())
+        report = dict(result, state='verified', captured_utc=stamp,
+                      pairing=body['pairing'], sip_fs_bit_0x2=body['sip'],
+                      staged_inspect=body['inspect'],
+                      arch_candidate_installed_by_go=False,
+                      sha256=hashlib.sha256(content).hexdigest())
+        if body['cache'] is not None:
+            if (body['access'] == 'yes') != (body['sip'] == 'yes' or body['cache'] == 'yes'):
+                raise ValueError('Recovery report access gate is inconsistent')
+            report['cache_restricted'] = body['cache']
+            report['access_gate'] = body['access']
+        return report
     except (OSError, ValueError, UnicodeError) as error:
         return {'state': 'unavailable', 'error': str(error)}
 

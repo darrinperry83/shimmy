@@ -19,11 +19,13 @@ import collect_physical_attempt as collector
 class PhysicalAttemptTests(unittest.TestCase):
     @staticmethod
     def recovery_report(data, stamp='20261206T192500Z', pid='412', *, pairing='yes',
-                        sip='no', inspect='pass'):
+                        sip='no', inspect='pass', cache=None, access=None):
         report = data / f'.rdxnu-recovery-check.{stamp}.{pid}'
-        report.write_text(f'captured_utc={stamp}\npairing={pairing}\n'
-                          f'sip_fs_bit_0x2={sip}\nstaged_inspect={inspect}\n'
-                          'arch_candidate_installed_by_go=no\n')
+        body = (f'captured_utc={stamp}\npairing={pairing}\n'
+                f'sip_fs_bit_0x2={sip}\nstaged_inspect={inspect}\n')
+        if cache is not None:
+            body += f'cache_restricted={cache}\naccess_gate={access}\n'
+        report.write_text(body + 'arch_candidate_installed_by_go=no\n')
         report.chmod(0o644)
         return report
 
@@ -129,8 +131,29 @@ class PhysicalAttemptTests(unittest.TestCase):
             self.assertEqual(report['pairing'], 'yes')
             self.assertEqual(report['sip_fs_bit_0x2'], 'yes')
             self.assertEqual(report['staged_inspect'], 'pass')
+            self.assertNotIn('cache_restricted', report)
+            self.assertNotIn('access_gate', report)
             self.assertIs(report['arch_candidate_installed_by_go'], False)
             self.assertEqual(len(report['sha256']), 64)
+
+    def test_recovery_report_v3_checks_cache_alternative_and_rejects_inconsistent_gate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data = Path(temporary)
+            report_file = self.recovery_report(data, cache='yes', access='yes')
+            with self.root_report_metadata(report_file):
+                report = collector.recovery_check_state(data)
+            self.assertEqual(report['state'], 'verified')
+            self.assertEqual(report['sip_fs_bit_0x2'], 'no')
+            self.assertEqual(report['cache_restricted'], 'yes')
+            self.assertEqual(report['access_gate'], 'yes')
+            report_file = self.recovery_report(data, cache='no', access='yes')
+            with self.root_report_metadata(report_file):
+                self.assertEqual(collector.recovery_check_state(data)['state'],
+                                 'unavailable')
+            report_file = self.recovery_report(data, cache='yes', access=None)
+            with self.root_report_metadata(report_file):
+                self.assertEqual(collector.recovery_check_state(data)['state'],
+                                 'unavailable')
 
     def test_recovery_report_rejects_symlink_oversize_and_bad_fields(self):
         with tempfile.TemporaryDirectory() as temporary:

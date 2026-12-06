@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shlex
 import stat
 import subprocess
@@ -26,6 +27,7 @@ import uuid
 
 sys.dont_write_bytecode = True
 import physical_volume as volume
+import physical_runtime_plan as runtime
 import prepare_physical_boot as boot
 import prepare_physical_root as arch_root
 
@@ -267,11 +269,27 @@ def verify_frozen_payload(path, bundle, gate):
     return receipt, digest(receipt_path)
 
 
-def shortcut_bytes(payload, receipt_sha256, helper_sha256, tool_sha256, *, version=2):
+def cache_names():
+    """Bind the generated check to the thirteen pinned runtime destinations."""
+    files = runtime.PINNED[2:]
+    names = []
+    if len(files) != 13:
+        raise ValueError('pinned dyld cache file count changed')
+    for name, _, destination, _, _ in files:
+        if (not re.fullmatch(r'dyld_shared_cache_arm64e(?:\.[0-9]{2}'
+                             r'(?:\.(?:dylddata|dyldreadonly|dyldlinkedit))?)?', name) or
+                destination != '/System/Library/dyld/' + name or name in names):
+            raise ValueError('pinned dyld cache destination changed')
+        names.append(name)
+    return names
+
+
+def shortcut_bytes(payload, receipt_sha256, helper_sha256, tool_sha256, *, version=3):
     """Render a self-checking Recovery command for one immutable payload.
 
     Version 1 is kept byte-for-byte for a verified migration of the first
     published shortcut. Version 2 saves a nonsecret, macOS-readable report.
+    Version 3 also accepts a fully restricted dyld cache as the access gate.
     """
     hashes = (receipt_sha256, helper_sha256, tool_sha256)
     if any(len(value) != 64 or any(
@@ -348,7 +366,7 @@ printf 'RDXNU_CHECK staged_inspect=%s configure_not_run=1\n' "$inspector"
         script = script.replace(old, new)
     if version == 1:
         return script.encode('ascii')
-    if version != 2:
+    if version not in {2, 3}:
         raise ValueError('unsupported Recovery shortcut version')
     script = script.replace(
         '# Generated read-only RDXNU Recovery check. Never authorizes or configures boot.',
@@ -378,6 +396,60 @@ printf '%s\n' \
     if script.count(old_tail) != 1:
         raise ValueError('Recovery shortcut template changed unexpectedly')
     script = script.replace(old_tail, new_tail, 1)
+    if version == 2:
+        return script.encode('ascii')
+
+    names = ' '.join(cache_names())
+    cache_check = r'''cache_restricted=no
+system_mount=$(field "$system" MountPoint 2>/dev/null || :)
+cache_restricted_on_system() {
+    root=$1
+    case "$root" in /Volumes/*) ;; *) return 1 ;; esac
+    [ -d "$root" ] && [ ! -L "$root" ] || return 1
+    for directory in "$root/System" "$root/System/Library" "$root/System/Library/dyld"; do
+        [ -d "$directory" ] && [ ! -L "$directory" ] || return 1
+    done
+    root_device=$(/usr/bin/stat -f '%d' "$root" 2>/dev/null) || return 1
+    case "$root_device" in ''|*[!0-9]*) return 1 ;; esac
+    for name in __CACHE_NAMES__; do
+        file=$root/System/Library/dyld/$name
+        [ -f "$file" ] && [ ! -L "$file" ] || return 1
+        owner=$(/usr/bin/stat -f '%u' "$file" 2>/dev/null) || return 1
+        group_owner=$(/usr/bin/stat -f '%g' "$file" 2>/dev/null) || return 1
+        flags=$(/usr/bin/stat -f '%f' "$file" 2>/dev/null) || return 1
+        device=$(/usr/bin/stat -f '%d' "$file" 2>/dev/null) || return 1
+        [ "$owner" = 0 ] && [ "$group_owner" = 0 ] &&
+            [ "$device" = "$root_device" ] || return 1
+        case "$flags" in ''|*[!0-9]*) return 1 ;; esac
+        [ "$((flags & 524288))" -eq 524288 ] || return 1
+    done
+}
+if cache_restricted_on_system "$system_mount"; then cache_restricted=yes; fi
+access_gate=no
+if [ "$sip_fs" = yes ] || [ "$cache_restricted" = yes ]; then access_gate=yes; fi
+printf 'RDXNU_CHECK cache_restricted=%s access_gate=%s\n' "$cache_restricted" "$access_gate"
+'''.replace('__CACHE_NAMES__', names)
+    anchor = "stamp=$(/bin/date -u '+%Y%m%dT%H%M%SZ' 2>/dev/null || printf unavailable)"
+    if script.count(anchor) != 1:
+        raise ValueError('Recovery shortcut report anchor changed unexpectedly')
+    script = script.replace(anchor, cache_check + anchor, 1)
+    old_report = r'''printf 'captured_utc=%s\npairing=%s\nsip_fs_bit_0x2=%s\nstaged_inspect=%s\narch_candidate_installed_by_go=no\n' \
+        "$stamp" "$paired" "$sip_fs" "$inspector"'''
+    new_report = r'''printf 'captured_utc=%s\npairing=%s\nsip_fs_bit_0x2=%s\nstaged_inspect=%s\ncache_restricted=%s\naccess_gate=%s\narch_candidate_installed_by_go=no\n' \
+        "$stamp" "$paired" "$sip_fs" "$inspector" "$cache_restricted" "$access_gate"'''
+    if script.count(old_report) != 1:
+        raise ValueError('Recovery shortcut report template changed unexpectedly')
+    script = script.replace(old_report, new_report, 1)
+    old_gate = '[ "$paired" = yes ] && [ "$sip_fs" = yes ] && [ "$inspector" = pass ] || exit 3'
+    if script.count(old_gate) != 1:
+        raise ValueError('Recovery shortcut success gate changed unexpectedly')
+    script = script.replace(old_gate,
+                            '[ "$paired" = yes ] && [ "$access_gate" = yes ] && '
+                            '[ "$inspector" = pass ] || exit 3', 1)
+    script = script.replace(
+        'RDXNU_STOP: Do not boot RDXNU-Test on this check alone. Return to Macintosh HD.',
+        'RDXNU_STOP: Do not boot RDXNU-Test until the verified configure step succeeds.',
+        1)
     return script.encode('ascii')
 
 
@@ -530,12 +602,18 @@ def stage_shortcut(candidate, *, refresh=False):
                               receipt['files']['sha256']['sha256'])
     previous = shortcut_bytes(payload.name, receipt_sha256,
                               receipt['files']['physical_recovery.sh']['sha256'],
-                              receipt['files']['sha256']['sha256'], version=1)
+                              receipt['files']['sha256']['sha256'], version=2)
+    first = shortcut_bytes(payload.name, receipt_sha256,
+                           receipt['files']['physical_recovery.sh']['sha256'],
+                           receipt['files']['sha256']['sha256'], version=1)
     state = shortcut_state(boot.DATA, expected)
     if state == 'conflict':
         if not refresh:
             raise ValueError('Recovery shortcut requires explicit --refresh-check')
-        replace_verified_shortcut(boot.DATA, previous, expected)
+        if shortcut_state(boot.DATA, previous) == 'verified':
+            replace_verified_shortcut(boot.DATA, previous, expected)
+        else:
+            replace_verified_shortcut(boot.DATA, first, expected)
     if state == 'absent':
         publish_shortcut(boot.DATA, expected)
     volume.expected_volume(boot.DATA, volume.TEST_GROUP, volume.TEST_GROUP)
@@ -555,8 +633,9 @@ def command_text(path):
     return {
         'inspect': f'/bin/sh {helper} inspect',
         'display_test_group_policy': f'/usr/bin/bputil -d -v {volume.TEST_GROUP}',
-        'next_step': 'Stop after read-only inspection; verify test-group sip0 bit 0x2 '
-                     'and a current versioned payload before any policy change or configure.',
+        'next_step': 'Stop after read-only inspection; verify pairing and the '
+                     'cache access gate (SIP bit 0x2 or 13 restricted cache files) '
+                     'before any configure action.',
     }
 
 
@@ -733,17 +812,41 @@ def stage_revision(candidate):
     target = boot.DATA / name
     if str(target) != gate['recovery_payload_plan']['revision_payload_directory']:
         raise ValueError('revised Recovery payload path differs from physical boot gate')
-    old_shortcut = shortcut_bytes(
-        old_name, old_receipt_sha256,
-        old_receipt['files']['physical_recovery.sh']['sha256'],
-        old_receipt['files']['sha256']['sha256'])
     new_receipt_sha256 = hashlib.sha256(sources['payload-receipt.json'][1]).hexdigest()
     new_shortcut = shortcut_bytes(
         name, new_receipt_sha256, helper_sha256, inventory['sha256']['sha256'])
-    old_shortcut_state = shortcut_state(boot.DATA, old_shortcut)
     new_shortcut_state = shortcut_state(boot.DATA, new_shortcut)
-    if old_shortcut_state != 'verified' and new_shortcut_state != 'verified':
-        raise ValueError('Recovery shortcut is neither the verified prior nor revised version')
+    prior_payloads = [(old_path, old_receipt, old_receipt_sha256)]
+    for path in sorted(boot.DATA.glob(old_name + '-h*')):
+        if path.name == name:
+            continue
+        suffix = path.name[len(old_name) + 2:]
+        if (len(suffix) != 64 or
+                any(character not in '0123456789abcdef' for character in suffix)):
+            raise ValueError(f'ambiguous Recovery revision directory: {path.name}')
+        prior_receipt, prior_sha256 = verify_frozen_payload(path, bundle, gate)
+        if prior_receipt['files']['physical_recovery.sh']['sha256'] != suffix:
+            raise ValueError(f'Recovery revision name disagrees with receipt: {path.name}')
+        prior_payloads.append((path, prior_receipt, prior_sha256))
+    previous_matches = []
+    for path, previous_receipt, previous_sha256 in prior_payloads:
+        versions = (1, 2, 3) if path == old_path else (2, 3)
+        for version in versions:
+            previous = shortcut_bytes(
+                path.name, previous_sha256,
+                previous_receipt['files']['physical_recovery.sh']['sha256'],
+                previous_receipt['files']['sha256']['sha256'], version=version)
+            if shortcut_state(boot.DATA, previous) == 'verified':
+                previous_matches.append((path, previous_receipt, previous, version))
+    if len(previous_matches) + (new_shortcut_state == 'verified') != 1:
+        raise ValueError('Recovery shortcut is not one unambiguous verified prior or revised version')
+    if previous_matches:
+        previous_path, previous_receipt, old_shortcut, previous_version = previous_matches[0]
+        if previous_receipt['files']['physical_recovery.sh']['sha256'] == helper_sha256:
+            raise ValueError('Recovery helper has no new revision to stage')
+    else:
+        previous_path = None
+        previous_version = None
     partial = sorted(item.name for item in boot.DATA.glob(
         TEMP_PREFIX + gate['candidate_kernel_uuid'].lower() + '-*'))
     if partial:
@@ -770,6 +873,8 @@ def stage_revision(candidate):
     return {
         'schema': 1, 'state': state,
         'legacy_payload_directory': str(old_path),
+        'previous_payload_directory': str(previous_path) if previous_path else None,
+        'previous_shortcut_version': previous_version,
         'payload_directory': str(target),
         'payload_receipt_sha256': receipt_sha256,
         'recovery_helper_sha256': helper_sha256,

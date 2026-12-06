@@ -3,6 +3,7 @@
 
 import hashlib
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -25,10 +26,13 @@ class RecoveryShortcutTests(unittest.TestCase):
         self.assertIn("payload=$data/" + PAYLOAD, script)
         self.assertIn('RDXNU_CHECK pairing=', script)
         self.assertIn('sip_fs_bit_0x2=', script)
+        self.assertIn('cache_restricted=', script)
+        self.assertIn('access_gate=', script)
         self.assertIn('physical_recovery.sh\" inspect', script)
         self.assertIn('/usr/bin/bputil -d -v', script)
         self.assertIn('arch_candidate_installed_by_go=no', script)
-        self.assertIn('Do not boot RDXNU-Test on this check alone', script)
+        self.assertIn('Do not boot RDXNU-Test until the verified configure step succeeds',
+                      script)
         self.assertIn('RDXNU_CHECK report_saved=', script)
         self.assertNotIn('/usr/bin/bputil -n', script)
         self.assertNotIn('physical_recovery.sh\" configure', script)
@@ -47,6 +51,11 @@ class RecoveryShortcutTests(unittest.TestCase):
             version=1)
         self.assertEqual(hashlib.sha256(previous).hexdigest(),
                          '833ace5257050939726e41931b491c96fcbcdd44a49ec8f5698809e977cb13fb')
+
+    def test_v2_renderer_is_byte_identical_for_recovery_migration(self):
+        prior = stage.shortcut_bytes(PAYLOAD, RECEIPT, HELPER, TOOL, version=2)
+        self.assertEqual(hashlib.sha256(prior).hexdigest(),
+                         'a8df42b7ae95a63e73cb8272669a9ada03a97ee6c74625d44fd19d35e3869cb0')
 
     def test_revised_shortcut_requires_full_matching_helper_hash(self):
         revised = stage.payload_name('1316C8CD-A918-3136-BBD7-585213331127', HELPER)
@@ -68,14 +77,16 @@ class RecoveryShortcutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             setup = ('set -eu\n'
                      f'data={directory!r}\n'
-                     'paired=yes\nsip_fs=no\ninspector=pass\n')
+                     'paired=yes\nsip_fs=no\ninspector=pass\n'
+                     'cache_restricted=yes\naccess_gate=yes\n')
             completed = subprocess.run(['/bin/sh'], input=setup + block,
                                        text=True, capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
             reports = list(Path(directory).glob('.rdxnu-recovery-check.*'))
             self.assertEqual(len(reports), 1)
             self.assertEqual(reports[0].stat().st_mode & 0o777, 0o644)
-            self.assertIn('pairing=yes\nsip_fs_bit_0x2=no\nstaged_inspect=pass',
+            self.assertIn('pairing=yes\nsip_fs_bit_0x2=no\nstaged_inspect=pass\n'
+                          'cache_restricted=yes\naccess_gate=yes\n',
                           reports[0].read_text())
             self.assertIn('RDXNU_CHECK report_saved=', completed.stdout)
 
@@ -90,6 +101,59 @@ class RecoveryShortcutTests(unittest.TestCase):
             self.assertEqual(attempted.returncode, 0, attempted.stderr)
             self.assertIn('report_save_failed=1', attempted.stdout)
             self.assertEqual(outside.read_text(), 'keep')
+
+    def test_v3_cache_access_gate_reports_and_requires_pairing_and_inspection(self):
+        script = stage.shortcut_bytes(PAYLOAD, RECEIPT, HELPER, TOOL).decode('ascii')
+        block = script[script.index('cache_restricted=no'):]
+        block = block.replace(
+            'system_mount=$(field "$system" MountPoint 2>/dev/null || :)',
+            'system_mount="$test_mount"', 1)
+        block = block.replace('case "$root" in /Volumes/*)', 'case "$root" in /*)', 1)
+        block = block.replace('/usr/bin/stat', 'fake_stat')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = root / 'System/Library/dyld'
+            cache.mkdir(parents=True)
+            for name in stage.cache_names():
+                (cache / name).write_bytes(b'cache')
+            first = str(cache / stage.cache_names()[0])
+            stat_function = '''fake_stat() {
+    case "$2" in
+        %u|%g) printf 0 ;;
+        %d) printf 7 ;;
+        %f) if [ "$missing_flag" = "$3" ]; then printf 0; else printf 524288; fi ;;
+        *) return 1 ;;
+    esac
+}
+'''
+
+            def run(*, missing='', sip='no', paired='yes', inspector='pass'):
+                setup = ('set -eu\n' +
+                         'data=' + shlex.quote(str(root)) + '\n' +
+                         'test_mount=' + shlex.quote(str(root)) + '\n' +
+                         'missing_flag=' + shlex.quote(missing) + '\n' +
+                         'sip_fs=' + sip + '\n' +
+                         'paired=' + paired + '\n' +
+                         'inspector=' + inspector + '\n' + stat_function)
+                result = subprocess.run(['/bin/sh'], input=setup + block,
+                                        text=True, capture_output=True)
+                marker = 'RDXNU_CHECK report_saved='
+                self.assertIn(marker, result.stdout, result.stderr)
+                report = Path(result.stdout.split(marker, 1)[1].splitlines()[0])
+                return result, report.read_text()
+
+            result, report = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('cache_restricted=yes\naccess_gate=yes\n', report)
+            self.assertIn('RDXNU_STOP: go only inspected Recovery', result.stdout)
+            result, report = run(missing=first)
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertIn('cache_restricted=no\naccess_gate=no\n', report)
+            result, report = run(missing=first, sip='yes')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('cache_restricted=no\naccess_gate=yes\n', report)
+            self.assertEqual(run(paired='no')[0].returncode, 3)
+            self.assertEqual(run(inspector='fail')[0].returncode, 3)
 
     def test_bputil_failure_reports_error_with_unset_variable_guard(self):
         script = stage.shortcut_bytes(PAYLOAD, RECEIPT, HELPER, TOOL).decode('ascii')
