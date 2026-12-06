@@ -54,8 +54,10 @@ selected. Boot RDXNU-Test once and photograph any text, panic, progress bar,
 or change from the static logo. `-v` may be filtered by the test group's boot
 policy, so another static logo remains inconclusive.
 
-After returning to Macintosh HD through Startup Options, restore the original
-value:
+After returning to Macintosh HD through Startup Options, double-click
+[Restore Verbose Boot.command](Restore%20Verbose%20Boot.command) in Finder,
+enter the administrator password in Terminal, and wait for its verified
+success message. The equivalent Terminal command is:
 
 ```sh
 sudo python3 experiments/xnu-linux-abi/installer/verbose_boot_args.py --restore

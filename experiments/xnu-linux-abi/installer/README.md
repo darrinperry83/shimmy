@@ -148,7 +148,9 @@ in `-v`, and the private receipt exists. **Do not run `--enable` again.**
 The status plan and `--restore` need `sudo` while that root-owned receipt
 exists; a non-root plan reports `receipt-requires-root`. The current `go`
 and `install` checks need not be rerun. See the linked next steps for the
-root plan and restore command.
+root plan. After the attempt, double-click
+[Restore Verbose Boot.command](Restore%20Verbose%20Boot.command) in primary
+macOS to restore the original boot arguments with an administrator prompt.
 
 For a new installation attempt on this Mac, the Finder launcher
 [Stage RDXNU Recovery.command](Stage%20RDXNU%20Recovery.command) stages the
