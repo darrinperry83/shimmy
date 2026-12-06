@@ -30,22 +30,60 @@ read-only test System, a verified Arch root and staged payload, no native boot
 status file, and no recent panic reports. It is a local generated artifact and
 is not committed to Git.
 
-## When physically at the Mac
+## Select the correct paired Recovery first
 
-Enter the **RDXNU-Test group's paired One True Recovery**. Mount only its
-System and Data volumes. The test System UUID is
-`E29F545F-30D6-4978-81A7-A3117E41FD9B`; the test group/Data UUID is
-`ABE5A23B-AF88-4032-8A51-4EF19A07708E`. Use the Data volume's actual
-Recovery mount path if it differs from the path below. These commands only
-inspect the staged target and display its policy:
+`Security Mode: 1` describes the test group's policy; it does **not** show
+that the current Recovery session is paired to it. On this Mac, read-only
+`bless --getBoot` currently identifies Macintosh HD (`/dev/disk4s1`) as the
+selected startup installation, while the registered RDXNU-Test entry is
+`/dev/disk4s8`. [Apple's paired recoveryOS guidance](https://support.apple.com/en-hk/guide/security/sec4cf9d63a6/web)
+explains that holding power from shutdown loads Recovery paired with the
+**selected startup installation**. The ordinary Macintosh HD Recovery and
+fallback Recovery cannot authorize changes for this test group.
+
+From primary macOS, open this repository's `installer` folder in Finder and
+double-click [Select RDXNU Recovery.command](Select%20RDXNU%20Recovery.command).
+It checks the exact System/Data group and the active RDXNU-Test Preboot entry,
+then prompts the Mac owner before changing the temporary startup selection.
+It does not reboot or modify LocalPolicy. The underlying Python selector's
+default action is read-only; these are the equivalent Terminal commands if
+needed for diagnosis:
 
 ```sh
-D='/Volumes/RDXNU-Test - Data/rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127'
-/bin/sh "$D/physical_recovery.sh" inspect
-/usr/bin/bputil -d -v ABE5A23B-AF88-4032-8A51-4EF19A07708E
+python3 experiments/xnu-linux-abi/installer/select_paired_recovery.py
+sudo python3 experiments/xnu-linux-abi/installer/select_paired_recovery.py --select
 ```
 
-Stop and record the `Security Mode` and `SIP Status ... (sip0)` lines. Do not
+After it confirms RDXNU-Test is selected, **shut down fully**. From the off
+state, press and hold the power button once until Startup Options appears;
+choose **Options → Continue**. A normal Restart could try to boot the test
+System instead of entering Recovery. If the selector cannot verify the target
+or its Preboot entry, stop and use Macintosh HD. The test group was paired by
+this selection route on an earlier attempt, but the new Recovery session must
+verify pairing again. Selection alone does not prove pairing.
+
+## Read-only checks in Recovery
+
+In the **RDXNU-Test group's paired One True Recovery**, mount only its
+System and Data volumes. The test System UUID is
+`E29F545F-30D6-4978-81A7-A3117E41FD9B`; the test group/Data UUID is
+`ABE5A23B-AF88-4032-8A51-4EF19A07708E`. The installer has staged and
+verified the generated `go` shortcut at the root of test Data. Type just one
+command in Recovery Terminal:
+
+```sh
+sh /Volumes/RDXNU*Data/go
+```
+
+The shortcut verifies the mounted target and frozen payload, displays the
+test group's pairing, security, and SIP policy, then runs the staged helper's
+read-only `inspect` action. It never configures a kernel or changes policy.
+If test Data appears under a different Recovery mount name, use its actual
+`/Volumes/<name>/go` path instead. If it reports an identity mismatch, stop.
+
+Stop and record the `OS Pairing Status`, `Security Mode`, and `SIP Status ...
+(sip0)` lines. Require **One True recoveryOS** and **Paired** for RDXNU-Test
+before interpreting its SIP policy. Do not
 run the staged helper's `prepare-restore` or `configure`, or `bputil -n`, at
 this inspection step. `bputil -n` recreates LocalPolicy and can clear `sip0`,
 so a policy display from before it would not qualify a later boot.

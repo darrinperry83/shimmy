@@ -31,6 +31,10 @@ RENAME_EXCL = 0x00000004  # macOS sys/stdio.h, renameatx_np(2)
 COPY_BLOCK = 8 * 1024 * 1024
 NAME_PREFIX = 'rdxnu-arch-attempt-'
 TEMP_PREFIX = '.rdxnu-arch-stage-'
+SHORTCUT_NAME = 'go'
+SHORTCUT_TEMP_PREFIX = '.rdxnu-check-'
+SHORTCUT_MODE = 0o755
+VOLUMES = Path('/Volumes')
 FILES = {
     'kernel.development.t6020.kc': 0o644,
     'physical_recovery.sh': 0o644,
@@ -197,6 +201,236 @@ def verify_payload(path, inventory, gate):
     return receipt
 
 
+def verify_frozen_payload(path, bundle, gate):
+    """Verify an already staged payload against its own immutable receipt.
+
+    This deliberately does not compare the old staged helper with the current
+    repository source. That comparison is the separate source-readiness gate.
+    """
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError('frozen Recovery payload directory is missing or unsafe')
+    metadata = path.stat()
+    if metadata.st_uid != 0 or stat.S_IMODE(metadata.st_mode) != 0o755:
+        raise ValueError('frozen Recovery payload directory owner/mode changed')
+    if {item.name for item in path.iterdir()} != set(FILES):
+        raise ValueError('frozen Recovery payload file set changed')
+    receipt_path = boot.regular(path / 'payload-receipt.json')
+    receipt_info = receipt_path.stat()
+    if (receipt_info.st_uid != 0 or
+            stat.S_IMODE(receipt_info.st_mode) != FILES['payload-receipt.json']):
+        raise ValueError('frozen Recovery receipt owner/mode changed')
+    receipt = json.loads(receipt_path.read_text())
+    if (receipt.get('schema') != 1 or
+            receipt.get('state') != 'staged-for-controlled-attempt' or
+            receipt.get('model') != volume.MODEL or
+            receipt.get('build') != volume.BUILD or
+            receipt.get('board') != 'j414cap' or
+            receipt.get('kernel_uuid') != gate['candidate_kernel_uuid'] or
+            receipt.get('collection_sha256') != gate['candidate_collection_sha256'] or
+            receipt.get('native_init_sha256') != gate['candidate_native_init_sha256'] or
+            receipt.get('target_system_uuid') != volume.TEST_SYSTEM or
+            receipt.get('target_group_uuid') != volume.TEST_GROUP or
+            receipt.get('data_volume_uuid') != volume.TEST_GROUP or
+            receipt.get('container_uuid') != volume.CONTAINER_UUID or
+            receipt.get('bootable') is not False or
+            set(receipt.get('files', {})) != set(FILES) - {'payload-receipt.json'}):
+        raise ValueError('frozen Recovery receipt does not match the exact candidate')
+    for name, expected in receipt['files'].items():
+        file = boot.regular(path / name)
+        info = file.stat()
+        if (info.st_uid != 0 or stat.S_IMODE(info.st_mode) != FILES[name] or
+                info.st_size != expected['size'] or digest(file) != expected['sha256']):
+            raise ValueError(f'frozen Recovery payload file changed: {name}')
+    if (receipt['files']['kernel.development.t6020.kc']['sha256'] !=
+            gate['candidate_collection_sha256'] or
+            receipt['files']['manifest.json']['sha256'] !=
+            digest(boot.regular(bundle / 'manifest.json')) or
+            digest(boot.regular(boot.STAGE_RECEIPT)) !=
+            receipt['runtime_stage_receipt_sha256'] or
+            digest(boot.regular(arch_root.HANDOFF_RECEIPT)) !=
+            receipt['root_handoff_receipt_sha256']):
+        raise ValueError('frozen Recovery payload no longer matches its staged inputs')
+    return receipt, digest(receipt_path)
+
+
+def shortcut_bytes(payload, receipt_sha256, helper_sha256, tool_sha256):
+    """Render a self-checking, read-only Recovery command for one payload."""
+    try:
+        suffix = payload.removeprefix(NAME_PREFIX)
+        canonical = NAME_PREFIX + str(uuid.UUID(suffix))
+    except (AttributeError, ValueError) as error:
+        raise ValueError('unsafe Recovery shortcut payload name') from error
+    hashes = (receipt_sha256, helper_sha256, tool_sha256)
+    if (payload != canonical or any(len(value) != 64 or any(
+            character not in '0123456789abcdef' for character in value)
+            for value in hashes)):
+        raise ValueError('unsafe Recovery shortcut input')
+    script = r'''#!/bin/sh
+# Generated read-only RDXNU Recovery check. Never authorizes or configures boot.
+set -eu
+fail() { printf 'RDXNU_CHECK_FAIL %s\n' "$*" >&2; exit 2; }
+data=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || fail 'Data path is unavailable'
+case "$data" in /Volumes/*) ;; *) fail 'Run from the mounted RDXNU-Test Data volume' ;; esac
+info=$(/usr/sbin/diskutil info -plist "$data") || fail 'Data volume is unavailable'
+field() { printf '%s\n' "$1" | /usr/bin/plutil -extract "$2" raw - 2>/dev/null; }
+[ "$(field "$info" VolumeUUID)" = '__GROUP__' ] || fail 'Wrong Data volume UUID'
+[ "$(field "$info" APFSVolumeGroupID)" = '__GROUP__' ] || fail 'Wrong Data volume group'
+[ "$(field "$info" MountPoint)" = "$data" ] || fail 'Data mount path changed'
+container=$(field "$info" APFSContainerReference) || fail 'Data container unavailable'
+system=$(/usr/sbin/diskutil info -plist '__SYSTEM__') || fail 'Test System unavailable'
+[ "$(field "$system" VolumeUUID)" = '__SYSTEM__' ] || fail 'Wrong test System UUID'
+[ "$(field "$system" APFSVolumeGroupID)" = '__GROUP__' ] || fail 'Wrong test System group'
+[ "$(field "$system" APFSContainerReference)" = "$container" ] || fail 'Test volumes are in different containers'
+container_info=$(/usr/sbin/diskutil apfs list -plist "$container") || fail 'Container unavailable'
+[ "$(field "$container_info" Containers.0.APFSContainerUUID)" = '__CONTAINER__' ] || fail 'Wrong APFS container'
+payload=$data/__PAYLOAD__
+[ -d "$payload" ] && [ ! -L "$payload" ] || fail 'Staged payload is missing or unsafe'
+[ -f "$payload/payload-receipt.json" ] && [ ! -L "$payload/payload-receipt.json" ] || fail 'Payload receipt is unsafe'
+[ -f "$payload/sha256" ] && [ ! -L "$payload/sha256" ] || fail 'Payload SHA-256 helper is unsafe'
+[ -f "$payload/physical_recovery.sh" ] && [ ! -L "$payload/physical_recovery.sh" ] || fail 'Payload inspector is unsafe'
+[ "$("$payload/sha256" "$payload/sha256")" = '__TOOL_SHA__' ] || fail 'Payload SHA-256 helper changed'
+[ "$("$payload/sha256" "$payload/payload-receipt.json")" = '__RECEIPT_SHA__' ] || fail 'Payload receipt changed'
+[ "$("$payload/sha256" "$payload/physical_recovery.sh")" = '__HELPER_SHA__' ] || fail 'Payload inspector changed'
+if policy=$(/usr/bin/bputil -d -v '__GROUP__' 2>&1); then
+    :
+else
+    printf '%s\n' "${policy-}"
+    fail 'Policy display failed'
+fi
+printf '%s\n' "$policy" | /usr/bin/grep -E 'OS Pairing Status|Security Mode:|SIP Status:|one true recoveryOS' || :
+paired=no
+if printf '%s\n' "$policy" | /usr/bin/grep -Eqi 'one true recoveryOS' &&
+   printf '%s\n' "$policy" | /usr/bin/grep -Eqi 'OS Pairing Status[[:space:]]*:[[:space:]]*Paired([[:space:]]|$)'; then
+    paired=yes
+fi
+sip0=$(printf '%s\n' "$policy" | /usr/bin/sed -nE 's/^[[:space:]]*SIP Status:.*\(sip0\):[[:space:]]*([[:xdigit:]]+)[[:space:]]*$/\1/p')
+sip_fs=no
+case "$sip0" in
+    ''|*[!0123456789abcdefABCDEF]*) ;;
+    *) if [ "${#sip0}" -le 16 ] && [ "$((0x$sip0 & 2))" -eq 2 ]; then sip_fs=yes; fi ;;
+esac
+printf 'RDXNU_CHECK pairing=%s sip_fs_bit_0x2=%s\n' "$paired" "$sip_fs"
+inspector=fail
+if /bin/sh "$payload/physical_recovery.sh" inspect; then inspector=pass; fi
+printf 'RDXNU_CHECK staged_inspect=%s configure_not_run=1\n' "$inspector"
+[ "$paired" = yes ] && [ "$sip_fs" = yes ] && [ "$inspector" = pass ] || exit 3
+'''
+    for old, new in (('__GROUP__', volume.TEST_GROUP),
+                     ('__SYSTEM__', volume.TEST_SYSTEM),
+                     ('__CONTAINER__', volume.CONTAINER_UUID),
+                     ('__PAYLOAD__', payload),
+                     ('__RECEIPT_SHA__', receipt_sha256),
+                     ('__HELPER_SHA__', helper_sha256),
+                     ('__TOOL_SHA__', tool_sha256)):
+        script = script.replace(old, new)
+    return script.encode('ascii')
+
+
+def shortcut_state(data, expected):
+    path = data / SHORTCUT_NAME
+    if not path.exists() and not path.is_symlink():
+        return 'absent'
+    if path.is_symlink() or not path.is_file():
+        return 'conflict'
+    info = path.stat()
+    if (info.st_uid not in {0, data.stat().st_uid} or
+            stat.S_IMODE(info.st_mode) != SHORTCUT_MODE or
+            info.st_size != len(expected) or
+            path.read_bytes() != expected):
+        return 'conflict'
+    return 'verified'
+
+
+def publish_shortcut(data, expected):
+    """Publish one Data-owned helper; never replace an existing file."""
+    state = shortcut_state(data, expected)
+    if state == 'verified':
+        return 'verified'
+    if state != 'absent':
+        raise ValueError('an unexpected Recovery shortcut already exists')
+    temporary = SHORTCUT_TEMP_PREFIX + uuid.uuid4().hex
+    parent_fd = os.open(data, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    descriptor = None
+    try:
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=parent_fd)
+        view = memoryview(expected)
+        while view:
+            written = os.write(descriptor, view)
+            if written <= 0:
+                raise OSError('short write while staging Recovery shortcut')
+            view = view[written:]
+        if os.geteuid() == 0:
+            os.fchown(descriptor, 0, 0)
+        os.fchmod(descriptor, SHORTCUT_MODE)
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+        os.link(temporary, SHORTCUT_NAME, src_dir_fd=parent_fd, dst_dir_fd=parent_fd,
+                follow_symlinks=False)
+        os.unlink(temporary, dir_fd=parent_fd)
+        os.fsync(parent_fd)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        try:
+            os.unlink(temporary, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        os.close(parent_fd)
+    if shortcut_state(data, expected) != 'verified':
+        raise ValueError('published Recovery shortcut failed verification')
+    return 'published'
+
+
+def shortcut_command(data):
+    """Keep the typed Recovery path short, but reject an ambiguous host name."""
+    mounts = sorted(VOLUMES.glob('RDXNU*Data'))
+    if mounts != [data]:
+        raise ValueError('short Recovery path is not unique for the mounted test Data volume')
+    others = [path for path in VOLUMES.glob('RDXNU*Data/go')
+              if path != data / SHORTCUT_NAME]
+    if others:
+        raise ValueError('another Recovery shortcut matches the short path')
+    return 'sh /Volumes/RDXNU*Data/go'
+
+
+def stage_shortcut(candidate):
+    """Publish a read-only shortcut for the existing frozen payload only."""
+    bundle = Path(candidate).absolute()
+    gate = boot.inspect(bundle)
+    if gate['ready_for_controlled_physical_attempt'] is not True:
+        raise ValueError('kernel, runtime, or Arch root gate is not verified')
+    current = volume.container()
+    data_info = volume.expected_volume(boot.DATA, volume.TEST_GROUP, volume.TEST_GROUP)
+    if (data_info.get('WritableVolume') is not True or
+            data_info.get('APFSContainerReference') != current['ContainerReference'] or
+            boot.DATA.is_symlink() or not boot.DATA.is_dir() or
+            os.geteuid() not in {0, boot.DATA.stat().st_uid}):
+        raise ValueError('shortcut publication requires the exact writable test Data owner')
+    command = shortcut_command(boot.DATA)
+    payload = boot.DATA / payload_name(gate['candidate_kernel_uuid'])
+    receipt, receipt_sha256 = verify_frozen_payload(payload, bundle, gate)
+    expected = shortcut_bytes(payload.name, receipt_sha256,
+                              receipt['files']['physical_recovery.sh']['sha256'],
+                              receipt['files']['sha256']['sha256'])
+    state = shortcut_state(boot.DATA, expected)
+    if state == 'conflict':
+        raise ValueError('Recovery shortcut already exists with unexpected content or metadata')
+    if state == 'absent':
+        publish_shortcut(boot.DATA, expected)
+    volume.expected_volume(boot.DATA, volume.TEST_GROUP, volume.TEST_GROUP)
+    if shortcut_state(boot.DATA, expected) != 'verified':
+        raise ValueError('Recovery shortcut did not verify after publication')
+    return {
+        'schema': 1, 'state': 'verified', 'shortcut': str(boot.DATA / SHORTCUT_NAME),
+        'typed_command': command, 'payload_directory': str(payload),
+        'payload_receipt_sha256': receipt_sha256,
+        'kernel_uuid': receipt['kernel_uuid'], 'policy_changed': False,
+        'boot_configured': False,
+    }
+
+
 def command_text(path):
     helper = shlex.quote(str(path / 'physical_recovery.sh'))
     return {
@@ -271,6 +505,12 @@ def stage(candidate):
     if current['CapacityFree'] < sum(item['size'] for item in inventory.values()) + volume.MIN_FREE:
         raise ValueError('insufficient APFS container space for payload and reserve')
     name = payload_name(gate['candidate_kernel_uuid'])
+    short_command = shortcut_command(boot.DATA)
+    expected_shortcut = shortcut_bytes(
+        name, hashlib.sha256(sources['payload-receipt.json'][1]).hexdigest(),
+        inventory['physical_recovery.sh']['sha256'], inventory['sha256']['sha256'])
+    if shortcut_state(boot.DATA, expected_shortcut) == 'conflict':
+        raise ValueError('Recovery shortcut already exists for another payload')
     temporary = TEMP_PREFIX + gate['candidate_kernel_uuid'].lower() + '-' + uuid.uuid4().hex
     parent_fd = os.open(boot.DATA, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -302,12 +542,14 @@ def stage(candidate):
         os.close(parent_fd)
     target = boot.DATA / name
     receipt = verify_payload(target, inventory, gate)
+    publish_shortcut(boot.DATA, expected_shortcut)
     return {
         'schema': 1, 'state': 'staged-for-controlled-attempt',
         'payload_directory': str(target),
         'kernel_uuid': receipt['kernel_uuid'],
         'collection_sha256': receipt['collection_sha256'],
         'recovery_commands': command_text(target),
+        'shortcut_command': short_command,
         'physical_boot_proven': False,
         'arch_boot_proven': False,
         'bootable': False,
@@ -318,11 +560,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--candidate', type=Path, required=True,
                         help='immutable offline T6020 physical bundle to inspect')
-    parser.add_argument('--stage', action='store_true',
-                        help='explicit root-only publish to verified RDXNU-Test Data')
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument('--stage', action='store_true',
+                         help='explicit root-only publish to verified RDXNU-Test Data')
+    actions.add_argument('--stage-check', action='store_true',
+                         help='publish the read-only Data-root go shortcut for a frozen payload')
     args = parser.parse_args()
     try:
-        result = stage(args.candidate) if args.stage else inspect(args.candidate)
+        result = (stage(args.candidate) if args.stage else
+                  stage_shortcut(args.candidate) if args.stage_check else
+                  inspect(args.candidate))
         print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError,
             json.JSONDecodeError) as error:

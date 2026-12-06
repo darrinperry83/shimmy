@@ -110,19 +110,20 @@ Arch executes, the keyboard works, or systemd completes a boot.
 The current candidate's immutable payload is staged and independently verified
 under `RDXNU-Test - Data/rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127`.
 The test System remains read-only. The [current physical next steps](NEXT-PHYSICAL-ATTEMPT.md)
-start with read-only inspection in the test group's paired One True Recovery.
-Mount its System and Data volumes, then locate that folder on the mounted Data
-volume. When it appears at the same path as on this macOS host, run:
+first select RDXNU-Test as the startup installation with the Finder launcher
+[Select RDXNU Recovery.command](Select%20RDXNU%20Recovery.command) or its
+tracked `select_paired_recovery.py` helper, then inspect its paired One True Recovery.
+Mount its System and Data volumes. The installer has staged and verified the
+generated Data-root `go` shortcut. Run this one command in Recovery Terminal:
 
 ```sh
-D='/Volumes/RDXNU-Test - Data/rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127'
-/bin/sh "$D/physical_recovery.sh" inspect
-/usr/bin/bputil -d -v ABE5A23B-AF88-4032-8A51-4EF19A07708E
+sh /Volumes/RDXNU*Data/go
 ```
 
 Use the Data volume's actual Recovery mount path if it differs. Stop on any
-failed check. The helper verifies the paired Recovery session, target volumes,
-build and collection hash. **Stop after these read-only checks.** The displayed
+failed check. The shortcut verifies the exact volumes and frozen payload,
+displays pairing and SIP policy, and invokes the staged helper's read-only
+`inspect` action. **Stop after these read-only checks.** The displayed
 policy's `SIP Status ... (sip0)` must have a
 hexadecimal value with bit `0x2` set (`CSR_ALLOW_UNRESTRICTED_FS`). An `absent`
 value does not pass. The copied dyld cache lacks the `restricted` file flag;
@@ -200,19 +201,14 @@ identifiers can change in Recovery. Use the volume-group UUID for verification.
 
 ### Check RDXNU-Test Recovery pairing
 
-On the development Mac, select the registered `RDXNU-Test` entry as the
-temporary startup disk using the Recovery-only setup prompt. Once it confirms
-the selection, shut down fully. Hold the power button until Startup Options
-appears and choose **Options → Continue**. In **Utilities → Terminal**, run:
-
-```sh
-bputil -d -v "$RDXNU_VOLUME_GROUP_UUID"
-```
-
-Set `RDXNU_VOLUME_GROUP_UUID` to the UUID printed by the setup prompt. This
-read-only check runs without mounting the test Data volume. The result must show **One True
-Recovery** and **Paired** before authorizing the custom kernel. If either is
-missing, keep the output for diagnosis and return to **Macintosh HD**.
+For this physical attempt, use the [paired Recovery selection and short check
+steps](NEXT-PHYSICAL-ATTEMPT.md). The Finder launcher selects the verified
+RDXNU-Test entry only after owner authentication. Shut down fully, hold power
+from the off state, and choose **Options → Continue**. Mount RDXNU-Test System
+and Data, then run `sh /Volumes/RDXNU*Data/go` in **Utilities → Terminal**.
+The read-only output must show **One True Recovery** and **Paired** for the test
+group before any custom kernel authorization. If either is missing, keep the
+output for diagnosis and return to **Macintosh HD**.
 
 If an authorized T6020 collection stalls at the Apple logo, build a separate
 entry diagnostic with `make_physical_entry_checkpoint.py`. It redirects the
