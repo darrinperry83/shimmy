@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Inventory the running stock hardware stack; hash firmware without changing it."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -16,8 +17,11 @@ def capture(*args):
 
 
 def file_hash(path, algorithm="sha256"):
+    digest = hashlib.new(algorithm)
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, algorithm).hexdigest()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def der_node(data, offset, limit):
@@ -70,7 +74,7 @@ def loaded_drivers(text):
     return entries
 
 
-def main():
+def main(output_dir=None):
     build = capture("sw_vers", "-buildVersion").decode().strip()
     expected = json.loads((HERE / "dependencies.json").read_text())["release"]
     if f"({build})" not in expected:
@@ -156,7 +160,7 @@ def main():
               "on_demand_firmware_device_mapping_complete": False,
               "complete_stock_stack_loading_proven": False,
               "custom_boot_firmware_staged": False}
-    target = OUT / "driver-check"
+    target = Path(output_dir) if output_dir is not None else OUT / "driver-check"
     target.mkdir(parents=True, exist_ok=True)
     (target / "stock-inventory.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"Stock target: {model}/{board}, {build}; {len(report['loaded_drivers'])} loaded Apple components")
@@ -165,7 +169,10 @@ def main():
     print(f"DriverKit: {len(dexts)} installed extensions inventoried; load state not established")
     if not report["active_fud_digests_passed"]:
         raise SystemExit("active firmware digest gate failed")
+    return report
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, help="inventory output directory (default: out/driver-check)")
+    main(parser.parse_args().out)

@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +20,63 @@ import vtable_gate
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 CONFIG = json.loads((HERE / "dependencies.json").read_text())
+
+
+def machine_configs(xnu):
+    """Read physical and VM ARM64 machine configurations from pinned XNU."""
+    definitions = (Path(xnu) / "makedefs/MakeInc.def").read_text()
+    matches = re.findall(r"^SUPPORTED_ARM64_MACHINE_CONFIGS\s*=\s*([^\n#]+)$",
+                         definitions, re.MULTILINE)
+    physical = [tuple(value.split()) for value in matches if "VMAPPLE" in value.split()]
+    if len(physical) != 1:
+        raise ValueError("cannot identify XNU ARM64 machine configurations")
+    machines = physical[0]
+    if (not machines or len(set(machines)) != len(machines) or
+            any(not re.fullmatch(r"(?:T[0-9]{4}|VMAPPLE)", name)
+                for name in machines)):
+        raise ValueError("invalid XNU ARM64 machine configurations")
+    return machines
+
+
+def pinned_build():
+    match = re.search(r"\(([A-Z0-9]+)\)$", CONFIG["release"])
+    if not match:
+        raise ValueError("dependencies.json has no pinned macOS build")
+    return match.group(1)
+
+
+def validate_machine_assets(kdk, machine, xnu):
+    """Reject an absent XNU configuration or mismatched KDK before compiling."""
+    if machine not in machine_configs(xnu):
+        raise ValueError(f"{machine} is not an ARM64 machine configuration in pinned XNU")
+    kdk = Path(kdk)
+    version = kdk / "System/Library/CoreServices/SystemVersion.plist"
+    if (not version.is_file() or
+            plistlib.loads(version.read_bytes()).get("ProductBuildVersion") != pinned_build()):
+        raise ValueError(f"KDK does not match pinned macOS build {pinned_build()}")
+    kernels = kdk / "System/Library/Kernels"
+    support = kdk / "System/Library/KernelSupport"
+    expected = (kernels / f"kernel.development.{machine.lower()}",
+                support / f"lib{machine}.os.DEVELOPMENT.a")
+    missing = [str(path) for path in expected if not path.is_file()]
+    if missing:
+        raise ValueError(f"KDK lacks {machine} DEVELOPMENT assets: {', '.join(missing)}")
+    return expected
+
+
+def artifact_root(machine):
+    """Keep legacy receipts while isolating every other machine build."""
+    if machine == "T6020":
+        return OUT
+    return OUT / machine.lower()
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def run(*args, cwd=None, log=None, env=None):
@@ -49,8 +108,7 @@ def extract_kdk(spec=None, artifacts=OUT):
     if not image.exists():
         run("curl", "-fL", "--retry", "3", "--connect-timeout", "30",
             spec["url"], "-o", image)
-    with image.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    digest = sha256_file(image)
     if digest != spec["sha256"]:
         raise ValueError("KDK digest mismatch; refusing extraction")
     expanded = artifacts / "kdk-expanded"
@@ -150,10 +208,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", action="store_true", help="fetch pinned dependencies and extract KDK")
     parser.add_argument("--build", action="store_true")
-    parser.add_argument("--machine", choices=("T6020", "VMAPPLE"), default="T6020")
+    parser.add_argument("--machine", default="T6020",
+                        help="XNU ARM64 machine configuration; validated against pinned XNU and KDK")
     args = parser.parse_args()
-    machine = args.machine
-    artifacts = OUT if machine == "T6020" else OUT / "vmapple"
+    machine = args.machine.upper()
+    if not re.fullmatch(r"(?:T[0-9]{4}|VMAPPLE)", machine):
+        parser.error("--machine must be an XNU ARM64 machine configuration")
+    artifacts = artifact_root(machine)
     if not args.prepare and not args.build:
         parser.error("choose --prepare and/or --build")
     OUT.mkdir(exist_ok=True)
@@ -162,6 +223,7 @@ def main():
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     sources()
     kdk = extract_kdk()
+    validate_machine_assets(kdk, machine, OUT / "xnu")
     private = prepare_source(kdk)
     sdk = OUT / "MacOSX26.5.sdk"
     if not sdk.exists():
@@ -197,8 +259,9 @@ def main():
     log = artifacts / "kernel-kdk-build.log"
     result_file = artifacts / "kernel-build-result.json"
     report = {"command": command, "state": "building", "returncode": None,
-              "log": str(log), "modified_kernel_booted": False,
-              "driver_compatibility_proven": False}
+              "machine": machine, "pinned_build": pinned_build(),
+              "driver_compatibility_proven": False, "boot_qualified": False,
+              "log": str(log), "modified_kernel_booted": False}
     result_file.write_text(json.dumps(report, indent=2) + "\n")
     record = OUT / f"xnu/BUILD/obj/DEVELOPMENT_ARM64_{machine}/libkern/DEVELOPMENT/OSKextVersion.o.json"
     built_firehose = record.is_file()
@@ -218,10 +281,12 @@ def main():
             report["artifact"] = audit_kernel.audit(kernel, artifacts)
             if machine == "T6020":
                 report["sep_interfaces"] = audit_sep.audit()
-            else:
+            elif machine == "VMAPPLE":
                 report["vtables"] = vtable_gate.audit(machine)
                 if not report["vtables"]["vtable_gate_passed"]:
                     raise ValueError("VMAPPLE vtable audit failed")
+            else:
+                report["machine_specific_driver_gate"] = "not qualified"
         except Exception as error:
             report.update(state="audit_failed", audit_error=str(error))
             result_file.write_text(json.dumps(report, indent=2) + "\n")

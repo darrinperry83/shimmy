@@ -5,7 +5,7 @@ Default is a read-only plan. --create adds one case-sensitive volume to the
 existing VM container; it never formats an existing volume or changes partitions.
 All diskutil invocations run through Tart RPC, never on the development Mac.
 """
-import argparse,json,os,plistlib,subprocess,uuid,fcntl
+import argparse,json,os,plistlib,re,subprocess,uuid,fcntl
 from contextlib import contextmanager
 from pathlib import Path
 ABI=Path(__file__).resolve().parent.parent
@@ -19,6 +19,22 @@ SYSTEM_TARGET='/Library/RDXNU/arch-system'
 SYSTEM_MANIFEST=ABI/'out/installer/vm-system-volume.json'
 TRIAL_NAME='RDXNUArchTrial'
 TRIAL_MANIFEST=ABI/'out/installer/vm-trial-volume.json'
+
+def trial_slot(value):
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,15}',value):
+        raise argparse.ArgumentTypeError('use 1–16 lowercase letters, digits or hyphens')
+    return value
+
+def trial_volume(slot):
+    if slot is None:return TRIAL_MANIFEST,TRIAL_NAME
+    return TRIAL_MANIFEST.with_name(f'vm-trial-volume-{slot}.json'),f'{TRIAL_NAME}-{slot}'
+
+def recorded_systems():
+    yield SYSTEM_MANIFEST,SYSTEM_NAME
+    yield trial_volume(None)
+    for path in TRIAL_MANIFEST.parent.glob('vm-trial-volume-*.json'):
+        suffix=path.stem.removeprefix('vm-trial-volume-')
+        yield trial_volume(trial_slot(suffix))
 
 @contextmanager
 def volume_lock():
@@ -83,44 +99,49 @@ def mount_recorded(record,c,*,name=NAME,target=TARGET):
         if mounted:rpc('/usr/sbin/diskutil','unmount',record['volume_uuid'])
         rpc('/usr/sbin/diskutil','mount','-mountPoint',target,record['volume_uuid'])
 
-def select_system(record,c,name,other_manifest,other_name):
+def select_system(record,c,name):
     check_record(record,c,name,SYSTEM_TARGET)
     previous=None
-    if other_manifest.exists():
+    try:mounted=info(SYSTEM_TARGET)
+    except RuntimeError:mounted={}
+    for other_manifest,other_name in recorded_systems():
+        if other_name==name or not other_manifest.exists():continue
         other=json.loads(other_manifest.read_text())
-        try:mounted=info(SYSTEM_TARGET)
-        except RuntimeError:mounted={}
         if mounted.get('VolumeUUID')==other['volume_uuid']:
             verify(other,c,name=other_name,target=SYSTEM_TARGET)
             ensure_root_idle()
             rpc('/usr/sbin/diskutil','unmount',other['volume_uuid'])
-            previous=other
+            previous=(other,other_name)
+            break
     try:
         mount_recorded(record,c,name=name,target=SYSTEM_TARGET)
         return verify(record,c,name=name,target=SYSTEM_TARGET)
     except (RuntimeError, ValueError):
         if previous is not None:
+            other,other_name=previous
             if info(record['volume_uuid']).get('MountPoint') in (
                     SYSTEM_TARGET,'/System/Volumes/Data'+SYSTEM_TARGET):
                 rpc('/usr/sbin/diskutil','unmount',record['volume_uuid'])
-            mount_recorded(previous,c,name=other_name,target=SYSTEM_TARGET)
-            verify(previous,c,name=other_name,target=SYSTEM_TARGET)
+            mount_recorded(other,c,name=other_name,target=SYSTEM_TARGET)
+            verify(other,c,name=other_name,target=SYSTEM_TARGET)
         raise
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--create',action='store_true');parser.add_argument('--mount',action='store_true')
     parser.add_argument('--system',action='store_true',help='verify or mount the separately recorded installed system volume')
-    parser.add_argument('--trial',action='store_true',help='select the system installed during a recovery trial')
+    trials=parser.add_mutually_exclusive_group()
+    trials.add_argument('--trial',action='store_true',help='select the system installed during a recovery trial')
+    trials.add_argument('--trial-slot',type=trial_slot,help='select a named recovery trial')
     args=parser.parse_args()
-    if args.trial and not args.system:parser.error('--trial requires --system')
+    if (args.trial or args.trial_slot) and not args.system:parser.error('trial selection requires --system')
     if args.system and args.create:parser.error('--system requires an existing installed volume record')
     c=container()
     if args.system:
-        manifest,name,other=(TRIAL_MANIFEST,TRIAL_NAME,SYSTEM_MANIFEST) if args.trial else (SYSTEM_MANIFEST,SYSTEM_NAME,TRIAL_MANIFEST)
+        manifest,name=trial_volume(args.trial_slot) if args.trial or args.trial_slot else (SYSTEM_MANIFEST,SYSTEM_NAME)
         record=json.loads(manifest.read_text())
         if record.get('install_state')!='configured':raise ValueError('installed system is not configured')
         if args.mount:
-            fs=select_system(record,c,name,other,SYSTEM_NAME if args.trial else TRIAL_NAME)
+            fs=select_system(record,c,name)
         else:
             fs=verify(record,c,name=name,target=SYSTEM_TARGET)
         print(json.dumps(dict(record,verified=True,device=fs['DeviceIdentifier']),indent=2));return

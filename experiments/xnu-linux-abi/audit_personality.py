@@ -16,7 +16,8 @@ ROOT=HERE/'out/xnu'
 
 def overlay_profile(build):
     args=SimpleNamespace(with_elf=build['elf_experiment'],with_arch_loader=build['arch_loader_experiment'],
-        startup_entry_mode=build['startup_entry_mode'])
+        startup_entry_mode=build['startup_entry_mode'],
+        with_physical_boot=build.get('physical_boot_experiment',False))
     for feature in ('console','terminal','core','memory','files','startup','paths','process','interp','events','reactor','launch','subreaper','domain','pid','mounts'):
         setattr(args,'with_linux_'+feature,build.get('linux_'+feature+'_experiment',False))
     return args

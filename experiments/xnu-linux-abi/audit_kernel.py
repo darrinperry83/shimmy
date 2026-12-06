@@ -42,8 +42,11 @@ def audit(kernel=KERNEL, output=OUT):
         raise ValueError("kernel UUID unavailable")
     if f"UUID: {match.group(1)} (arm64e)" not in capture("xcrun", "dwarfdump", "--uuid", unstripped):
         raise ValueError("stripped and unstripped kernels come from different builds")
+    digest_hash = hashlib.sha256()
     with kernel.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+            digest_hash.update(block)
+    digest = digest_hash.hexdigest()
     report = {"kernel": str(kernel), "sha256": digest, "uuid": match.group(1),
               "size": kernel.stat().st_size, "architecture": "arm64e",
               "checks": checks, "full_xnu_compiled": True,

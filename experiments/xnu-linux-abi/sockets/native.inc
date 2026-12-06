@@ -447,7 +447,9 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
   fp_drop(p,(int)a[0],fp,0);return error?-rd_linux_socket_errno(error):0;
  }
  bool netlink_send=s->uevent&&(nr==206||nr==211||nr==269);
- if(s->uevent&&nr!=207&&nr!=212&&!netlink_send&&!((nr==208||nr==209)&&a[1]==1&&(a[2]==2||a[2]==4||a[2]==7||a[2]==8||a[2]==16))){
+ bool timeout_option=a[1]==RD_SOL_SOCKET&&(a[2]==20||a[2]==21||a[2]==66||a[2]==67);
+ if(s->uevent&&nr!=207&&nr!=212&&!netlink_send&&!((nr==208||nr==209)&&a[1]==1&&
+     (a[2]==2||a[2]==4||a[2]==7||a[2]==8||a[2]==16||timeout_option))){
   error=rd_uevent_call(p,s->uevent,nr,a);
   fp_drop(p,(int)a[0],fp,0);return error?-rd_linux_socket_errno(error):0;
  }
@@ -489,7 +491,7 @@ int64_t rd_linux_socket_call(proc_t p,uint64_t nr,const uint64_t a[6])
       (a[1]==41&&a[2]==RD_IPV6_RECVERR&&SOCK_DOM(so)==AF_INET6))
    error=rd_udp_error_option(s,nr==208,a);
   else if(a[1]!=1)error=ENOPROTOOPT;
-  else if(a[2]==20||a[2]==21||a[2]==66||a[2]==67)error=rd_sock_timeout(p,so,nr==208,a);
+  else if(timeout_option)error=rd_sock_timeout(p,so,nr==208,a);
   else if(nr==209&&a[2]==RD_SO_PEERGROUPS)error=rd_sock_peer_groups(s,a[3],a[4]);
   else if(nr==209&&(a[2]==2||a[2]==17||a[2]==30||a[2]==38||a[2]==39)){
    uint32_t capacity=0;if(copyin(a[4],&capacity,4))error=EFAULT;

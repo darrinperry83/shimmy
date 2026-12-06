@@ -1,4 +1,83 @@
-# Status — current checkpoint 28 November 2026
+# Status — current checkpoint 6 December 2026
+
+Physical Mac14,5 bring-up remains blocked before Arch boot. Follow the
+[current physical next steps](installer/NEXT-PHYSICAL-ATTEMPT.md) before any
+Recovery policy action. The paired
+Recovery run of the entry checkpoint stopped because Recovery lacks `cmp`; the
+staged and root j414cap restore manifests actually match. The Recovery helper
+now compares them with its native SHA-256 utility and refuses to configure the
+intentionally halting entry checkpoint.
+
+An isolated T6020 DEVELOPMENT kernel selects `/sbin/rdxnu-init` before
+launchd and admits the Linux ELF/domain without global boot arguments. Its
+BTI-disabled kernel UUID is `1316C8CD-A918-3136-BBD7-585213331127`.
+The linked collection preserves all 357 stock driver entries and is staged
+offline under `out/boot-candidates/0186fe43b32e004a-boot-35e68f979e20`.
+It is not installed or boot-proven. The signed native init can resolve a pinned
+APFS volume UUID, attempt to mount it, run original Arch Bash `--version` as a
+bounded Linux-domain proof, then attempt original Arch systemd. The required
+runtime has 163 transitive images, mostly in 13 arm64e dyld cache files
+totaling about 5.8 GB.
+
+A dedicated case-sensitive `RDXNUArch` APFSX volume was created in the exact
+test container, UUID `D94CC427-2B57-46AF-8C8E-6B6A56C98DC6`. It now holds
+the verified 172-package Arch root. Deployment checked 20 pinned files,
+ownership, the package database and the handoff SHA-256
+`fb8b2a5634035176f7a50e0495f9f78ff36073b07919323800b677b1456e156f`.
+The isolated RDXNU-Test System now contains the signed native init, dyld,
+`mount_apfs`, all 13 cache files, `/dev`, the Arch handoff and a matching
+runtime-stage receipt. All 18 staged assets verify, and the System is mounted
+read-only again. The kernel/runtime/root gate passes its static checks.
+An immutable Recovery payload for that candidate was staged and its own
+receipt verifies at
+`/Volumes/RDXNU-Test - Data/rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127`.
+The repository Recovery helper now has a stronger SIP gate, so the current-source
+payload preflight reports a conflict against the older immutable staged helper;
+do not configure it until the test-group SIP bit is independently verified or
+a new payload is staged. No new kernel was installed and no boot policy was
+changed. Paired Recovery owner authorization is still required. Early physical
+dyld lookup, Arch ELF execution, console input and full original systemd boot
+remain unqualified.
+A read-only preboot baseline now records the exact test volumes, verified Arch
+root, verified staged payload, absent native status file and recent panic set.
+The post-attempt collector compares against it after a return to primary macOS;
+an absent or stale status remains an unknown pre-mount outcome. A fresh mode
+0600 status file can be detected by metadata without administrator access, but
+its milestone value requires root to read.
+Apple dyld source supports the staged `/System/Library/dyld` cache location and
+all 13 cache files verify their signatures. The staged copies lack the
+`restricted` filesystem flag. Pinned XNU permits mapping such a cache only
+when the test boot's `CSR_ALLOW_UNRESTRICTED_FS` policy bit is set. An older
+read-only policy capture for this test group had Permissive Security with SIP
+enabled; its current `sip0` is not available without paired Recovery/root.
+Inspect that exact group's `sip0` and require bit `0x2` before configuring the
+custom collection. The current immutable Recovery payload does not enforce
+this newer check.
+An isolated [physical keyboard prototype](physical_input/README.md) now links
+Apple's HID event-server calls and sends synthetic key events through the
+existing US ASCII mapper to a real local PTY. Shift, control, Alt, Backspace,
+arrow keys and bounded-queue behavior passed. It has not opened the HID
+server; early process-1 service registration, restricted entitlements, TCC,
+and delivery from the built-in keyboard remain untested. It is not part of
+the staged candidate.
+
+The new [per-Mac compile path](BUILD-FOR-MAC.md) detects the running stock
+model, board, build and XNU machine configuration, cross-checks the device
+tree and exact KDK kernel UUID, and builds into a target-bound receipt. On this
+Mac both the probe and full Linux personality commands produced audited T6020
+kernels and target-bound receipts; the latter matches the staged candidate's
+kernel UUID `1316C8CD-A918-3136-BBD7-585213331127`.
+A separate T6030 cross-build passed for both the probe kernel and the full
+experimental Linux personality, including its pinned KDK entry bridge and
+unchanged baseline assembly offsets. Eleven physical configurations in this
+25F80 KDK have pinned bridge inputs, but no second physical Mac has been
+tested. The new per-Mac offline linker rebuilt the full stock-driver collection
+on this Mac14,5: 357 exact fileset identifiers, the custom kernel UUID and all
+356 stock driver UUIDs unchanged. Its SHA-256
+`0186fe43b32e004a100f0806a00d8d68b7015d6d563252620cfa138a867b1a2b`
+matches the staged candidate. `kmutil inspect` passed. This demonstrates the
+repeatable compile-and-link path on the one tested host; runtime driver
+compatibility and physical boot remain unqualified.
 
 Current integration checkpoint: `FED604C5-454E-3E97-B0F7-359BD7CA0ABA` passes
 31 default and 33 experimental qualification groups. Native Unix streams,

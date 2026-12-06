@@ -9,7 +9,7 @@ from driver_gate import OUT, digest
 from stock_inventory import im4p_object
 
 
-def main(candidate=None):
+def main(candidate=None, *, allow_no_bti=False):
     reports = OUT / "driver-check"
     gate = json.loads((reports / "preboot-report.json").read_text())
     if not gate["driver_preboot_gate_passed"]:
@@ -17,6 +17,9 @@ def main(candidate=None):
     if candidate:
         from audit_personality import audit
         audit(candidate)
+        build = json.loads((candidate / "build-result.json").read_text())
+        if build["bti_enforcement_disabled"] and not allow_no_bti:
+            raise ValueError("BTI-disabled physical candidate requires --allow-no-bti")
         link = json.loads((candidate / "collection-result.json").read_text())
         if (link["driver_variant"] != "release" or link["different_stock_driver_uuids"] or
                 not link["startup_linked_entry"]["original_apple_helpers_retained"]):
@@ -49,7 +52,23 @@ def main(candidate=None):
         reference = json.loads((OUT / "arch-loader/package-manifest.json").read_text())
         if digest(sources[-1][0]) != reference["files"]["ld-linux-aarch64.so.1"]:
             raise ValueError("Arch loader changed after reference preparation")
-    destination = OUT / "boot-candidates" / link["sha256"][:16]
+        if build.get("physical_boot_experiment", False):
+            bootstrap_path = OUT / "physical-bootstrap/rdxnu-init"
+            bootstrap_receipt_path = OUT / "physical-bootstrap/receipt.json"
+            bootstrap_receipt = json.loads(bootstrap_receipt_path.read_text())
+            if (bootstrap_receipt.get("schema") != 1 or
+                    bootstrap_receipt.get("destination") != "/sbin/rdxnu-init" or
+                    bootstrap_receipt.get("architecture") != "arm64" or
+                    digest(bootstrap_path) != bootstrap_receipt.get("sha256")):
+                raise ValueError("physical native init does not match its build receipt")
+            sources += [(bootstrap_path, "bootstrap/sbin/rdxnu-init"),
+                        (bootstrap_receipt_path, "evidence/physical-bootstrap-receipt.json")]
+    bundle_name = link["sha256"][:16]
+    if candidate and build.get("physical_boot_experiment", False):
+        # A native init or receipt revision changes the boot candidate even
+        # when the kernel collection itself has not changed.
+        bundle_name += "-boot-" + digest(bootstrap_receipt_path)[:12]
+    destination = OUT / "boot-candidates" / bundle_name
     files = []
     # Verify every source before creating the bundle. No policy/ticket files are copied.
     for source, relative in sources:
@@ -80,31 +99,67 @@ def main(candidate=None):
         "bootloader_handoff_proven": False, "installed": False, "booted": False}
     if candidate:
         manifest["configuration"] = "DEVELOPMENT_ARM64_T6020"
-        manifest["bti_enforcement_disabled"] = False
-        manifest["required_smoke_boot_arguments"] = ["rdxnu_linux_probe=1", "rdxnu_linux_elf=1"]
+        manifest["bti_enforcement_disabled"] = build["bti_enforcement_disabled"]
+        manifest["physical_boot_init"] = build.get("physical_boot_experiment", False)
+        if manifest["physical_boot_init"]:
+            manifest["native_init_sha256"] = bootstrap_receipt["sha256"]
+            manifest["native_runtime_closure_verified"] = bootstrap_receipt["runtime_closure_verified"]
+        manifest["required_smoke_boot_arguments"] = (["rdxnu_linux_probe=1"]
+            if manifest["physical_boot_init"] else
+            ["rdxnu_linux_probe=1", "rdxnu_linux_elf=1"])
+        if manifest["physical_boot_init"]:
+            manifest["physical_arch_boot_ready"] = False
+            manifest["physical_arch_boot_blockers"] = [
+                "native init and its dynamic runtime are not staged on the test System volume",
+                "the case-sensitive Arch root is not created or deployed",
+                "the physical kernel handoff and Arch userspace have not been observed",
+                "physical console input and full original systemd boot are unqualified",
+            ]
     (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    (destination / "README.txt").write_text(
+    readme = (
         "LOCAL PREFLIGHT BUNDLE: NOT AN INSTALLED OR PERSONALIZED BOOT OBJECT\n\n"
         "Contains the custom full-stock kernel collection and unchanged stock firmware references.\n"
         "The firmware containers retain their original stock personalization; they have not been\n"
         "prepared for a new boot identity. No trust policy, boot ticket, or startup disk was changed.\n"
-        "Keep the matching stock Darwin root, services, DriverKit and runtime firmware trees.\n"
         "Boot encoding/personalization, the alternate boot target and loader handoff remain work.\n"
         "No runtime hardware or Linux syscall execution is established by this bundle.\n")
+    if candidate and manifest["physical_boot_init"]:
+        readme += (
+            "This kernel selects /sbin/rdxnu-init. Its native program and build receipt are\n"
+            "included as offline artifacts; its dynamic runtime is not. The physical Arch root\n"
+            "and handoff are also absent. Do not install this as an Arch boot candidate yet.\n")
+    else:
+        readme += "Keep the matching stock Darwin root, services, DriverKit and runtime firmware trees.\n"
+    (destination / "README.txt").write_text(readme)
     if candidate:
-        (destination / "SMOKE.txt").write_text(
-            f"After booting the isolated {manifest['build']} system, record uname -v, sw_vers, and "
-            "sysctl kern.uuid kern.hv_vmm_present.\n"
-            f"Require {manifest['configuration']}, kernel UUID {manifest['kernel_uuid']}, and hypervisor value 0.\n"
-            "From this bundle, run smoke/probe --expect-kernel, then "
-            'smoke/run-arch "$PWD/smoke/ld-linux-aarch64.so.1" --help.\n'
-            "Require KERNEL_LINUX_ABI_P0_PASS and ARCH_ELF_COMMAND_PASS in the captured log.\n"
-            "This checks native boot and original Arch ELF entry. Display, HID and full init need separate tests.\n")
+        if manifest["physical_boot_init"]:
+            smoke = (
+                "This collection cannot boot Arch until its native init, runtime, root and handoff are staged.\n"
+                f"After an authorized physical boot, require kernel UUID {manifest['kernel_uuid']} "
+                "and kern.hv_vmm_present=0 in captured evidence.\n"
+                "Capture RDXNU_INIT ENTRY, HANDOFF_OK, APFS_UUID_OK, APFS_MOUNTED, "
+                "ARCH_ROOT_VERIFIED, ARCH_ELF_COMMAND_PASS and SYSTEMD_SPAWNED, then "
+                "verify a real Arch login and command.\n"
+                "A spawn log alone does not prove a usable Arch boot or full init.\n")
+        else:
+            smoke = (
+                f"After booting the isolated {manifest['build']} system, record uname -v, sw_vers, and "
+                "sysctl kern.uuid kern.hv_vmm_present.\n"
+                f"Require {manifest['configuration']}, kernel UUID {manifest['kernel_uuid']}, and hypervisor value 0.\n"
+                "From this bundle, run smoke/probe --expect-kernel, then "
+                'smoke/run-arch "$PWD/smoke/ld-linux-aarch64.so.1" --help.\n'
+                "Require KERNEL_LINUX_ABI_P0_PASS and ARCH_ELF_COMMAND_PASS in the captured log.\n"
+                "This checks native boot and original Arch ELF entry. Display, HID and full init need separate tests.\n")
+        (destination / "SMOKE.txt").write_text(smoke)
     print(f"CANDIDATE_STAGED: {destination}; {len(files)} copied files verified")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, help="linked T6020 personality build directory")
+    parser.add_argument("--allow-no-bti", action="store_true",
+                        help="stage an isolated BTI-disabled physical diagnostic candidate")
     args = parser.parse_args()
-    main(args.candidate.resolve() if args.candidate else None)
+    if args.allow_no_bti and not args.candidate:
+        parser.error("--allow-no-bti requires --candidate")
+    main(args.candidate.resolve() if args.candidate else None, allow_no_bti=args.allow_no_bti)

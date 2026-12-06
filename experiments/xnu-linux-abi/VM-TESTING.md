@@ -27,17 +27,18 @@ against a running candidate, reuse its manifest and omit `--wait`. The runner
 uses the existing recorded installer and installed trial volumes. Stop any
 interactive Arch console before running headless checks.
 
-For a change that affects the normal installer startup, run this after reboot
-and after any headless checks. It mounts the installer volume, starts the
-networked console, and captures the log through the end of systemd startup.
+For changes that affect normal startup, check the recovery and installed roots
+in one run. The runner stops an existing Arch console, boots each root in turn
+on the same XNU kernel, and leaves the installed console running.
 
 ```sh
-python3 installer/iterate_vm.py installer --wait 150 --network-interface en0 \
+python3 installer/iterate_vm.py installer --both --wait 150 --network-interface en0 \
     out/vmapple/iteration.json
 ```
 
-Pass `--installed` to boot the installed Arch volume and check its own
-default target. The fresh-boot check queries PID 1 through `systemctl` and
+Omit `--both` to check recovery alone, or use `--installed` to check the
+installed root alone. Add `--trial-slot NAME` with `--both` or `--installed`
+to select a configured recovery trial. The fresh-boot check queries PID 1 through `systemctl` and
 saves the failed-unit list, error-priority journal messages, and console log.
 The temporary reporting unit is removed after the check, leaving the console
 running for follow-up. The command returns failure if startup never settles,

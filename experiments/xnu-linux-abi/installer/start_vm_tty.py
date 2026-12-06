@@ -5,7 +5,7 @@ The launch job lives outside LaunchDaemons: this is an explicit development
 session, not an unverified persistent boot profile or a full init boot claim.
 """
 import argparse,hashlib,json,os,plistlib,re,shlex,shutil,subprocess,time
-from vm_volume import ABI,MANIFEST,TARGET,SYSTEM_MANIFEST,SYSTEM_NAME,SYSTEM_TARGET,TRIAL_MANIFEST,TRIAL_NAME,container,verify,rpc,volume_lock,ensure_root_idle,prepare_resolver_loopback
+from vm_volume import ABI,MANIFEST,TARGET,SYSTEM_MANIFEST,SYSTEM_NAME,SYSTEM_TARGET,container,verify,rpc,volume_lock,ensure_root_idle,prepare_resolver_loopback,trial_slot,trial_volume
 LABEL='org.rdxnu.tty-console'
 OUT=ABI/'out/terminal'
 GATE=OUT/'console-spawn-gate.json'
@@ -32,10 +32,13 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);group=parser.add_mutually_exclusive_group();group.add_argument('--start',action='store_true');group.add_argument('--stop',action='store_true');parser.add_argument('--systemd',action='store_true',help='use original systemd/getty/login over a native PTY (experimental spawn)')
     parser.add_argument('--network-interface',help='assign one native VM interface to the systemd domain')
     parser.add_argument('--installed',action='store_true',help='boot the verified installed Arch volume')
-    parser.add_argument('--trial',action='store_true',help='boot the installed recovery trial volume')
+    trials=parser.add_mutually_exclusive_group()
+    trials.add_argument('--trial',action='store_true',help='boot the installed recovery trial volume')
+    trials.add_argument('--trial-slot',type=trial_slot,help='boot a named recovery trial')
     args=parser.parse_args()
-    if args.trial and not args.installed:
-        parser.error('--trial requires --installed')
+    use_trial=args.trial or args.trial_slot is not None
+    if use_trial and not args.installed:
+        parser.error('trial selection requires --installed')
     if args.installed and not (args.start and args.systemd):
         parser.error('--installed requires --start --systemd')
     network=args.network_interface
@@ -55,10 +58,10 @@ def main():
     bootargs=rpc('/usr/sbin/sysctl','-n','kern.bootargs').decode()
     if 'amfi_get_out_of_my_way=1' not in bootargs:raise ValueError('the entitled VM-only HID prototype requires the explicit --with-vm-hid-server development boot profile')
     target=SYSTEM_TARGET if args.installed else TARGET
-    manifest=TRIAL_MANIFEST if args.trial else SYSTEM_MANIFEST if args.installed else MANIFEST
+    manifest,name=trial_volume(args.trial_slot) if use_trial else (SYSTEM_MANIFEST,SYSTEM_NAME) if args.installed else (MANIFEST,None)
     volume=json.loads(manifest.read_text())
     if args.installed:
-        verify(volume,container(),name=TRIAL_NAME if args.trial else SYSTEM_NAME,target=target)
+        verify(volume,container(),name=name,target=target)
         if volume.get('install_state')!='configured' or volume['volume_uuid']==json.loads(MANIFEST.read_text())['volume_uuid']:
             raise ValueError('installed root is not verified')
     else:
@@ -106,7 +109,7 @@ def main():
         time.sleep(1)
     ready='TTY_CONSOLE_DISPLAY_READY' in log and prompt in log and 'state = running' in state
     (OUT/'vm-console.log').write_text(log)
-    role='trial' if args.trial else 'installed' if args.installed else 'installer'
+    role='trial' if use_trial else 'installed' if args.installed else 'installer'
     report=dict(kernel_uuid=uuid,volume_uuid=volume['volume_uuid'],root_role=role,fixture_sha256=hashes,console_started=ready,session_mode='systemd' if args.systemd else 'shell',experimental_spawn_enabled=args.systemd,amfi_development_policy=True,standalone_hid_service=True,typed_keyboard_input_pass=False,full_job_control_pass=False,full_init_boot_pass=False)
     (OUT/'vm-console-start.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));print(log)
     if not ready:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an isolated VMAPPLE or T6020 kernel with the selected Linux personality.
+"""Build an isolated kernel for a pinned XNU ARM64 machine configuration.
 
 Uses isolated output directories; never installs or boots an artifact. Restores
 sleh.c in a finally block and holds the shared kernel-build lock throughout.
@@ -10,16 +10,59 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import prepare
 import startup_prepare
 import linux_core_prepare
+import build_kernel
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / 'out'
 XNU = OUT / 'xnu'
 TARGET = OUT / 'vmapple/baseline'
 KERNEL_BUILD_LOCK = OUT / 'kernel-build.lock'
+
+
+def target_paths(machine):
+    """Retain established VMAPPLE/T6020 receipts; isolate other machines."""
+    if machine == 'VMAPPLE':
+        return TARGET, OUT / 'vmapple/kernel-build-result.json'
+    target = OUT / machine.lower() / 'baseline'
+    recipe = (OUT / 'kernel-build-result.json' if machine == 'T6020' else
+              OUT / machine.lower() / 'kernel-build-result.json')
+    return target, recipe
+
+
+def target_recipe(machine, recipe_path, *, physical_boot, linux_startup,
+                  startup_entry_mode):
+    """Fail closed before applying the temporary Linux personality overlay."""
+    import startup_archive
+    if machine not in build_kernel.machine_configs(XNU):
+        raise ValueError(f'{machine} is not a configuration in the pinned XNU source')
+    if physical_boot and machine == 'VMAPPLE':
+        raise ValueError('physical boot is unavailable for VMAPPLE')
+    if physical_boot and startup_entry_mode != 'kdk-bridge':
+        raise ValueError('physical boot requires the audited KDK entry bridge')
+    if ((physical_boot or linux_startup) and startup_entry_mode == 'kdk-bridge' and
+            machine not in startup_archive.SUPPORT):
+        raise ValueError(f'{machine} has no pinned KDK entry bridge')
+    recipe = json.loads(recipe_path.read_text())
+    command = recipe['command']
+    if (recipe.get('state') != 'built' or recipe.get('returncode') != 0 or
+            not isinstance(command, list) or
+            f'MACHINE_CONFIGS={machine}' not in command or
+            'KERNEL_CONFIGS=DEVELOPMENT' not in command):
+        raise ValueError(f'expected a completed {machine} development kernel recipe')
+    if machine != 'VMAPPLE' and (recipe.get('machine') != machine or
+                                  recipe.get('pinned_build') != build_kernel.pinned_build()):
+        raise ValueError('baseline recipe is not bound to this pinned physical machine')
+    kdks = [Path(value.split('=', 1)[1]) for value in command
+            if value.startswith('KDKROOT=')]
+    if len(kdks) != 1:
+        raise ValueError('baseline kernel recipe lacks KDKROOT')
+    build_kernel.validate_machine_assets(kdks[0], machine, XNU)
+    return command
 
 def elf_svc_source(source):
     """Select the Linux ABI before interpreting Darwin's scratch x16 value."""
@@ -98,14 +141,18 @@ def personality_edits(root, args, *, expected_revision=prepare.COMMIT):
         if args.with_linux_mounts:
             import mounts_prepare
             extra_edits = mounts_prepare.overlay(root, extra_edits)
+        if args.with_physical_boot:
+            import physical_boot_prepare
+            extra_edits = physical_boot_prepare.overlay(root, extra_edits)
     return extra_edits
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--no-lto', action='store_true', help='isolate the reference build recipe LTO setting')
     parser.add_argument('--no-bti', action='store_true',
-        help='VM diagnostic variant matching platform code without BTI landing pads')
-    parser.add_argument('--machine', choices=('VMAPPLE', 'T6020'), default='VMAPPLE')
+        help='isolated diagnostic variant without BTI generation or enforcement')
+    parser.add_argument('--machine', default='VMAPPLE',
+                        help='pinned XNU ARM64 machine configuration')
     parser.add_argument('--configuration', choices=('DEVELOPMENT', 'RELEASE'), default='DEVELOPMENT')
     parser.add_argument('--with-svc-probe', action='store_true',
         help='retain the P0 dispatch in an isolated DEVELOPMENT build')
@@ -123,6 +170,8 @@ def main():
     parser.add_argument('--with-linux-domain', action='store_true', help='owned domain lifetime and boundaries on native IDs')
     parser.add_argument('--with-linux-mounts', action='store_true', help='native mount observation and Apple tmpfs')
     parser.add_argument('--with-linux-pid', action='store_true', help='core Linux PID 1 identities over native domains')
+    parser.add_argument('--with-physical-boot', action='store_true',
+                        help='experimental physical DEVELOPMENT init path; compilation is not boot proof')
     parser.add_argument('--with-linux-reactor', action='store_true', help='native epoll/timerfd/signalfd batch')
     parser.add_argument('--with-linux-events', action='store_true', help='native eventfd counter and bounded ppoll')
     parser.add_argument('--with-linux-interp', action='store_true', help='native direct ELF PT_INTERP execution')
@@ -131,8 +180,15 @@ def main():
     parser.add_argument('--startup-entry-mode', choices=('kdk-bridge','stock'), default='kdk-bridge',
                         help='startup diagnostic: preserve KDK entry with TLS hooks or use stock calls')
     args = parser.parse_args()
-    if args.machine != 'VMAPPLE' and args.no_bti:
-        parser.error('--no-bti is available only for VMAPPLE')
+    args.machine = args.machine.upper()
+    if not re.fullmatch(r'(?:T[0-9]{4}|VMAPPLE)', args.machine):
+        parser.error('--machine must be an XNU ARM64 machine configuration')
+    if args.with_physical_boot and args.machine == 'VMAPPLE':
+        parser.error('--with-physical-boot requires a physical machine configuration')
+    if args.with_physical_boot and not args.with_linux_mounts:
+        parser.error('--with-physical-boot requires --with-linux-mounts')
+    if args.with_physical_boot and args.startup_entry_mode != 'kdk-bridge':
+        parser.error('--with-physical-boot requires --startup-entry-mode kdk-bridge')
     if args.with_linux_mounts:
         args.with_linux_pid = True
     if args.with_linux_pid:
@@ -175,8 +231,7 @@ def main():
             parser.error('--with-elf requires --no-lto and, on VMAPPLE, --no-bti')
     if args.with_svc_probe and args.configuration != 'DEVELOPMENT':
         parser.error('--with-svc-probe requires DEVELOPMENT')
-    target = TARGET if args.machine == 'VMAPPLE' else OUT / args.machine.lower() / 'baseline'
-    baseline_recipe = target.parent / 'kernel-build-result.json' if args.machine == 'VMAPPLE' else OUT / 'kernel-build-result.json'
+    target, baseline_recipe = target_paths(args.machine)
     if args.no_lto:
         target = target.with_name(target.name + '-no-lto')
     if args.configuration == 'RELEASE':
@@ -225,9 +280,15 @@ def main():
         target = target.with_name(target.name + '-pid')
     if args.with_linux_mounts:
         target = target.with_name(target.name + '-mounts')
+    if args.with_physical_boot:
+        target = target.with_name(target.name + '-physical-boot')
     target.mkdir(parents=True, exist_ok=True)
     with KERNEL_BUILD_LOCK.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        command = list(target_recipe(args.machine, baseline_recipe,
+                                     physical_boot=args.with_physical_boot,
+                                     linux_startup=args.with_linux_startup,
+                                     startup_entry_mode=args.startup_entry_mode))
         source = XNU / prepare.SLEH
         original = subprocess.check_output(['git', '-C', str(XNU), 'show', f'HEAD:{prepare.SLEH}'])
         saved = source.read_bytes()
@@ -244,10 +305,7 @@ def main():
             anchor = b'#define BTI_ENFORCED 1'
             if saved_bti.count(anchor) != 1:
                 raise ValueError('unexpected BTI enforcement header')
-            changed_bti = saved_bti.replace(anchor, b'#define BTI_ENFORCED 0 /* VM diagnostic only */')
-        command = json.loads(baseline_recipe.read_text())['command']
-        if f'MACHINE_CONFIGS={args.machine}' not in command or 'KERNEL_CONFIGS=DEVELOPMENT' not in command:
-            raise ValueError(f'expected {args.machine} development build command')
+            changed_bti = saved_bti.replace(anchor, b'#define BTI_ENFORCED 0 /* RDXNU diagnostic only */')
         command[command.index('KERNEL_CONFIGS=DEVELOPMENT')] = f'KERNEL_CONFIGS={args.configuration}'
         command += [f'OBJROOT={target / "obj"}', f'SYMROOT={target / "sym"}', f'DSTROOT={target / "dst"}']
         if args.no_lto:
@@ -264,7 +322,9 @@ def main():
         report = {'command': command, 'svc_probe_present': args.with_svc_probe,
                   'svc_source_sha256': hashlib.sha256(build_source).hexdigest(),
                   'other_prepared_build_support_retained': True, 'state': 'building',
-                  'source_restored': False, 'booted': False, 'lto_disabled': args.no_lto,
+                  'source_restored': False, 'booted': False, 'boot_qualified': False,
+                  'kernel_collection_linked': False, 'driver_compatibility_proven': False,
+                  'lto_disabled': args.no_lto,
                   'machine': args.machine, 'configuration': args.configuration, 'bti_disabled': args.no_bti}
         report['bti_enforcement_disabled'] = args.no_bti
         report['elf_experiment'] = args.with_elf
@@ -282,6 +342,7 @@ def main():
         report['linux_domain_experiment'] = args.with_linux_domain
         report['linux_pid_experiment'] = args.with_linux_pid
         report['linux_mounts_experiment'] = args.with_linux_mounts
+        report['physical_boot_experiment'] = args.with_physical_boot
         report['linux_reactor_experiment'] = args.with_linux_reactor
         report['linux_events_experiment'] = args.with_linux_events
         report['linux_interp_experiment'] = args.with_linux_interp
@@ -342,6 +403,10 @@ def main():
             data = kernel.read_bytes()
             if (b'rdxnu_linux_probe' in data) != args.with_svc_probe:
                 raise ValueError('kernel probe string disagrees with requested variant')
+            if args.with_linux_startup and args.startup_entry_mode == 'kdk-bridge':
+                from startup_archive import verify_linked
+                report['startup_linked_entry'] = verify_linked(
+                    kernel.with_name(kernel.name + '.unstripped'), args.machine)
             report.update(kernel=str(kernel), kernel_sha256=hashlib.sha256(data).hexdigest(),
                 uuid_output=subprocess.check_output(['xcrun', 'dwarfdump', '--uuid', str(kernel)], text=True).strip())
         finally:

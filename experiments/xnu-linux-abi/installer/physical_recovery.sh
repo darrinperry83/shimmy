@@ -7,6 +7,22 @@ fail() {
     exit 1
 }
 
+# The staged dyld cache is root-owned but lacks SF_RESTRICTED. Pinned XNU
+# rejects shared-cache mapping unless this test group's LocalPolicy enables
+# CSR_ALLOW_UNRESTRICTED_FS (0x2). Permissive Security alone is insufficient.
+require_sip_unrestricted_fs() {
+    sip0=$(printf '%s\n' "$1" | LC_ALL=C sed -nE \
+        's/^[[:space:]]*SIP Status:.*\(sip0\):[[:space:]]*([[:xdigit:]]+)[[:space:]]*$/\1/p')
+    case "$sip0" in
+        ''|*[!0123456789abcdefABCDEF]*)
+            fail 'The test-group SIP policy has no unambiguous hexadecimal sip0 value.' ;;
+    esac
+    [ "${#sip0}" -le 16 ] || fail 'The test-group sip0 value exceeds 64 bits.'
+    [ "$((0x$sip0 & 2))" -eq 2 ] ||
+        fail 'The test-group SIP policy does not allow unrestricted filesystem access (sip0 bit 0x2).'
+    printf 'Verified test-group sip0 includes CSR_ALLOW_UNRESTRICTED_FS (0x2).\n'
+}
+
 action=${1:-inspect}
 case "$action" in
     inspect|prepare-restore|configure) ;;
@@ -16,6 +32,9 @@ esac
 [ "$(id -u)" = 0 ] || fail 'Run from Terminal in macOS Recovery.'
 [ "$(sysctl -n kern.hv_vmm_present)" = 0 ] || fail 'Physical Apple silicon is required.'
 directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+if [ "$action" = configure ] && [ -f "$directory/entry-checkpoint.json" ]; then
+    fail 'This entry checkpoint intentionally halts and is not an Arch boot candidate.'
+fi
 record=$directory/recovery-target.plist
 field() {
     /usr/libexec/PlistBuddy -c "Print :$1" "$record"
@@ -66,9 +85,13 @@ if [ "$action" = inspect ]; then
     exit 0
 fi
 
-board=$(ioreg -a -rd1 -c IOPlatformExpertDevice | plutil -extract 0.compatible raw - |
-    base64 -D | tr '\000' '\n' | LC_ALL=C awk 'tolower($0) ~ /^j[0-9]+[a-z0-9]*ap$/ {print tolower($0); exit}')
-[ -n "$board" ] || fail 'Could not detect the Apple hardware board.'
+board=$(field Board) || fail 'The staged kernel record is missing its Apple hardware board.'
+printf '%s\n' "$board" | LC_ALL=C grep -Eq '^j[0-9]+[a-z0-9]*ap$' ||
+    fail 'The staged kernel record has an invalid Apple hardware board.'
+target_type=$(sysctl -n hw.targettype 2>/dev/null | LC_ALL=C tr '[:upper:]' '[:lower:]')
+if [ -n "$target_type" ] && [ "$target_type" != "$board" ] && [ "$target_type" != "${board%ap}" ]; then
+    fail 'The Mac target type does not match the staged hardware board.'
+fi
 volumes=$(diskutil apfs list -plist "$container")
 preboot=''
 index=0
@@ -106,12 +129,16 @@ done
 if [ "$action" = prepare-restore ] && [ ! -e "$ticket" ] && [ ! -L "$ticket" ]; then
     cp -n "$source" "$ticket"
 fi
-[ ! -L "$ticket" ] && cmp -s "$source" "$ticket" || fail "The root restore manifest for $board is missing or different."
+[ -s "$ticket" ] && [ ! -L "$ticket" ] || fail "The root restore manifest for $board is missing or invalid."
+source_hash=$("$directory/sha256" "$source") || fail "Could not hash the staged restore manifest for $board."
+ticket_hash=$("$directory/sha256" "$ticket") || fail "Could not hash the root restore manifest for $board."
+[ "$source_hash" = "$ticket_hash" ] || fail "The root restore manifest for $board is different."
 printf 'Verified the global and personalized restore tickets for %s.\n' "$board"
 [ "$action" = configure ] || exit 0
 
 printf '%s\n' "$policy" | grep -Eqi '^[[:space:]]*Security Mode:[[:space:]]*Permissive([[:space:]]+Security)?([[:space:]]*\(smb0[[:space:]]*&&[[:space:]]*smb1\):[[:space:]]*1)?[[:space:]]*$' ||
     fail 'The RDXNU volume group is not in Permissive Security.'
+require_sip_unrestricted_fs "$policy"
 /usr/bin/kmutil configure-boot --compress --volume "$target" --custom-boot-object "$collection"
 policy=$(/usr/bin/bputil -d -v "$group" 2>&1) || fail "$policy"
 printf '%s\n' "$policy" | grep -Ei '\(coih\):[[:space:]]*[[:xdigit:]]{96}[[:space:]]*$' ||

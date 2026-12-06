@@ -12,7 +12,7 @@ import time
 import uuid
 
 from start_vm_tty import OUT as TERMINAL, deploy, status as console_status
-from vm_volume import ABI, SYSTEM_TARGET, TARGET, ensure_root_idle, rpc, volume_lock
+from vm_volume import ABI, SYSTEM_TARGET, TARGET, ensure_root_idle, rpc, trial_slot, volume_lock
 
 
 BOOT_COMPLETE = re.compile(rb'^Startup finished in .*\.$', re.MULTILINE)
@@ -188,18 +188,31 @@ def check_boot_status(remote, report, role, timeout):
 def installer(args):
     kernel = candidate_uuid(args.manifest)
     wait_for_kernel(kernel, args.wait)
-    role = 'installed' if args.installed else 'installer'
+    if args.both:
+        if run('installer/start_vm_tty.py', '--stop'):
+            return 1
+        recovery = check_root_boot(args, kernel, installed=False)
+        if run('installer/start_vm_tty.py', '--stop'):
+            return 1
+        installed = check_root_boot(args, kernel, installed=True)
+        return recovery or installed
+    return check_root_boot(args, kernel, installed=args.installed)
+
+
+def check_root_boot(args, kernel, *, installed):
+    role = 'installed' if installed else 'installer'
     report = (ABI / 'out/checkpoints' / kernel.lower()
               / (role + '-' + uuid.uuid4().hex[:12]))
     report.mkdir(parents=True)
     if args.network_interface:
-        system = ['--system'] if args.installed else []
-        if run('installer/vm_volume.py', *system, '--mount', log=report / 'root.log'):
+        system = ['--system'] if installed else []
+        trial = ['--trial-slot', args.trial_slot] if installed and args.trial_slot else []
+        if run('installer/vm_volume.py', *system, *trial, '--mount', log=report / 'root.log'):
             return 1
-        root = SYSTEM_TARGET if args.installed else TARGET
-        installed = ['--installed'] if args.installed else []
+        root = SYSTEM_TARGET if installed else TARGET
+        installed_args = ['--installed'] if installed else []
         with boot_status_unit(root, role) as remote:
-            if run('installer/start_vm_tty.py', '--start', '--systemd', *installed,
+            if run('installer/start_vm_tty.py', '--start', '--systemd', *installed_args, *trial,
                    '--network-interface', args.network_interface, log=report / 'launch.log'):
                 return 1
             with volume_lock():
@@ -261,14 +274,20 @@ def main():
                         help='seconds to wait for systemd to finish startup')
     settle.add_argument('--network-interface',
                         help='mount and start the installer with this native VM interface; omit to inspect a running installer')
-    settle.add_argument('--installed', action='store_true', help='boot the installed root')
+    roots = settle.add_mutually_exclusive_group()
+    roots.add_argument('--installed', action='store_true', help='boot the installed root')
+    roots.add_argument('--both', action='store_true', help='check recovery and installed boots in one VM session')
+    settle.add_argument('--trial-slot', type=trial_slot, help='use a named trial as the installed root')
     args = parser.parse_args()
     if args.mode != 'stage' and args.wait < 0:
         parser.error('--wait must be nonnegative')
     if args.mode == 'installer' and args.settle_timeout < 0:
         parser.error('--settle-timeout must be nonnegative')
-    if args.mode == 'installer' and args.installed and not args.network_interface:
-        parser.error('--installed requires --network-interface')
+    if args.mode == 'installer':
+        if (args.installed or args.both) and not args.network_interface:
+            parser.error('--installed and --both require --network-interface')
+        if args.trial_slot and not (args.installed or args.both):
+            parser.error('--trial-slot requires --installed or --both')
     try:
         if args.mode == 'stage':
             return stage(args.manifest)

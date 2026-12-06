@@ -2,8 +2,14 @@
 # Run inside the Arch recovery root after the native VM tool prepares the target.
 set -euo pipefail
 
-target=/mnt/arch-trial
-read -r expected < /root/rdxnu-trial-volume
+slot=${1-}
+if [[ $# -gt 1 || ( $# -eq 1 && ! $slot =~ ^[a-z0-9][a-z0-9-]{0,15}$ ) ]]; then
+    printf 'Invalid recovery trial slot.\n' >&2
+    exit 1
+fi
+suffix=${slot:+-$slot}
+target=/mnt/arch-trial$suffix
+read -r expected < "/root/rdxnu-trial-volume$suffix"
 read -r actual < "$target/.rdxnu-install-target"
 # XNU reports APFS by its statfs magic. The native launcher checks the UUID
 # and ownership. Require a distinct device before looking at target contents.

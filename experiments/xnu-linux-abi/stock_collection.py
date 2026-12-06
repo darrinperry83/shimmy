@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read the active stock IMG4 kernel collection; extract only into local out/."""
+import argparse
 import ctypes
 import hashlib
 import json
@@ -87,16 +88,19 @@ def decode_collection(data):
     return decoded
 
 
-def main():
-    inventory = json.loads((OUT / "driver-check/stock-inventory.json").read_text())
+def main(output_dir=None):
+    output_dir = Path(output_dir) if output_dir is not None else OUT / "driver-check"
+    inventory = json.loads((output_dir / "stock-inventory.json").read_text())
     source = Path(inventory["boot_objects"]) / "System/Library/Caches/com.apple.kernelcaches/kernelcache"
-    target = OUT / "driver-check/stock-boot.kc"
-    receipt_path = OUT / "driver-check/stock-collection.json"
+    target = output_dir / "stock-boot.kc"
+    receipt_path = output_dir / "stock-collection.json"
     source_digest = file_hash(source)
     cache_valid = False
     if receipt_path.exists() and target.exists():
         old = json.loads(receipt_path.read_text())
-        cache_valid = old["source_sha256"] == source_digest and old["extracted_sha256"] == file_hash(target)
+        cache_valid = (old.get("source") == str(source) and
+                       old.get("source_sha256") == source_digest and
+                       old.get("extracted_sha256") == file_hash(target))
     if not cache_valid:
         decoded = decode_collection(source.read_bytes())
         target.write_bytes(decoded)
@@ -122,7 +126,10 @@ def main():
           f"{len(missing)} loaded IDs outside boot collection; {len(mismatched)} UUID mismatches")
     if mismatched:
         raise SystemExit("stock collection does not match loaded driver UUIDs")
+    return report
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, help="collection output directory (default: out/driver-check)")
+    main(parser.parse_args().out)

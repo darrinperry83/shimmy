@@ -101,8 +101,11 @@ def closure(roots, bundles):
 
 
 def digest(path):
+    sha = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+            sha.update(block)
+    return sha.hexdigest()
 
 
 def unresolved_imports(imports, providers, kernel):

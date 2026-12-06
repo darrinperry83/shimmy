@@ -51,6 +51,115 @@ System/Data group, stages matching Recovery and Preboot files, and registers
 an RDXNU entry with Apple Startup Options. A separate case-sensitive APFS
 volume holds the Arch root. Both share the existing APFS container.
 
+The physical `RDXNU-Test` group began as a boot-policy and Recovery stub.
+Its System volume now holds the staged native init, dyld runtime, APFS mount
+helper, device and Arch mountpoint directories, and Arch handoff. The separate
+case-sensitive `RDXNUArch` volume holds the verified Arch root. The physical
+boot path has not yet executed, so the mount and Arch command remain unproven.
+The isolated T6020 DEVELOPMENT collection selects `/sbin/rdxnu-init` first
+and admits its Linux ELF/domain path without global boot arguments. A native
+bootstrap prototype can resolve the pinned APFSX volume UUID, mount the
+case-sensitive root, verify its original Arch Bash, systemd and interpreter,
+run Bash `--version` as a bounded Linux-domain proof, and then attempt systemd
+while native process 1 remains alive. The
+physical root tools below prepare an exact-volume handoff. This path uses a
+staged native runtime and still needs hardware services; it does not require
+a full macOS installation. The 163-image dynamic library closure is staged,
+mostly in 13 arm64e cache files. The native PTY supervisor does not yet relay physical keyboard
+input, and original systemd full init remains unqualified. The collection and
+prototype are offline artifacts, not a booted Arch system. The separate
+`test-entry` checkpoint deliberately halts at kernel entry and is only a
+handoff diagnostic. Its staged Recovery helper now refuses `configure` so the
+default command cannot install that checkpoint again. The earlier custom T6020 collection
+stalled at the Apple logo, so kernel execution, bootstrap, console and Linux
+init remain distinct physical runtime gates.
+
+`physical_volume.py` checks the recorded Mac, APFS container and test group
+before its explicit root-only `--create` operation. It refuses an existing
+unrecorded `RDXNUArch` volume. `prepare_physical_root.py` verifies the pinned
+441 MB archive and, after that volume exists, uses explicit root-only
+`--deploy` to extract and verify the Arch root. Both tools default to read-only
+plans. A deployment writes a SHA-256-pinned handoff for
+`/rdxnu/physical-root-handoff.conf`; staging that handoff on the boot System
+volume is a separate step. `physical_runtime_plan.py` verifies the build-matched
+dyld, `mount_apfs`, 13 arm64e cache files and signed bootstrap before reporting
+their proposed System destinations. Its initial check found 16 missing native
+files. The volume creation operation has
+completed on this Mac: `RDXNUArch` is case-sensitive, ownership enabled, and
+recorded as `D94CC427-2B57-46AF-8C8E-6B6A56C98DC6`. The pinned archive was
+deployed there; 172 packages, 20 required files, and the SHA-256 handoff passed
+verification. All 18 staged runtime assets and both receipts now verify, and
+the test System is mounted read-only again.
+
+`stage_physical_runtime.py` defaults to a read-only plan. Its explicit root-only
+`--stage` requires the verified Arch handoff and the exact unsealed test System
+volume already mounted writable. It records and normalizes only that volume's
+required parent directories, creates empty `/dev` and Arch mountpoint directories,
+copies the pinned runtime and handoff, and verifies matching receipts. A partial
+transaction stops for inspection. `--stage-with-remount` handles the initial
+read-only System mount; `--restore-read-only` can finish a verified stage left
+writable by an interrupted remount. Both read-only restores use a fresh APFS
+mount of the exact test System volume. `prepare_physical_boot.py --candidate BUNDLE`
+then checks the exact kernel, bootstrap, runtime, Arch root, target identities,
+and read-only System mount state. It currently passes for a controlled attempt.
+Only a passing gate permits `stage_physical_recovery_payload.py --candidate
+BUNDLE --stage` to publish a separate test-Data Recovery payload. These tools
+prepare a controlled physical attempt; they do not establish that dyld loads,
+Arch executes, the keyboard works, or systemd completes a boot.
+
+The current candidate's immutable payload is staged and independently verified
+under `RDXNU-Test - Data/rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127`.
+The test System remains read-only. The [current physical next steps](NEXT-PHYSICAL-ATTEMPT.md)
+start with read-only inspection in the test group's paired One True Recovery.
+Mount its System and Data volumes, then locate that folder on the mounted Data
+volume. When it appears at the same path as on this macOS host, run:
+
+```sh
+D='/Volumes/RDXNU-Test - Data/rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127'
+/bin/sh "$D/physical_recovery.sh" inspect
+/usr/bin/bputil -d -v ABE5A23B-AF88-4032-8A51-4EF19A07708E
+```
+
+Use the Data volume's actual Recovery mount path if it differs. Stop on any
+failed check. The helper verifies the paired Recovery session, target volumes,
+build and collection hash. **Stop after these read-only checks.** The displayed
+policy's `SIP Status ... (sip0)` must have a
+hexadecimal value with bit `0x2` set (`CSR_ALLOW_UNRESTRICTED_FS`). An `absent`
+value does not pass. The copied dyld cache lacks the `restricted` file flag;
+the pinned XNU kernel rejects shared-cache mapping without that SIP bit.
+`bputil -n` recreates the test group's policy, and its Permissive Security mode
+does not establish the independent SIP setting. A previous display of this
+test group showed Permissive Security with `sip0: absent`.
+
+The **currently staged** Data-volume copy of `physical_recovery.sh` predates
+this SIP check. Do not run its `configure` action. Check the test-group policy,
+then stage a separately versioned payload with the updated helper before
+resuming the controlled boot sequence. Its receipt still verifies the frozen files,
+but the source-based Recovery payload readiness check now reports a conflict
+against the updated repository helper and blocks restaging into the same
+directory. A separately versioned payload is required to carry the new helper.
+The repository helper now fails closed on missing, ambiguous, or insufficient
+`sip0` before calling `kmutil`; updating it here does not alter the immutable
+staged copy. This is an unbooted physical candidate; the first RDXNU-Test boot
+must be observed before calling Arch userspace operational.
+
+The exclusive preboot baseline is already saved under
+`out/installer/physical-attempt-baseline.json`. After an actual attempt and
+return to primary macOS, run the collector without `--baseline` to
+compare the exact mounted volume identities, staged payload hashes, Arch root
+status file, test-group display policy when readable, and recent panic reports.
+The collector never mounts or modifies a volume or boot policy and never asks
+for administrator access. `bputil -d` requires root, so an ordinary run records
+that policy display as unavailable. Native init writes the status file mode
+0600, so an ordinary run can still compare its verified owner, mode and
+timestamp, but needs an already authorized root shell to read its milestone
+value. A fresh unreadable file is reported as
+`fresh_arch_root_status_metadata_observed` without claiming which milestone it
+contains. A missing or unchanged file is reported as
+`pre_mount_outcome_unknown`: native init writes it only after the Arch APFS
+root has mounted, so its absence does not show whether the kernel received
+control.
+
 The release installer needs an explicit owner handoff in the test group's
 paired One True Recovery. The `physical_recovery.sh` helper defaults to a
 read-only check and verifies the model, boot environment build, APFS volumes,
@@ -64,8 +173,9 @@ The guided path packages `finish_physical_launcher.sh` and
 Startup Options using the installer media marker. The launcher checks pairing
 before prompting the owner, scopes the custom-kernel policy to the test group,
 and restores the ordinary startup entry after `kmutil` records the collection.
-Before changing the policy, it detects the board from the hardware device
-tree, locates the target container's Preboot volume, and copies the board's
+The macOS staging step records the hardware board from the verified kernel
+bundle. Before changing the policy, Recovery checks the Mac model, checks
+`hw.targettype` when present, locates the target Preboot volume, and copies the board's
 global restore ticket to the root of that group's `Restore` directory if
 needed. It requires the existing board-specific personalized ticket and
 preserves it. A missing global ticket previously produced `BYErrorDomain
@@ -256,24 +366,27 @@ shell. Any previously recorded system remains available for boot selection.
 
 ```sh
 python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --stop
-python3 experiments/xnu-linux-abi/installer/vm_install_trial.py prepare
-python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --start --systemd
+python3 experiments/xnu-linux-abi/installer/vm_volume.py --mount
+python3 experiments/xnu-linux-abi/installer/vm_install_trial.py --trial-slot netboot prepare
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --start --systemd --network-interface en0
 ```
 
-Run `bash /root/rdxnu-install-trial` in the Arch console. The script checks the
+Run `bash /root/rdxnu-install-trial netboot` in the Arch console. The script checks the
 mounted target, runs stock `pacstrap`, and configures a local console for this
 disposable VM. After it reports `RDXNU_DIRECT_PACSTRAP_PASS`, confirm the result
 and start the new system.
 
 ```sh
-python3 experiments/xnu-linux-abi/installer/vm_install_trial.py finish
+python3 experiments/xnu-linux-abi/installer/vm_install_trial.py --trial-slot netboot finish
 python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --stop
-python3 experiments/xnu-linux-abi/installer/vm_volume.py --system --trial --mount
-python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --start --systemd --installed --trial
+python3 experiments/xnu-linux-abi/installer/vm_volume.py --system --trial-slot netboot --mount
+python3 experiments/xnu-linux-abi/installer/start_vm_tty.py --start --systemd --installed --trial-slot netboot --network-interface en0
 ```
 
 To return to the previous system, stop the console, then repeat the volume
-mount and console start without `--trial`.
+mount and console start without the trial selection. Use a new name for each
+fresh install. Omitting the slot on `vm_install_trial.py` uses the original
+unnamed trial volume, selectable with `--trial`.
 
 ## Console and update verification
 

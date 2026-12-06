@@ -112,7 +112,10 @@ def support_archive(target, kdk, machine='VMAPPLE'):
 def verify_offsets(target, machine='VMAPPLE'):
     """Reject accidental native assembly ABI changes against the working gate."""
     control=HERE/'out/vmapple/baseline-no-lto-no-bti-svc-probe-elf-arch-loader-linux-console-terminal-memory-filemap-files'
-    if machine == 'T6020':
+    if machine != 'VMAPPLE':
+        from startup_archive import SUPPORT
+        if machine not in SUPPORT:
+            raise ValueError(f'no pinned KDK entry bridge for {machine}')
         control = HERE / 'out/xnu/BUILD'
     relative=f'obj/DEVELOPMENT_ARM64_{machine}/osfmk/DEVELOPMENT/assym.s'
     def defines(path):

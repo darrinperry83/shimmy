@@ -256,6 +256,11 @@ The project uses a trunk-based-on-stable branching model:
 ./build.sh windowserver # shim_windowserver: the WindowServer stand-in
 ```
 
+The separate native XNU experiment has a [per-Mac kernel build guide](experiments/xnu-linux-abi/BUILD-FOR-MAC.md).
+Its commands detect the running Mac, compile the experimental kernel, and link
+its stock drivers into an offline collection. Physical Arch boot remains
+unqualified.
+
 ## Roadmap
 
 The roadmap is tracked on the [GitHub project](https://github.com/users/darrinperry83/projects/2).

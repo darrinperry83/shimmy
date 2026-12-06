@@ -133,6 +133,10 @@ commands changes boot configuration, installs a kernel, or modifies WindowServer
 
 ## Build and boot gate
 
+For a compile-only kernel matched to the running Mac on the pinned 25F80
+release, use [BUILD-FOR-MAC.md](BUILD-FOR-MAC.md). The instructions below are
+the original T6020 experiment and its separate driver/boot qualification path.
+
 The verified local build uses Xcode's macOS 26.5 SDK. From the repository root:
 
 ```sh
@@ -183,14 +187,20 @@ identified alternate boot target with recovery available remain to be establishe
 it does not establish an XNU handoff for this kernel and firmware combination.
 Do not substitute the Linux U-Boot recipe or the old x86 kernelcache commands.
 
-The current Linux personality also builds for T6020. It uses the matching
-physical KDK support archive and keeps BTI enabled. In the inspected
+An earlier Linux personality prototype also built for T6020. It used the matching
+physical KDK support archive and kept BTI enabled. In the inspected
 25F80 collection, all 356 driver UUIDs match the installed stock release
 collection. The T6020 checks cover the Linux personality overlays, all
 four redirected exception-entry calls, and the native
 assembly definitions against the T6020 control.
 
-From this directory, build and stage the physical candidate with:
+The commands below document the earlier T6020 prototype path. For a new
+machine-matched kernel and offline stock-driver collection, use the current
+[per-Mac build guide](BUILD-FOR-MAC.md). For the staged Mac14,5 Arch candidate,
+follow the [current physical next steps](installer/NEXT-PHYSICAL-ATTEMPT.md)
+before any Recovery policy action.
+
+Earlier prototype commands from this directory:
 
 ```sh
 python3 build_vm_baseline.py --machine T6020 --no-lto --with-linux-mounts

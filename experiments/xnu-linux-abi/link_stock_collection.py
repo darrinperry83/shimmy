@@ -9,7 +9,7 @@ from driver_gate import OUT, digest
 from stock_collection import fileset_entries
 
 
-def link(candidate=None):
+def link(candidate=None, *, allow_no_bti=False):
     references = OUT / "driver-check"
     stock = json.loads((references / "stock-collection.json").read_text())
     inventory = json.loads((references / "stock-inventory.json").read_text())
@@ -20,9 +20,11 @@ def link(candidate=None):
         from startup_archive import verify_linked
         build = json.loads((candidate / "build-result.json").read_text())
         if (build.get("machine") != "T6020" or build["state"] != "built" or
-                not build["source_restored"] or build["bti_enforcement_disabled"] or
+                not build["source_restored"] or
                 not build["linux_mounts_experiment"]):
-            raise ValueError("expected a completed T6020 personality build with native BTI")
+            raise ValueError("expected a completed T6020 personality build")
+        if build["bti_enforcement_disabled"] and not allow_no_bti:
+            raise ValueError("BTI-disabled physical candidate requires --allow-no-bti")
         kernel = Path(build["kernel"])
         if digest(kernel) != build["kernel_sha256"]:
             raise ValueError("T6020 kernel changed after compilation")
@@ -102,5 +104,9 @@ def link(candidate=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, help="completed T6020 personality build directory")
+    parser.add_argument("--allow-no-bti", action="store_true",
+                        help="link an isolated BTI-disabled physical diagnostic candidate")
     args = parser.parse_args()
-    link(args.candidate.resolve() if args.candidate else None)
+    if args.allow_no_bti and not args.candidate:
+        parser.error("--allow-no-bti requires --candidate")
+    link(args.candidate.resolve() if args.candidate else None, allow_no_bti=args.allow_no_bti)
