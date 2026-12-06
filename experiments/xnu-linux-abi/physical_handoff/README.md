@@ -49,8 +49,12 @@ diagnosis; it is a distinct boot behavior from the current candidate.
 
 For the presently enabled `-v` test, photograph any text or the unchanged
 logo first. If the boot arguments are filtered and a separate diagnostic
-attempt is then warranted, stage only the hash-pinned diagnostic KC through a
-candidate-specific installer and verify its Recovery policy before booting it.
+attempt is then warranted, stage only the hash-pinned diagnostic KC through
+the candidate-specific
+[Stage Console Diagnostic.command](../installer/Stage%20Console%20Diagnostic.command)
+launcher and verify its Recovery policy before booting it. The launcher
+protects the test Data folder and stages the short `diag` Recovery command;
+it does not change the current boot selection.
 The generic current candidate installer is bound to a different KC hash and
 must not silently substitute this artifact.
 

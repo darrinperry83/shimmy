@@ -65,6 +65,42 @@ sudo python3 experiments/xnu-linux-abi/installer/verbose_boot_args.py --restore
 
 The restore action refuses to overwrite a value changed by another process.
 
+## If verbose boot still shows only the logo
+
+The separate console/root diagnostic collection has been built and verified
+offline. It is **not staged or configured**. A still-static logo does not
+prove that the kernel failed to start: the test policy may filter `-v`.
+Send the screen photo before taking this next step so the result can guide
+the diagnostic.
+
+For a separate marker attempt, double-click
+[Stage Console Diagnostic.command](Stage%20Console%20Diagnostic.command) in
+primary macOS. It verifies the pinned diagnostic collection and repairs the
+test Data folder from its recorded `dperry:staff 775` state to
+`root:wheel 755`, then stages a root-owned `diag` command. That folder
+protection prevents a normal user process from replacing the command after
+publication. Staging leaves the current Arch boot object and startup choice
+alone. It requires the local diagnostic build files under
+`out/physical-handoff/console-root-diagnostic`.
+
+In paired One True Recovery, with RDXNU-Test System, Data, and its Preboot
+volume mounted, the exact command is:
+
+```sh
+sh '/Volumes/RDXNU-Test - Data/diag'
+```
+
+The command checks the machine, test volumes, existing Arch boot hash, pinned
+files, restore tickets, pairing and cache access; it then asks for `DIAG` and
+configures only the test System with a different diagnostic kernel. It does
+not select a startup disk or reboot. Only then boot RDXNU-Test once and
+photograph any `RDXNU DIAG C1`, `M1`, or `M2` line, panic, or unchanged logo.
+Those markers tell us whether XNU reached its console or root mount path.
+An absent marker remains inconclusive if video output never attaches.
+After the trial, the already staged guarded `install` command can reselect
+the Arch candidate in paired Recovery. Do not interpret the diagnostic
+kernel as a successful Arch boot.
+
 ## Earlier Apple-logo stall — 6 December 2026
 
 The generated `go` script displayed that Recovery was paired to RDXNU-Test.

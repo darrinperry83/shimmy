@@ -152,6 +152,16 @@ root plan. After the attempt, double-click
 [Restore Verbose Boot.command](Restore%20Verbose%20Boot.command) in primary
 macOS to restore the original boot arguments with an administrator prompt.
 
+If the verbose boot still shows only the logo, a separate, uninstalled
+console/root marker collection is ready offline. The guarded
+[Stage Console Diagnostic.command](Stage%20Console%20Diagnostic.command)
+launcher will verify and stage that exact collection after protecting the
+test Data folder against command replacement. The paired-Recovery `diag`
+script then requires typed confirmation before it configures the test System.
+See [the current physical next steps](NEXT-PHYSICAL-ATTEMPT.md) and the
+[diagnostic handoff](../physical_handoff/README.md). This fallback has not
+been staged or physically booted.
+
 For a new installation attempt on this Mac, the Finder launcher
 [Stage RDXNU Recovery.command](Stage%20RDXNU%20Recovery.command) stages the
 v3 payload and short Recovery commands. In the test group's paired One True
