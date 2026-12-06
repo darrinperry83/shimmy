@@ -109,36 +109,61 @@ Arch executes, the keyboard works, or systemd completes a boot.
 
 The current candidate's legacy immutable payload is independently verified
 under `RDXNU-Test - Data/rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127`.
-The v2 helper revision is staged in a separate root-owned directory keyed by
-its full helper SHA-256; the generated `go` command currently pins v2. Both
-payloads retain their independent receipts. All 13 staged dyld cache files
-now have `SF_RESTRICTED`, and the test System is read-only. The v3 helper that
-accepts this alternative still requires separate staging and verification.
-The combined staging action will also publish a guarded Data-root `install`
-command; administrator-authorized publication is pending as of this note.
+The v2 and v3 helper revisions are staged in separate root-owned directories
+keyed by their full helper SHA-256 values; the generated `go` and `install`
+commands pin and verify v3. All 13 staged dyld cache files have
+`SF_RESTRICTED`, and the test System is read-only. The current custom kernel
+is authorized, but Arch has not booted on the physical Mac.
 
 The [current physical next steps](NEXT-PHYSICAL-ATTEMPT.md)
-first stage the Recovery commands by double-clicking
-[Stage RDXNU Recovery.command](Stage%20RDXNU%20Recovery.command) in primary
-macOS and entering the administrator password in Terminal. After its success
-message, select RDXNU-Test as the startup installation with the Finder launcher
-[Select RDXNU Recovery.command](Select%20RDXNU%20Recovery.command) or its
-tracked `select_paired_recovery.py` helper, then inspect its paired One True Recovery.
-Mount its System and Data volumes. Before staging, the Data-root `go` pins v2.
-Wait until the v3 payload and both generated shortcuts, `go` and `install`,
-are staged and verified before running the next commands in Recovery Terminal:
+record two physical attempts. The earlier 6 December attempt ran `go` but
+did not install the Arch candidate; selecting RDXNU-Test retried an older
+custom object and stalled at the Apple logo. In the later attempt, two v3
+Recovery reports confirmed `pairing=yes`, `cache_restricted=yes`,
+`access_gate=yes`, and `staged_inspect=pass`. The owner ran `install`, typed
+`ARCH`, and saw `RDXNU_INSTALL configured=1`. A new custom object appeared in
+the active test Preboot directory, and the test group's current `coih`
+exactly matches its `50C3100A...BB6F28` name. This second boot also stopped
+at a static Apple logo with no progress bar or text. There is no fresh Arch
+boot-status file or panic report, so kernel entry remains unproven.
+
+RDXNU-Test has no sealed System snapshot and its LocalPolicy still has
+`sip1: absent` (Signed System Volume verification enabled). That alone does
+not prove an iBoot failure: the [Asahi installer](https://github.com/AsahiLinux/asahi-installer/blob/main/src/step2/step2.sh)
+can enter an unsealed raw System volume without a snapshot. The pinned XNU
+can also stall later:
+`bsd_init` retries failed root mounts indefinitely and checks root
+authentication after mounting. The verbose attempt comes before any change
+to `sip1` or the test volume's snapshots.
+
+The next diagnostic is a single RDXNU-Test boot with temporary verbose
+boot arguments. The new [verbose_boot_args.py](verbose_boot_args.py) tool
+has a read-only plan, a root-only `--enable` action that saves the exact
+original global boot arguments in a private receipt and appends `-v`, and a
+root-only `--restore` action after returning to Macintosh HD. It refuses to
+restore if another process changed those arguments. The test group's
+boot-argument filter may suppress `-v`, so another static logo will remain
+inconclusive. `--enable` has already succeeded for this attempt: NVRAM ends
+in `-v`, and the private receipt exists. **Do not run `--enable` again.**
+The status plan and `--restore` need `sudo` while that root-owned receipt
+exists; a non-root plan reports `receipt-requires-root`. The current `go`
+and `install` checks need not be rerun. See the linked next steps for the
+root plan and restore command.
+
+For a new installation attempt on this Mac, the Finder launcher
+[Stage RDXNU Recovery.command](Stage%20RDXNU%20Recovery.command) stages the
+v3 payload and short Recovery commands. In the test group's paired One True
+Recovery, the read-only diagnostic is:
 
 ```sh
 sh /Volumes/RDXNU*Data/go
 ```
 
-Use the Data volume's actual Recovery mount path if it differs. The v3 `go`
-checks the exact volumes and pinned payload, paired Recovery, restricted
-cache flags, and staged helper's read-only `inspect` action. It saves a
-diagnostic report on test Data; it does not change boot policy. Require
+It verifies exact volumes and pinned payload, pairing, restricted cache
+flags, and the staged helper's read-only inspection. Require
 `RDXNU_CHECK pairing=yes`, `cache_restricted=yes access_gate=yes`, and
-`staged_inspect=pass`. Stop on any missing or failed result. If all pass in
-the same paired Recovery session, run:
+`staged_inspect=pass` before running the guarded configuration in that same
+paired Recovery session:
 
 ```sh
 sh /Volumes/RDXNU*Data/install
@@ -146,15 +171,8 @@ sh /Volumes/RDXNU*Data/install
 
 Type `ARCH` at its confirmation prompt. The guarded installer independently
 verifies its pins, reruns `go`, then calls the pinned helper's
-`prepare-restore` and `configure` actions. It does not reboot. Do not select
-RDXNU-Test for a controlled boot unless it reports
-`RDXNU_INSTALL configured=1`. In the 6 December attempt, Recovery showed
-paired. Selecting RDXNU-Test as Startup Disk retried its existing boot object
-and stalled at the Apple logo. The active Preboot object predates the staged
-Arch candidate. The read-only post-attempt collector found no new Arch
-boot-status file or panic report, so
-kernel entry remains unproven. The [current physical next steps](NEXT-PHYSICAL-ATTEMPT.md)
-record the evidence and safe next diagnostic.
+`prepare-restore` and `configure` actions. It does not reboot. This workflow
+already completed for the current candidate.
 
 The historical v2 photo and saved Recovery report confirm **One True
 recoveryOS, Paired**, **Permissive Security Mode 1**, and `SIP Status: Enabled
@@ -163,8 +181,8 @@ recoveryOS, Paired**, **Permissive Security Mode 1**, and `SIP Status: Enabled
 report and v2 payload. Those results preceded the cache flag repair. Pinned
 XNU needs either `SF_RESTRICTED` cache files or the test group's
 `CSR_ALLOW_UNRESTRICTED_FS` bit (`sip0 & 0x2`) to pass this mapping gate.
-All 13 test-System caches now have the flag; the test System is read-only.
-V3 must verify the flagged files in paired Recovery before a controlled boot.
+All 13 test-System caches now have the flag; v3 verified them in paired
+Recovery. The test System is read-only.
 Permissive Security alone does not establish the independent SIP setting, and
 `bputil -n` recreates the test group's policy.
 
@@ -172,9 +190,9 @@ The legacy Data-volume copy of `physical_recovery.sh` predates this SIP check.
 Do not run its `configure` action. Its frozen receipt still verifies and was
 not replaced. `stage_physical_recovery_payload.py --stage-revision` created a
 separate, receipt-verified v2 payload. V2 still fails closed on a missing SIP
-bit; the forthcoming v3 helper must be staged separately and verified before
-calling `kmutil`. This is an unbooted physical candidate; the first RDXNU-Test
-boot must be observed before calling Arch userspace operational.
+bit; a separate v3 payload now verifies the restricted-cache alternative and
+was used for `kmutil`. The second RDXNU-Test attempt did not reach observable
+Arch userspace.
 
 The exclusive preboot baseline is already saved under
 `out/installer/physical-attempt-baseline.json`. After an actual attempt and

@@ -1,16 +1,69 @@
 # Next physical Arch attempt — Mac14,5, build 25F80
 
 The isolated T6020 kernel, native init, and 172-package Arch root passed their
-static checks. The frozen legacy Recovery payload and the staged v2 helper
-revision verify against their own receipts; `go` currently pins v2. All 13
-staged dyld cache files on the test System now have `SF_RESTRICTED`, and the
-test System is mounted read-only. **Arch has not booted on the physical Mac.**
-The v3 helper that accepts this restricted-cache alternative still needs to
-be staged and verified before any new boot authorization. The combined
-staging action also generates a guarded Data-root `install` command; its
-administrator-authorized publication is pending as of this note.
+static checks. The current v3 Recovery payload verifies against its receipt;
+the Data-root `go` and guarded `install` commands verify their pinned hashes.
+All 13 staged dyld cache files on the test System have `SF_RESTRICTED`, and
+the test System is mounted read-only. The current custom kernel is authorized
+in the RDXNU-Test policy, but **Arch has not booted on the physical Mac.**
 
-## Latest Apple-logo stall — 6 December 2026
+## Latest Apple-logo stall — reported 7 December 2026
+
+In paired One True Recovery, the v3 `go` check passed twice at 22:56 Sydney
+time on 6 December: `pairing=yes`, `sip_fs_bit_0x2=no`,
+`staged_inspect=pass`, `cache_restricted=yes`, and `access_gate=yes`. The owner
+ran guarded `install`, typed `ARCH`, and saw `RDXNU_INSTALL configured=1`.
+The test group's LocalPolicy now selects custom Image4 hash
+`50C3100AD568E3FF43EF5372F065265D867B3D67E23BFB20FF8EED6311518D5BE86FADF8399D82773DAE69D553BB6F28`.
+A new object with that hash appeared in the active test Preboot directory at
+22:57. The older 1 December object remains there but is not selected by this
+policy.
+
+Selecting RDXNU-Test then showed only a static Apple logo, with no progress
+bar, text, or restart. The collector found no fresh Arch `/.rdxnu-boot-status`
+and no new panic report. This is a **post-configuration physical boot stall**;
+neither the screen nor the missing files establish whether iBoot entered the
+custom kernel or where it stopped.
+
+The test System is unsealed and has no APFS snapshot, and its policy still has
+Signed System Volume verification enabled (`sip1: absent`). This is a possible
+XNU root-mount or root-authentication problem: the pinned XNU can retry a
+failed root mount indefinitely and checks `FSIOC_KERNEL_ROOTAUTH` after a
+successful mount. It is **not proof of an iBoot seal failure**. The
+[Asahi installer](https://github.com/AsahiLinux/asahi-installer/blob/main/src/step2/step2.sh)
+can enter a raw, unsealed APFS System volume without a snapshot or `sip1`
+disabled. [Apple's LocalPolicy reference](https://support.apple.com/en-ca/guide/security/secc745a0845/web)
+explains the `sip1` setting. Do not change it or create a snapshot based on
+this clue alone.
+
+## Next controlled diagnostic: verbose boot
+
+Verbose boot is already enabled for this attempt: NVRAM ends in `-v`, and the
+original value is saved in a root-owned, mode-0600 private receipt. **Do not
+run `--enable` again.** From the repository root in primary macOS, verify the
+plan with administrator access:
+
+```sh
+sudo python3 experiments/xnu-linux-abi/installer/verbose_boot_args.py
+```
+
+The root plan should say `enabled-by-this-tool`; a non-root read reports
+`receipt-requires-root` because it cannot read the private receipt. No new
+Recovery `go` or `install` run is needed; the current custom object is already
+selected. Boot RDXNU-Test once and photograph any text, panic, progress bar,
+or change from the static logo. `-v` may be filtered by the test group's boot
+policy, so another static logo remains inconclusive.
+
+After returning to Macintosh HD through Startup Options, restore the original
+value:
+
+```sh
+sudo python3 experiments/xnu-linux-abi/installer/verbose_boot_args.py --restore
+```
+
+The restore action refuses to overwrite a value changed by another process.
+
+## Earlier Apple-logo stall — 6 December 2026
 
 The generated `go` script displayed that Recovery was paired to RDXNU-Test.
 The owner then selected RDXNU-Test as Startup Disk. It remained at the Apple
@@ -36,38 +89,29 @@ revised helper and exact test volumes passed inspection, but this check did
 not authorize the Arch kernel. It recorded the v2 helper's SIP gate before
 the restricted cache flags were applied.
 
-**Do not select RDXNU-Test for another boot yet.** The current Arch candidate
-needs a receipt-verified v3 Recovery payload and a paired Recovery check of
-its restricted-cache gate. The guarded `install` command then requires an
-interactive `ARCH` confirmation before it prepares the restore ticket and
-configures the boot object. It does not reboot. The test group's `sip0` bit
-`0x2` remains absent; v3 is designed to accept verified `SF_RESTRICTED`
-cache flags instead. If the next correctly configured attempt remains
-inconclusive, a separate framebuffer entry checkpoint can test whether iBoot
-transferred control to the collection; it intentionally halts and is not an
-Arch boot.
+The later v3 check and `install` resolved the uncertainty about boot
+authorization: the current policy does select the new object. A framebuffer
+entry checkpoint remains an offline diagnostic, not an installed Arch boot
+candidate. Its older build targets a different kernel UUID and should not be
+used for the next attempt.
 
 Macintosh HD remains available through Startup Options for returning to the
 ordinary macOS installation.
 
-## Current hold
+## Current boot gate
 
 The prior cache copy lacked the `restricted` filesystem flag, so the v2 helper
-required the test boot's `CSR_ALLOW_UNRESTRICTED_FS` bit (`sip0 & 0x2`). The
-paired Recovery display showed Permissive Security with `sip0: absent`, and
-the saved v2 report confirms `sip_fs_bit_0x2=no`. All 13 test-System cache
-files have since been given `SF_RESTRICTED`; the test System is read-only
-again. A v3 helper must verify those flags in paired Recovery before accepting
-this path with the SIP bit still absent.
+required the test boot's `CSR_ALLOW_UNRESTRICTED_FS` bit (`sip0 & 0x2`). All
+13 test-System cache files now have `SF_RESTRICTED`, and the current v3 `go`
+and `install` checks passed with `sip_fs_bit_0x2=no`. The test System is
+read-only. The installed custom object is the current candidate, so repeating
+the old pairing or configure sequence will not diagnose this stall.
 
-The immutable legacy payload on RDXNU-Test Data contains an older
-`physical_recovery.sh` without the new `sip0` guard. Its files still match its
-own receipt, but that legacy payload must not be configured as the next step.
-`stage_physical_recovery_payload.py --stage-revision` staged the v2 helper in
-a separate root-owned, receipt-verified directory. V2 still fails closed on
-missing `sip0` bit `0x2`. The forthcoming v3 helper must be staged as another
-verified revision; neither prior payload should be replaced. Staging did not
-change boot policy.
+The immutable legacy and v2 payloads on test Data still match their receipts
+but must not be configured for this attempt. The v3 helper is separately
+staged, receipt-verified, and pinned by the Data-root commands. Its guarded
+`install` action configured the current object without replacing the older
+payload directories.
 
 The older `finish_physical_install.sh` and `test-entry.sh` flows target earlier
 boot experiments and are not the next Arch attempt.
@@ -87,13 +131,14 @@ read-only test System, a verified Arch root and staged payload, no native boot
 status file, and no recent panic reports. It is a local generated artifact and
 is not committed to Git.
 
-## Select the correct paired Recovery first
+## If another Recovery change becomes necessary
 
-`Security Mode: 1` describes the test group's policy; it does **not** show
-that the current Recovery session is paired to it. On this Mac, read-only
-`bless --getBoot` identifies RDXNU-Test (`/dev/disk4s8`) as the selected
-startup installation; Macintosh HD is `/dev/disk4s1`. Choose Macintosh HD in
-Startup Options to return to macOS. [Apple's paired recoveryOS guidance](https://support.apple.com/en-hk/guide/security/sec4cf9d63a6/web)
+The verbose diagnostic above does not need another Recovery visit. If a
+future change does, `Security Mode: 1` describes the test group's policy; it
+does **not** show that a new Recovery session is paired to it. An earlier
+read-only `bless --getBoot` check identified RDXNU-Test (`/dev/disk4s8`) as
+the selected startup installation; Macintosh HD is `/dev/disk4s1`. Choose
+Macintosh HD in Startup Options to return to macOS. [Apple's paired recoveryOS guidance](https://support.apple.com/en-hk/guide/security/sec4cf9d63a6/web)
 explains that holding power from shutdown loads Recovery paired with the
 **selected startup installation**. The ordinary Macintosh HD Recovery and
 fallback Recovery cannot authorize changes for this test group.
@@ -119,22 +164,21 @@ or its Preboot entry, stop and use Macintosh HD. The test group was paired by
 this selection route on an earlier attempt, but the new Recovery session must
 verify pairing again. Selection alone does not prove pairing.
 
-## Guarded Recovery check and installation
+## Guarded Recovery check and installation — completed for this candidate
 
-From primary macOS, double-click [Stage RDXNU Recovery.command](Stage%20RDXNU%20Recovery.command)
-in Finder and enter the administrator password in its Terminal window. Wait
-for the message confirming that the revised payload, `go`, and `install` were
-staged. This stages files on test Data; it does not configure a boot object or
-restart the Mac. If staging fails, stay in macOS and keep the error output.
+For a fresh staging on this Mac, double-click
+[Stage RDXNU Recovery.command](Stage%20RDXNU%20Recovery.command) in Finder
+and enter the administrator password in its Terminal window. It stages files
+on test Data without configuring a boot object or restarting. This staging
+already completed for the current candidate.
 
 In the **RDXNU-Test group's paired One True Recovery**, mount only its
 System and Data volumes. The test System UUID is
 `E29F545F-30D6-4978-81A7-A3117E41FD9B`; the test group/Data UUID is
 `ABE5A23B-AF88-4032-8A51-4EF19A07708E`. The historical v2 `go` cannot
-authorize this restricted-cache path. Continue only after the staging launcher
-reports success and the separate v3 payload, Data-root `go`, and Data-root
-`install` verify. The `install` command is not live as of this note. After
-those checks pass, run this short command in Recovery Terminal:
+authorize this restricted-cache path. The separate v3 payload, Data-root
+`go`, and Data-root `install` are now staged and verified. For a new
+configuration attempt, run this short command in Recovery Terminal:
 
 ```sh
 sh /Volumes/RDXNU*Data/go
@@ -164,8 +208,9 @@ sh /Volumes/RDXNU*Data/install
 Type uppercase `ARCH` only when it requests confirmation. `install` independently
 verifies the exact test volumes, pinned files and v3 `go`, reruns the check,
 then invokes the pinned helper's `prepare-restore` and `configure` actions.
-It does not reboot. Do not choose RDXNU-Test for a controlled boot unless
-`install` reports `RDXNU_INSTALL configured=1`.
+It does not reboot. The owner already saw `RDXNU_INSTALL configured=1` on
+this attempt, and the subsequent read-only LocalPolicy check confirmed the
+new object. **Do not rerun `go` or `install` for the verbose diagnostic.**
 
 Stop and record the `OS Pairing Status`, `Security Mode`, and `SIP Status ...
 (sip0)` lines. Require **One True recoveryOS** and **Paired** for RDXNU-Test
