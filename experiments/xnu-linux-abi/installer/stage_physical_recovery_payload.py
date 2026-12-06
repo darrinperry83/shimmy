@@ -5,6 +5,9 @@ Default is read-only. --stage requires root and a passing physical boot gate,
 copies a complete payload into a private temporary directory, verifies every
 byte, then publishes it with an exclusive atomic directory rename. This does
 not call kmutil, authorize a kernel, change startup policy, or reboot.
+--stage-revision preserves an earlier frozen payload, publishes a new helper
+revision under its full SHA-256, then switches only the verified diagnostic
+shortcut after the new payload verifies.
 """
 
 import argparse
@@ -53,11 +56,22 @@ def digest(path):
     return sha.hexdigest()
 
 
-def payload_name(kernel_uuid):
+def payload_name(kernel_uuid, helper_sha256=None):
     if not isinstance(kernel_uuid, str) or len(kernel_uuid) != 36 or any(
             character not in '0123456789ABCDEF-' for character in kernel_uuid):
         raise ValueError('invalid candidate kernel UUID')
-    return NAME_PREFIX + kernel_uuid.lower()
+    try:
+        if str(uuid.UUID(kernel_uuid)).upper() != kernel_uuid:
+            raise ValueError('noncanonical candidate kernel UUID')
+    except ValueError as error:
+        raise ValueError('invalid candidate kernel UUID') from error
+    name = NAME_PREFIX + kernel_uuid.lower()
+    if helper_sha256 is not None:
+        if (not isinstance(helper_sha256, str) or len(helper_sha256) != 64 or
+                any(character not in '0123456789abcdef' for character in helper_sha256)):
+            raise ValueError('invalid Recovery helper SHA-256 for revision name')
+        name += '-h' + helper_sha256
+    return name
 
 
 def source_files(bundle, gate):
@@ -253,18 +267,27 @@ def verify_frozen_payload(path, bundle, gate):
     return receipt, digest(receipt_path)
 
 
-def shortcut_bytes(payload, receipt_sha256, helper_sha256, tool_sha256):
-    """Render a self-checking, read-only Recovery command for one payload."""
+def shortcut_bytes(payload, receipt_sha256, helper_sha256, tool_sha256, *, version=2):
+    """Render a self-checking Recovery command for one immutable payload.
+
+    Version 1 is kept byte-for-byte for a verified migration of the first
+    published shortcut. Version 2 saves a nonsecret, macOS-readable report.
+    """
+    hashes = (receipt_sha256, helper_sha256, tool_sha256)
+    if any(len(value) != 64 or any(
+            character not in '0123456789abcdef' for character in value)
+            for value in hashes):
+        raise ValueError('unsafe Recovery shortcut input')
     try:
-        suffix = payload.removeprefix(NAME_PREFIX)
-        canonical = NAME_PREFIX + str(uuid.UUID(suffix))
+        if not isinstance(payload, str) or not payload.startswith(NAME_PREFIX):
+            raise ValueError('unsafe name')
+        kernel = str(uuid.UUID(payload[len(NAME_PREFIX):len(NAME_PREFIX) + 36])).upper()
+        legacy = payload_name(kernel)
+        revision = payload_name(kernel, helper_sha256)
     except (AttributeError, ValueError) as error:
         raise ValueError('unsafe Recovery shortcut payload name') from error
-    hashes = (receipt_sha256, helper_sha256, tool_sha256)
-    if (payload != canonical or any(len(value) != 64 or any(
-            character not in '0123456789abcdef' for character in value)
-            for value in hashes)):
-        raise ValueError('unsafe Recovery shortcut input')
+    if (payload != legacy and (version == 1 or payload != revision)):
+        raise ValueError('unsafe Recovery shortcut payload name')
     script = r'''#!/bin/sh
 # Generated read-only RDXNU Recovery check. Never authorizes or configures boot.
 set -eu
@@ -323,6 +346,38 @@ printf 'RDXNU_CHECK staged_inspect=%s configure_not_run=1\n' "$inspector"
                      ('__HELPER_SHA__', helper_sha256),
                      ('__TOOL_SHA__', tool_sha256)):
         script = script.replace(old, new)
+    if version == 1:
+        return script.encode('ascii')
+    if version != 2:
+        raise ValueError('unsupported Recovery shortcut version')
+    script = script.replace(
+        '# Generated read-only RDXNU Recovery check. Never authorizes or configures boot.',
+        '# Generated diagnostic. Only writes a report on test Data; never changes boot policy.',
+        1)
+    script = script.replace(
+        'set -eu\n',
+        "set -eu\nprintf '%s\\n' 'RDXNU_CHECK diagnostic_only=1 arch_candidate_installed_by_go=0'\n",
+        1)
+    old_tail = r'''printf 'RDXNU_CHECK staged_inspect=%s configure_not_run=1\n' "$inspector"
+[ "$paired" = yes ] && [ "$sip_fs" = yes ] && [ "$inspector" = pass ] || exit 3
+'''
+    new_tail = r'''printf 'RDXNU_CHECK staged_inspect=%s configure_not_run=1\n' "$inspector"
+stamp=$(/bin/date -u '+%Y%m%dT%H%M%SZ' 2>/dev/null || printf unavailable)
+report="$data/.rdxnu-recovery-check.$stamp.$$"
+if (umask 022; set -C; printf 'captured_utc=%s\npairing=%s\nsip_fs_bit_0x2=%s\nstaged_inspect=%s\narch_candidate_installed_by_go=no\n' \
+        "$stamp" "$paired" "$sip_fs" "$inspector" > "$report") 2>/dev/null; then
+    printf 'RDXNU_CHECK report_saved=%s\n' "$report"
+else
+    printf '%s\n' 'RDXNU_CHECK report_save_failed=1 (Data may be read-only)'
+fi
+printf '%s\n' \
+    'RDXNU_STOP: go only inspected Recovery. It did not install or authorize the Arch kernel.' \
+    'RDXNU_STOP: Do not boot RDXNU-Test on this check alone. Return to Macintosh HD.'
+[ "$paired" = yes ] && [ "$sip_fs" = yes ] && [ "$inspector" = pass ] || exit 3
+'''
+    if script.count(old_tail) != 1:
+        raise ValueError('Recovery shortcut template changed unexpectedly')
+    script = script.replace(old_tail, new_tail, 1)
     return script.encode('ascii')
 
 
@@ -383,6 +438,65 @@ def publish_shortcut(data, expected):
     return 'published'
 
 
+def replace_verified_shortcut(data, previous, expected):
+    """Atomically migrate only the exact first shortcut; refuse any other file."""
+    if shortcut_state(data, expected) == 'verified':
+        return 'verified'
+    if shortcut_state(data, previous) != 'verified':
+        raise ValueError('Recovery shortcut is not the verified previous version')
+    temporary = SHORTCUT_TEMP_PREFIX + uuid.uuid4().hex
+    parent_fd = os.open(data, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    old_fd = None
+    descriptor = None
+    try:
+        old_fd = os.open(SHORTCUT_NAME, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        old_info = os.fstat(old_fd)
+        contents = bytearray()
+        while len(contents) <= len(previous):
+            block = os.read(old_fd, len(previous) + 1 - len(contents))
+            if not block:
+                break
+            contents.extend(block)
+        if (bytes(contents) != previous or not stat.S_ISREG(old_info.st_mode) or
+                stat.S_IMODE(old_info.st_mode) != SHORTCUT_MODE or
+                old_info.st_uid not in {0, data.stat().st_uid}):
+            raise ValueError('Recovery shortcut changed before migration')
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=parent_fd)
+        view = memoryview(expected)
+        while view:
+            written = os.write(descriptor, view)
+            if written <= 0:
+                raise OSError('short write while refreshing Recovery shortcut')
+            view = view[written:]
+        if os.geteuid() == 0:
+            os.fchown(descriptor, 0, 0)
+        os.fchmod(descriptor, SHORTCUT_MODE)
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+        live = os.stat(SHORTCUT_NAME, dir_fd=parent_fd, follow_symlinks=False)
+        if (live.st_dev, live.st_ino, live.st_size) != (
+                old_info.st_dev, old_info.st_ino, old_info.st_size):
+            raise ValueError('Recovery shortcut changed during migration')
+        os.replace(temporary, SHORTCUT_NAME, src_dir_fd=parent_fd,
+                   dst_dir_fd=parent_fd)
+        os.fsync(parent_fd)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if old_fd is not None:
+            os.close(old_fd)
+        try:
+            os.unlink(temporary, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        os.close(parent_fd)
+    if shortcut_state(data, expected) != 'verified':
+        raise ValueError('refreshed Recovery shortcut failed verification')
+    return 'refreshed'
+
+
 def shortcut_command(data):
     """Keep the typed Recovery path short, but reject an ambiguous host name."""
     mounts = sorted(VOLUMES.glob('RDXNU*Data'))
@@ -395,8 +509,8 @@ def shortcut_command(data):
     return 'sh /Volumes/RDXNU*Data/go'
 
 
-def stage_shortcut(candidate):
-    """Publish a read-only shortcut for the existing frozen payload only."""
+def stage_shortcut(candidate, *, refresh=False):
+    """Publish or explicitly refresh the check for an existing frozen payload."""
     bundle = Path(candidate).absolute()
     gate = boot.inspect(bundle)
     if gate['ready_for_controlled_physical_attempt'] is not True:
@@ -414,9 +528,14 @@ def stage_shortcut(candidate):
     expected = shortcut_bytes(payload.name, receipt_sha256,
                               receipt['files']['physical_recovery.sh']['sha256'],
                               receipt['files']['sha256']['sha256'])
+    previous = shortcut_bytes(payload.name, receipt_sha256,
+                              receipt['files']['physical_recovery.sh']['sha256'],
+                              receipt['files']['sha256']['sha256'], version=1)
     state = shortcut_state(boot.DATA, expected)
     if state == 'conflict':
-        raise ValueError('Recovery shortcut already exists with unexpected content or metadata')
+        if not refresh:
+            raise ValueError('Recovery shortcut requires explicit --refresh-check')
+        replace_verified_shortcut(boot.DATA, previous, expected)
     if state == 'absent':
         publish_shortcut(boot.DATA, expected)
     volume.expected_volume(boot.DATA, volume.TEST_GROUP, volume.TEST_GROUP)
@@ -479,11 +598,68 @@ def inspect(candidate):
     if gate['ready_for_controlled_physical_attempt']:
         result['payload_files'] = inventory
         result['bytes_to_copy'] = sum(item['size'] for item in inventory.values())
+        revision_name = payload_name(
+            gate['candidate_kernel_uuid'], inventory['physical_recovery.sh']['sha256'])
+        revision = boot.DATA / revision_name
+        if str(revision) != gate['recovery_payload_plan']['revision_payload_directory']:
+            raise ValueError('revision path differs from physical boot gate')
+        if revision.exists() or revision.is_symlink():
+            try:
+                verify_payload(revision, inventory, gate)
+                revision_state = 'verified'
+            except (OSError, ValueError, KeyError, json.JSONDecodeError):
+                revision_state = 'conflict'
+        elif temp:
+            revision_state = 'partial-temp-present'
+        else:
+            revision_state = 'absent'
+        result['revision_payload_directory'] = str(revision)
+        result['revision_payload_state'] = revision_state
+        result['revision_operation'] = '--stage-revision explicitly verifies the frozen payload and current go'
         if state == 'absent':
             result['recovery_commands_after_stage'] = command_text(target)
         elif state == 'verified':
             result['recovery_commands'] = command_text(target)
     return result
+
+
+def publish_payload(bundle, gate, name, sources, inventory):
+    """Copy and exclusively publish one root-owned receipt-verified directory."""
+    temporary = TEMP_PREFIX + gate['candidate_kernel_uuid'].lower() + '-' + uuid.uuid4().hex
+    parent_fd = os.open(boot.DATA, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.mkdir(temporary, 0o700, dir_fd=parent_fd)
+        directory_fd = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                               dir_fd=parent_fd)
+        try:
+            for filename, (source, data) in sources.items():
+                copy_file(directory_fd, filename, source, data,
+                          inventory[filename], FILES[filename])
+            os.fchmod(directory_fd, 0o755)
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        verify_payload(boot.DATA / temporary, inventory, gate)
+        final_gate = boot.inspect(bundle)
+        staged_receipt = json.loads(sources['payload-receipt.json'][1])
+        if (final_gate.get('ready_for_controlled_physical_attempt') is not True or
+                any(final_gate[key] != gate[key] for key in (
+                    'candidate_kernel_uuid', 'candidate_collection_sha256',
+                    'candidate_native_init_sha256')) or
+                final_gate['recovery_payload_plan']['recovery_helper_sha256'] !=
+                gate['recovery_payload_plan']['recovery_helper_sha256'] or
+                final_gate['recovery_payload_plan']['sha256_helper_sha256'] !=
+                gate['recovery_payload_plan']['sha256_helper_sha256'] or
+                digest(boot.STAGE_RECEIPT) != staged_receipt['runtime_stage_receipt_sha256'] or
+                digest(arch_root.HANDOFF_RECEIPT) != staged_receipt['root_handoff_receipt_sha256']):
+            raise ValueError('physical boot prerequisites changed during Recovery payload copy')
+        volume.expected_volume(boot.DATA, volume.TEST_GROUP, volume.TEST_GROUP)
+        exclusive_rename(parent_fd, temporary, name)
+        os.fsync(parent_fd)
+    finally:
+        os.close(parent_fd)
+    target = boot.DATA / name
+    return verify_payload(target, inventory, gate)
 
 
 def stage(candidate):
@@ -511,38 +687,9 @@ def stage(candidate):
         inventory['physical_recovery.sh']['sha256'], inventory['sha256']['sha256'])
     if shortcut_state(boot.DATA, expected_shortcut) == 'conflict':
         raise ValueError('Recovery shortcut already exists for another payload')
-    temporary = TEMP_PREFIX + gate['candidate_kernel_uuid'].lower() + '-' + uuid.uuid4().hex
-    parent_fd = os.open(boot.DATA, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.mkdir(temporary, 0o700, dir_fd=parent_fd)
-        directory_fd = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                               dir_fd=parent_fd)
-        try:
-            for filename, (source, data) in sources.items():
-                copy_file(directory_fd, filename, source, data,
-                          inventory[filename], FILES[filename])
-            os.fchmod(directory_fd, 0o755)
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-        verify_payload(boot.DATA / temporary, inventory, gate)
-        final_gate = boot.inspect(bundle)
-        staged_receipt = json.loads(sources['payload-receipt.json'][1])
-        if (final_gate.get('ready_for_controlled_physical_attempt') is not True or
-                any(final_gate[key] != gate[key] for key in (
-                    'candidate_kernel_uuid', 'candidate_collection_sha256',
-                    'candidate_native_init_sha256')) or
-                digest(boot.STAGE_RECEIPT) != staged_receipt['runtime_stage_receipt_sha256'] or
-                digest(arch_root.HANDOFF_RECEIPT) != staged_receipt['root_handoff_receipt_sha256']):
-            raise ValueError('physical boot prerequisites changed during Recovery payload copy')
-        volume.expected_volume(boot.DATA, volume.TEST_GROUP, volume.TEST_GROUP)
-        exclusive_rename(parent_fd, temporary, name)
-        os.fsync(parent_fd)
-    finally:
-        os.close(parent_fd)
-    target = boot.DATA / name
-    receipt = verify_payload(target, inventory, gate)
+    receipt = publish_payload(bundle, gate, name, sources, inventory)
     publish_shortcut(boot.DATA, expected_shortcut)
+    target = boot.DATA / name
     return {
         'schema': 1, 'state': 'staged-for-controlled-attempt',
         'payload_directory': str(target),
@@ -556,6 +703,85 @@ def stage(candidate):
     }
 
 
+def stage_revision(candidate):
+    """Publish a new helper revision without replacing the frozen first payload.
+
+    A crash after directory publication but before the shortcut switch is
+    recoverable by rerunning this exact command. No boot policy is touched.
+    """
+    if os.geteuid() != 0:
+        raise PermissionError('Recovery payload revision staging requires root')
+    bundle = Path(candidate).absolute()
+    gate = boot.inspect(bundle)
+    if gate['ready_for_controlled_physical_attempt'] is not True:
+        raise ValueError('physical boot gate has not passed')
+    current = volume.container()
+    data_info = volume.expected_volume(boot.DATA, volume.TEST_GROUP, volume.TEST_GROUP)
+    if (data_info.get('WritableVolume') is not True or
+            data_info.get('APFSContainerReference') != current['ContainerReference'] or
+            boot.DATA.is_symlink() or not boot.DATA.is_dir()):
+        raise ValueError('test Data volume is not the expected writable volume')
+    short_command = shortcut_command(boot.DATA)
+    old_name = payload_name(gate['candidate_kernel_uuid'])
+    old_path = boot.DATA / old_name
+    old_receipt, old_receipt_sha256 = verify_frozen_payload(old_path, bundle, gate)
+    sources, inventory = source_inventory(bundle, gate)
+    helper_sha256 = inventory['physical_recovery.sh']['sha256']
+    if helper_sha256 == old_receipt['files']['physical_recovery.sh']['sha256']:
+        raise ValueError('Recovery helper has no new revision to stage')
+    name = payload_name(gate['candidate_kernel_uuid'], helper_sha256)
+    target = boot.DATA / name
+    if str(target) != gate['recovery_payload_plan']['revision_payload_directory']:
+        raise ValueError('revised Recovery payload path differs from physical boot gate')
+    old_shortcut = shortcut_bytes(
+        old_name, old_receipt_sha256,
+        old_receipt['files']['physical_recovery.sh']['sha256'],
+        old_receipt['files']['sha256']['sha256'])
+    new_receipt_sha256 = hashlib.sha256(sources['payload-receipt.json'][1]).hexdigest()
+    new_shortcut = shortcut_bytes(
+        name, new_receipt_sha256, helper_sha256, inventory['sha256']['sha256'])
+    old_shortcut_state = shortcut_state(boot.DATA, old_shortcut)
+    new_shortcut_state = shortcut_state(boot.DATA, new_shortcut)
+    if old_shortcut_state != 'verified' and new_shortcut_state != 'verified':
+        raise ValueError('Recovery shortcut is neither the verified prior nor revised version')
+    partial = sorted(item.name for item in boot.DATA.glob(
+        TEMP_PREFIX + gate['candidate_kernel_uuid'].lower() + '-*'))
+    if partial:
+        raise ValueError(f'partial Recovery payload transaction exists: {partial}')
+    if target.exists() or target.is_symlink():
+        verify_payload(target, inventory, gate)
+        state = 'verified-existing-revision'
+    else:
+        if new_shortcut_state == 'verified':
+            raise ValueError('revised shortcut exists without its payload')
+        if current['CapacityFree'] < sum(item['size'] for item in inventory.values()) + volume.MIN_FREE:
+            raise ValueError('insufficient APFS container space for payload and reserve')
+        publish_payload(bundle, gate, name, sources, inventory)
+        state = 'published-revision'
+    receipt, receipt_sha256 = verify_frozen_payload(target, bundle, gate)
+    if (receipt_sha256 != new_receipt_sha256 or
+            receipt['files']['physical_recovery.sh']['sha256'] != helper_sha256):
+        raise ValueError('revised Recovery payload receipt does not match current source')
+    if new_shortcut_state != 'verified':
+        replace_verified_shortcut(boot.DATA, old_shortcut, new_shortcut)
+    volume.expected_volume(boot.DATA, volume.TEST_GROUP, volume.TEST_GROUP)
+    if shortcut_state(boot.DATA, new_shortcut) != 'verified':
+        raise ValueError('revised Recovery shortcut did not verify')
+    return {
+        'schema': 1, 'state': state,
+        'legacy_payload_directory': str(old_path),
+        'payload_directory': str(target),
+        'payload_receipt_sha256': receipt_sha256,
+        'recovery_helper_sha256': helper_sha256,
+        'kernel_uuid': receipt['kernel_uuid'],
+        'collection_sha256': receipt['collection_sha256'],
+        'shortcut_command': short_command,
+        'policy_changed': False, 'boot_configured': False,
+        'physical_boot_proven': False, 'arch_boot_proven': False,
+        'bootable': False,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--candidate', type=Path, required=True,
@@ -564,11 +790,17 @@ def main():
     actions.add_argument('--stage', action='store_true',
                          help='explicit root-only publish to verified RDXNU-Test Data')
     actions.add_argument('--stage-check', action='store_true',
-                         help='publish the read-only Data-root go shortcut for a frozen payload')
+                         help='publish the diagnostic Data-root go shortcut for a frozen payload')
+    actions.add_argument('--refresh-check', action='store_true',
+                         help='replace only a verified first-generation go shortcut')
+    actions.add_argument('--stage-revision', action='store_true',
+                         help='root-only publish a new helper revision and repoint verified go')
     args = parser.parse_args()
     try:
-        result = (stage(args.candidate) if args.stage else
-                  stage_shortcut(args.candidate) if args.stage_check else
+        result = (stage_revision(args.candidate) if args.stage_revision else
+                  stage(args.candidate) if args.stage else
+                  stage_shortcut(args.candidate, refresh=args.refresh_check)
+                  if args.stage_check or args.refresh_check else
                   inspect(args.candidate))
         print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError,

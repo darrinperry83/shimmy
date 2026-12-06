@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -73,11 +74,118 @@ class RecoveryPayloadTests(unittest.TestCase):
                 payload.stage(Path('/missing'))
             gate.assert_not_called()
 
+    def test_initial_stage_reports_the_published_legacy_target(self):
+        kernel = '1316C8CD-A918-3136-BBD7-585213331127'
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / 'RDXNU-Test - Data'
+            data.mkdir()
+            gate = {'ready_for_controlled_physical_attempt': True,
+                    'candidate_kernel_uuid': kernel}
+            sources = {'payload-receipt.json': (None, b'{}')}
+            inventory = {'physical_recovery.sh': {'sha256': 'a' * 64, 'size': 1},
+                         'sha256': {'sha256': 'b' * 64, 'size': 1}}
+            receipt = {'kernel_uuid': kernel, 'collection_sha256': 'c' * 64}
+            with (mock.patch.object(payload.os, 'geteuid', return_value=0),
+                  mock.patch.object(payload.boot, 'DATA', data),
+                  mock.patch.object(payload.boot, 'inspect', return_value=gate),
+                  mock.patch.object(payload.volume, 'container',
+                                    return_value={'ContainerReference': 'diskX',
+                                                  'CapacityFree': 20_000_000_000}),
+                  mock.patch.object(payload.volume, 'expected_volume',
+                                    return_value={'WritableVolume': True,
+                                                  'APFSContainerReference': 'diskX'}),
+                  mock.patch.object(payload, 'inspect',
+                                    return_value={'stageable': True}),
+                  mock.patch.object(payload, 'source_inventory',
+                                    return_value=(sources, inventory)),
+                  mock.patch.object(payload, 'shortcut_command', return_value='go'),
+                  mock.patch.object(payload, 'publish_payload', return_value=receipt),
+                  mock.patch.object(payload, 'publish_shortcut')):
+                result = payload.stage(Path(directory) / 'candidate')
+            self.assertEqual(result['payload_directory'],
+                             str(data / payload.payload_name(kernel)))
+
     def test_payload_name_uses_only_kernel_uuid(self):
-        self.assertEqual(payload.payload_name('1316C8CD-A918-3136-BBD7-585213331127'),
-                         'rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127')
+        kernel = '1316C8CD-A918-3136-BBD7-585213331127'
+        legacy = 'rdxnu-arch-attempt-1316c8cd-a918-3136-bbd7-585213331127'
+        self.assertEqual(payload.payload_name(kernel), legacy)
+        self.assertEqual(payload.payload_name(kernel, 'a' * 64), legacy + '-h' + 'a' * 64)
         with self.assertRaises(ValueError):
             payload.payload_name('../Macintosh HD')
+        with self.assertRaisesRegex(ValueError, 'helper SHA-256'):
+            payload.payload_name(kernel, 'a' * 16)
+
+    def test_revision_stages_new_directory_then_repoints_only_verified_shortcut(self):
+        kernel = '1316C8CD-A918-3136-BBD7-585213331127'
+        old_helper, new_helper, tool, old_receipt_sha = 'a' * 64, 'b' * 64, 'c' * 64, 'd' * 64
+        receipt_data = json.dumps({'current': True}).encode()
+        new_receipt_sha = hashlib.sha256(receipt_data).hexdigest()
+        old_receipt = {'kernel_uuid': kernel,
+                       'files': {'physical_recovery.sh': {'sha256': old_helper},
+                                 'sha256': {'sha256': tool}}}
+        new_receipt = {'kernel_uuid': kernel, 'collection_sha256': 'e' * 64,
+                       'files': {'physical_recovery.sh': {'sha256': new_helper},
+                                 'sha256': {'sha256': tool}}}
+        with tempfile.TemporaryDirectory() as directory:
+            volumes = Path(directory)
+            data = volumes / 'RDXNU-Test - Data'
+            data.mkdir()
+            old_name = payload.payload_name(kernel)
+            new_name = payload.payload_name(kernel, new_helper)
+            (data / old_name).mkdir()
+            gate = {'ready_for_controlled_physical_attempt': True,
+                    'candidate_kernel_uuid': kernel,
+                    'recovery_payload_plan': {
+                        'revision_payload_directory': str(data / new_name)}}
+            sources = {'payload-receipt.json': (None, receipt_data)}
+            inventory = {'physical_recovery.sh': {'sha256': new_helper, 'size': 5},
+                         'sha256': {'sha256': tool, 'size': 5}}
+            payload.publish_shortcut(data, payload.shortcut_bytes(
+                old_name, old_receipt_sha, old_helper, tool))
+
+            def frozen(path, *_):
+                if path == data / old_name:
+                    return old_receipt, old_receipt_sha
+                if path == data / new_name and path.is_dir():
+                    return new_receipt, new_receipt_sha
+                raise ValueError('unexpected frozen payload')
+
+            def publish(*_):
+                (data / new_name).mkdir()
+                return new_receipt
+
+            with (mock.patch.object(payload.os, 'geteuid', return_value=0),
+                  mock.patch.object(payload.boot, 'DATA', data),
+                  mock.patch.object(payload.boot, 'inspect', return_value=gate),
+                  mock.patch.object(payload.volume, 'container',
+                                    return_value={'ContainerReference': 'diskX',
+                                                  'CapacityFree': 20_000_000_000}),
+                  mock.patch.object(payload.volume, 'expected_volume',
+                                    return_value={'WritableVolume': True,
+                                                  'APFSContainerReference': 'diskX'}),
+                  mock.patch.object(payload, 'VOLUMES', volumes),
+                  mock.patch.object(payload, 'verify_frozen_payload', side_effect=frozen),
+                  mock.patch.object(payload, 'verify_payload', return_value=new_receipt),
+                  mock.patch.object(payload, 'source_inventory',
+                                    return_value=(sources, inventory)),
+                  mock.patch.object(payload.os, 'fchown'),
+                  mock.patch.object(payload, 'publish_payload', side_effect=publish) as copy):
+                first = payload.stage_revision(volumes / 'candidate')
+                second = payload.stage_revision(volumes / 'candidate')
+            self.assertEqual(first['state'], 'published-revision')
+            self.assertEqual(second['state'], 'verified-existing-revision')
+            self.assertEqual(copy.call_count, 1)
+            self.assertTrue((data / old_name).is_dir())
+            self.assertEqual((data / 'go').read_bytes(), payload.shortcut_bytes(
+                new_name, new_receipt_sha, new_helper, tool))
+            self.assertFalse(first['boot_configured'])
+
+    def test_revision_requires_root_before_any_gate_access(self):
+        with (mock.patch.object(payload.os, 'geteuid', return_value=501),
+              mock.patch.object(payload.boot, 'inspect') as inspect):
+            with self.assertRaises(PermissionError):
+                payload.stage_revision(Path('/missing'))
+            inspect.assert_not_called()
 
     def test_printed_recovery_commands_stop_at_read_only_policy_inspection(self):
         commands = payload.command_text(Path('/Volumes/RDXNU-Test - Data/payload'))

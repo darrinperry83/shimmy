@@ -38,6 +38,18 @@ def stage_case():
 
 
 class PhysicalBootGateTests(unittest.TestCase):
+    def test_recovery_plan_binds_revision_path_to_full_helper_digest(self):
+        kernel = '1316C8CD-A918-3136-BBD7-585213331127'
+        manifest = {'kernel_uuid': kernel, 'collection_sha256': 'a' * 64}
+        with (mock.patch.object(gate, 'regular'),
+              mock.patch.object(gate, 'digest', side_effect=['b' * 64, 'c' * 64])):
+            plan = gate.recovery_plan(Path('/candidate'), manifest)
+        legacy = 'rdxnu-arch-attempt-' + kernel.lower()
+        self.assertEqual(plan['payload_directory'], str(gate.DATA / legacy))
+        self.assertEqual(plan['revision_payload_directory'],
+                         str(gate.DATA / (legacy + '-h' + 'b' * 64)))
+        self.assertEqual(plan['recovery_helper_sha256'], 'b' * 64)
+
     def test_stage_receipt_binds_all_assets_and_target(self):
         receipt, assets, manifest = stage_case()
         gate.validate_stage_receipt(receipt, assets, manifest)

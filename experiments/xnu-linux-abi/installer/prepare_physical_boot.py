@@ -231,13 +231,16 @@ def verify_stage(runtime_plan, handoff_bytes, manifest):
 def recovery_plan(bundle, manifest):
     regular(RECOVERY_HELPER)
     regular(SHA_HELPER)
+    helper_sha256 = digest(RECOVERY_HELPER)
+    legacy_name = 'rdxnu-arch-attempt-' + manifest['kernel_uuid'].lower()
     return {
         'action': 'prepare a separate RDXNU Arch attempt in test Data, then authorize in paired Recovery',
-        'payload_directory': str(DATA / ('rdxnu-arch-attempt-' + manifest['kernel_uuid'].lower())),
+        'payload_directory': str(DATA / legacy_name),
+        'revision_payload_directory': str(DATA / (legacy_name + '-h' + helper_sha256)),
         'collection_source': str(bundle / 'kernel.development.t6020.kc'),
         'collection_sha256': manifest['collection_sha256'],
         'recovery_helper_source': str(RECOVERY_HELPER),
-        'recovery_helper_sha256': digest(RECOVERY_HELPER),
+        'recovery_helper_sha256': helper_sha256,
         'sha256_helper_source': str(SHA_HELPER),
         'sha256_helper_sha256': digest(SHA_HELPER),
         'recovery_target_fields': {

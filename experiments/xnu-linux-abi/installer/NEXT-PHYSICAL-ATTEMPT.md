@@ -1,10 +1,42 @@
 # Next physical Arch attempt — Mac14,5, build 25F80
 
 The isolated T6020 kernel, native init, and 172-package Arch root passed their
-static checks. The staged Recovery payload still matches its original receipt,
-but the current-source readiness gate reports a conflict as explained below.
-**Arch has not booted on the physical Mac.** The first local step is a
-read-only check of the test group's boot policy in its paired One True Recovery.
+static checks. The legacy Recovery payload still matches its original receipt;
+the current helper has a separate revision path because its source differs.
+**Arch has not booted on the physical Mac.** A paired Recovery check has now
+been attempted, but its SIP result was not recorded. Capture that result before
+any new boot authorization.
+
+## Latest Apple-logo stall — 6 December 2026
+
+The generated `go` script displayed that Recovery was paired to RDXNU-Test.
+Only that pairing result was retained; the `sip_fs_bit_0x2` and
+`staged_inspect` results are unknown. The owner then selected RDXNU-Test as
+Startup Disk. It remained at the Apple logo without a loading screen. `go`
+only inspects the staged files and policy: it does **not** install or authorize
+the Arch candidate. The active test Preboot boot object dates from 1 December;
+the current Arch candidate was staged on 6 December. Selecting Startup Disk
+therefore retried the existing configured boot object.
+
+The read-only post-attempt collector found the exact test volumes, staged
+payload, and 172-package Arch root still verified. It found no new
+`/.rdxnu-boot-status` on the Arch root and no new panic report. Its result is
+`pre_mount_outcome_unknown`: neither the Apple logo nor the missing status
+file proves whether the custom kernel began executing. The previous custom
+boot also stalled at the Apple logo.
+
+**Stop after the paired Recovery check and return to Macintosh HD. Do not
+select RDXNU-Test for another boot yet.** The current Arch candidate needs a
+new receipt-verified Recovery payload, a recorded test-group SIP result with
+bit `0x2`, and an explicit owner-authorized `configure` before a controlled
+attempt. If the next correctly configured attempt remains inconclusive, a
+separate framebuffer entry checkpoint can test whether iBoot transferred
+control to the collection; it intentionally halts and is not an Arch boot.
+
+From primary macOS, double-click [Select Macintosh HD.command](Select%20Macintosh%20HD.command)
+in this `installer` folder, authenticate, and type `MACOS` when prompted. It
+checks the recorded primary System/Data group and restores Macintosh HD as
+the normal startup selection without rebooting or changing boot policy.
 
 ## Current hold
 
@@ -14,12 +46,14 @@ Pinned XNU requires the test boot's `CSR_ALLOW_UNRESTRICTED_FS` bit (`sip0 &
 older display for this test group showed Permissive Security with `sip0:
 absent`; the current policy must be read in paired Recovery.
 
-The immutable payload on RDXNU-Test Data contains an older
+The immutable legacy payload on RDXNU-Test Data contains an older
 `physical_recovery.sh` without the new `sip0` guard. Its files still match its
 own receipt, but the repository's source-based payload readiness check now
 reports `conflict`. The existing payload must not be configured as the next
 step. The [updated repository helper](physical_recovery.sh) fails closed on a
-missing or insufficient `sip0` value; it has not been copied into a new payload.
+missing or insufficient `sip0` value. `stage_physical_recovery_payload.py
+--stage-revision` stages it in a separately named, receipt-verified payload
+without replacing the frozen legacy directory or changing boot policy.
 The older `finish_physical_install.sh` and `test-entry.sh` flows target earlier
 boot experiments and are not the next Arch attempt.
 
@@ -42,9 +76,9 @@ is not committed to Git.
 
 `Security Mode: 1` describes the test group's policy; it does **not** show
 that the current Recovery session is paired to it. On this Mac, read-only
-`bless --getBoot` currently identifies Macintosh HD (`/dev/disk4s1`) as the
-selected startup installation, while the registered RDXNU-Test entry is
-`/dev/disk4s8`. [Apple's paired recoveryOS guidance](https://support.apple.com/en-hk/guide/security/sec4cf9d63a6/web)
+`bless --getBoot` now identifies RDXNU-Test (`/dev/disk4s8`) as the
+selected startup installation; Macintosh HD is `/dev/disk4s1`. Reset the
+startup selection to Macintosh HD before an ordinary restart. [Apple's paired recoveryOS guidance](https://support.apple.com/en-hk/guide/security/sec4cf9d63a6/web)
 explains that holding power from shutdown loads Recovery paired with the
 **selected startup installation**. The ordinary Macintosh HD Recovery and
 fallback Recovery cannot authorize changes for this test group.
@@ -70,7 +104,7 @@ or its Preboot entry, stop and use Macintosh HD. The test group was paired by
 this selection route on an earlier attempt, but the new Recovery session must
 verify pairing again. Selection alone does not prove pairing.
 
-## Read-only checks in Recovery
+## Boot-policy check in Recovery
 
 In the **RDXNU-Test group's paired One True Recovery**, mount only its
 System and Data volumes. The test System UUID is
@@ -86,8 +120,17 @@ sh /Volumes/RDXNU*Data/go
 The shortcut verifies the mounted target and frozen payload, displays the
 test group's pairing, security, and SIP policy, then runs the staged helper's
 read-only `inspect` action. It never configures a kernel or changes policy.
+It also saves a small report with the pairing, SIP-bit, and inspection results
+on test Data as `.rdxnu-recovery-check.*`, readable by the post-attempt
+collector from primary macOS. The report is a diagnostic, not boot authority.
 If test Data appears under a different Recovery mount name, use its actual
 `/Volumes/<name>/go` path instead. If it reports an identity mismatch, stop.
+
+After `go` finishes, **do not choose RDXNU-Test as Startup Disk**. Return to
+Macintosh HD and keep the `RDXNU_CHECK pairing=`, `sip_fs_bit_0x2=`, and
+`staged_inspect=` lines. Pairing alone does not qualify the new Arch candidate
+for boot. If only the pairing line is known, repeat the check; the generated
+report will preserve all three results before any new authorization.
 
 Stop and record the `OS Pairing Status`, `Security Mode`, and `SIP Status ...
 (sip0)` lines. Require **One True recoveryOS** and **Paired** for RDXNU-Test
@@ -99,10 +142,10 @@ so a policy display from before it would not qualify a later boot.
 If `sip0` is absent or its hexadecimal value lacks bit `0x2`, the copied cache
 cannot pass the pinned XNU mapping check under that policy. Establish a
 target-specific policy procedure in paired Recovery, then display the exact
-test group again before proceeding. If bit `0x2` is present, a separately
-versioned, receipt-verified Recovery payload carrying the updated helper is
-still needed. The current staging tool refuses to replace the frozen payload;
-preserve it as evidence. Only then should the owner-authorized restore-ticket,
+test group again before proceeding. A separately versioned, receipt-verified
+payload with the updated helper is also required. The explicit
+`--stage-revision` operation preserves the frozen legacy payload as evidence.
+Only after both gates pass should the owner-authorized restore-ticket,
 `kmutil configure-boot`, and controlled boot sequence be resumed.
 
 After a physical attempt, return to the ordinary Macintosh HD through

@@ -123,8 +123,23 @@ sh /Volumes/RDXNU*Data/go
 Use the Data volume's actual Recovery mount path if it differs. Stop on any
 failed check. The shortcut verifies the exact volumes and frozen payload,
 displays pairing and SIP policy, and invokes the staged helper's read-only
-`inspect` action. **Stop after these read-only checks.** The displayed
-policy's `SIP Status ... (sip0)` must have a
+`inspect` action. It saves a small diagnostic report on test Data for the
+post-attempt collector; it does not change boot policy. **Stop after this
+check.** The result does not configure the staged Arch kernel. In the 6 December attempt,
+Recovery showed paired but the SIP result was not retained; selecting
+RDXNU-Test as Startup Disk retried its existing boot object and stalled at the
+Apple logo. The active Preboot object predates the staged Arch candidate.
+Return to Macintosh HD after `go`; do not select RDXNU-Test to boot until the
+test-group SIP policy is recorded, a new receipt-verified payload is staged,
+and the candidate is explicitly authorized in paired Recovery. The read-only
+post-attempt collector found no new Arch boot-status file or panic report, so
+kernel entry remains unproven. The [current physical next steps](NEXT-PHYSICAL-ATTEMPT.md)
+record the evidence and safe next diagnostic.
+
+From primary macOS, [Select Macintosh HD.command](Select%20Macintosh%20HD.command)
+restores Macintosh HD as the normal startup selection after owner authentication.
+
+The test group's `SIP Status ... (sip0)` must have a
 hexadecimal value with bit `0x2` set (`CSR_ALLOW_UNRESTRICTED_FS`). An `absent`
 value does not pass. The copied dyld cache lacks the `restricted` file flag;
 the pinned XNU kernel rejects shared-cache mapping without that SIP bit.
@@ -132,16 +147,12 @@ the pinned XNU kernel rejects shared-cache mapping without that SIP bit.
 does not establish the independent SIP setting. A previous display of this
 test group showed Permissive Security with `sip0: absent`.
 
-The **currently staged** Data-volume copy of `physical_recovery.sh` predates
-this SIP check. Do not run its `configure` action. Check the test-group policy,
-then stage a separately versioned payload with the updated helper before
-resuming the controlled boot sequence. Its receipt still verifies the frozen files,
-but the source-based Recovery payload readiness check now reports a conflict
-against the updated repository helper and blocks restaging into the same
-directory. A separately versioned payload is required to carry the new helper.
-The repository helper now fails closed on missing, ambiguous, or insufficient
-`sip0` before calling `kmutil`; updating it here does not alter the immutable
-staged copy. This is an unbooted physical candidate; the first RDXNU-Test boot
+The legacy Data-volume copy of `physical_recovery.sh` predates this SIP check.
+Do not run its `configure` action. Its frozen receipt still verifies, but it
+cannot be replaced in place. `stage_physical_recovery_payload.py
+--stage-revision` creates a separate, receipt-verified payload containing the
+updated helper. That helper fails closed on missing or insufficient `sip0`
+before calling `kmutil`. This is an unbooted physical candidate; the first RDXNU-Test boot
 must be observed before calling Arch userspace operational.
 
 The exclusive preboot baseline is already saved under

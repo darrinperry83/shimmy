@@ -34,6 +34,15 @@ PANIC_AGE_NS = 14 * 24 * 60 * 60 * 1_000_000_000
 PANIC_NAMES = re.compile(r'(?i)^(?:panic|kernel)[^/]*\.(?:panic|ips)$')
 MAX_PANICS = 40
 MAX_PANIC_READ = 256 * 1024
+RECOVERY_REPORT_NAME = re.compile(
+    r'\.rdxnu-recovery-check\.(?P<stamp>[0-9]{8}T[0-9]{6}Z|unavailable)\.(?P<pid>[0-9]{1,10})\Z')
+MAX_RECOVERY_REPORT_READ = 256
+RECOVERY_REPORT_BODY = re.compile(
+    r'captured_utc=(?P<stamp>[0-9]{8}T[0-9]{6}Z|unavailable)\n'
+    r'pairing=(?P<pairing>yes|no)\n'
+    r'sip_fs_bit_0x2=(?P<sip>yes|no)\n'
+    r'staged_inspect=(?P<inspect>pass|fail)\n'
+    r'arch_candidate_installed_by_go=no\n\Z')
 
 
 def sha256(path):
@@ -149,9 +158,8 @@ def status_state():
                 sha256=hashlib.sha256(content).hexdigest())
 
 
-def payload_state(candidate):
-    """Hash each staged file independently against the signed-off local receipt."""
-    path = boot.DATA / stage.payload_name(candidate['kernel_uuid'])
+def payload_at(path, candidate):
+    """Hash one staged payload independently against its frozen local receipt."""
     result = {'directory': str(path), 'verified': False, 'files': {}}
     try:
         if path.is_symlink() or not path.is_dir():
@@ -213,6 +221,28 @@ def payload_state(candidate):
     return result
 
 
+def payload_state(candidate):
+    """Prefer the verified source revision, retaining the older baseline payload."""
+    legacy = boot.DATA / stage.payload_name(candidate['kernel_uuid'])
+    try:
+        bundle = Path(candidate['path'])
+        manifest_path = bundle / 'manifest.json'
+        safe_regular(manifest_path)
+        manifest = json.loads(manifest_path.read_text())
+        plan = boot.recovery_plan(bundle, manifest)
+        revision = Path(plan['revision_payload_directory'])
+        expected = stage.payload_name(candidate['kernel_uuid'],
+                                      plan['recovery_helper_sha256'])
+        if revision.parent != boot.DATA or revision.name != expected:
+            raise ValueError('Recovery revision plan is outside the exact test Data root')
+        if revision.exists() or revision.is_symlink():
+            return payload_at(revision, candidate)
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        return {'directory': str(legacy), 'verified': False, 'files': {},
+                'error': f'Recovery revision plan did not verify: {error}'}
+    return payload_at(legacy, candidate)
+
+
 def policy_state():
     if os.geteuid() != 0:
         return {'state': 'unavailable_requires_root',
@@ -229,6 +259,56 @@ def policy_state():
     return {'state': 'readable', 'display': output,
             'display_sha256': hashlib.sha256(output.encode()).hexdigest(),
             'truncated': len(process.stdout) > 65536}
+
+
+def recovery_check_state(data):
+    """Read only the newest generated go report on the verified test Data mount.
+
+    Call this only after target_identity() has checked that mount's APFS UUID.
+    No report grants permission to configure a boot object.
+    """
+    try:
+        if data.is_symlink() or not data.is_dir():
+            raise ValueError('test Data report directory is unsafe')
+        entries = []
+        for path in data.iterdir():
+            match = RECOVERY_REPORT_NAME.fullmatch(path.name)
+            if match:
+                info = path.lstat()
+                entries.append((info.st_mtime_ns, path.name, path, info, match['stamp']))
+        if not entries:
+            return {'state': 'missing'}
+        _, _, path, info, stamp = max(entries)
+        result = {'path': str(path), 'mtime_ns': info.st_mtime_ns,
+                  'mtime_utc': utc(info.st_mtime_ns)}
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o644 or
+                not 0 < info.st_size <= MAX_RECOVERY_REPORT_READ):
+            raise ValueError('latest Recovery report has unsafe type, owner, mode, or size')
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            opened = os.fstat(descriptor)
+            if ((opened.st_dev, opened.st_ino, opened.st_size) !=
+                    (info.st_dev, info.st_ino, info.st_size) or
+                    not stat.S_ISREG(opened.st_mode)):
+                raise ValueError('latest Recovery report changed while opening')
+            content = os.read(descriptor, MAX_RECOVERY_REPORT_READ + 1)
+        finally:
+            os.close(descriptor)
+        if len(content) != info.st_size or len(content) > MAX_RECOVERY_REPORT_READ:
+            raise ValueError('latest Recovery report changed while reading')
+        body = RECOVERY_REPORT_BODY.fullmatch(content.decode('ascii'))
+        if body is None or body['stamp'] != stamp:
+            raise ValueError('latest Recovery report format or time changed')
+        if stamp != 'unavailable':
+            datetime.strptime(stamp, '%Y%m%dT%H%M%SZ')
+        return dict(result, state='verified', captured_utc=stamp,
+                    pairing=body['pairing'], sip_fs_bit_0x2=body['sip'],
+                    staged_inspect=body['inspect'],
+                    arch_candidate_installed_by_go=False,
+                    sha256=hashlib.sha256(content).hexdigest())
+    except (OSError, ValueError, UnicodeError) as error:
+        return {'state': 'unavailable', 'error': str(error)}
 
 
 def panic_summary(path):
@@ -276,6 +356,7 @@ def collect(candidate_path, *, baseline=None):
         'target': target, 'candidate': candidate,
         'arch_root': root, 'payload': payload,
         'boot_status': status_state(), 'boot_policy': policy_state(),
+        'recovery_check': recovery_check_state(boot.DATA),
         'panic_reports': panic_reports(now_ns,
                                        baseline['captured_at_ns'] if baseline else None),
     }
@@ -328,6 +409,9 @@ def compare(baseline, current):
             baseline.get('payload', {}).get('receipt_sha256') or
             current['payload'].get('files') != baseline.get('payload', {}).get('files')),
         'root_verification_changed': current['arch_root'] != baseline.get('arch_root'),
+        'recovery_check_new_since_baseline': (
+            current.get('recovery_check', {}).get('state') == 'verified' and
+            current['recovery_check']['mtime_ns'] > baseline['captured_at_ns']),
         'policy_changed_if_readable': (
             policy.get('display_sha256') != old_policy.get('display_sha256')
             if policy.get('state') == old_policy.get('state') == 'readable' else None),

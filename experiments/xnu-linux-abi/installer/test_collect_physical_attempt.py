@@ -3,6 +3,7 @@
 
 import errno
 import json
+import os
 from pathlib import Path
 import stat
 import sys
@@ -16,6 +17,31 @@ import collect_physical_attempt as collector
 
 
 class PhysicalAttemptTests(unittest.TestCase):
+    @staticmethod
+    def recovery_report(data, stamp='20261206T192500Z', pid='412', *, pairing='yes',
+                        sip='no', inspect='pass'):
+        report = data / f'.rdxnu-recovery-check.{stamp}.{pid}'
+        report.write_text(f'captured_utc={stamp}\npairing={pairing}\n'
+                          f'sip_fs_bit_0x2={sip}\nstaged_inspect={inspect}\n'
+                          'arch_candidate_installed_by_go=no\n')
+        report.chmod(0o644)
+        return report
+
+    @staticmethod
+    def root_report_metadata(report):
+        original = Path.lstat
+
+        def lstat(path, *args, **kwargs):
+            info = original(path, *args, **kwargs)
+            if path != report:
+                return info
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=0,
+                                   st_nlink=info.st_nlink, st_size=info.st_size,
+                                   st_dev=info.st_dev, st_ino=info.st_ino,
+                                   st_mtime_ns=info.st_mtime_ns)
+
+        return mock.patch.object(Path, 'lstat', autospec=True, side_effect=lstat)
+
     def snapshot(self, status, *, at=200):
         target = {key: key for key in (
             'model', 'build', 'container_uuid', 'primary_group_uuid',
@@ -88,6 +114,112 @@ class PhysicalAttemptTests(unittest.TestCase):
             self.assertEqual(collector.policy_state()['state'],
                              'unavailable_requires_root')
             run.assert_not_called()
+
+    def test_recovery_report_missing_or_latest_verified(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data = Path(temporary)
+            self.assertEqual(collector.recovery_check_state(data), {'state': 'missing'})
+            old = self.recovery_report(data, '20261206T191000Z', '411', sip='no')
+            os.utime(old, ns=(10, 10))
+            latest = self.recovery_report(data, '20261206T192500Z', '412', sip='yes')
+            with self.root_report_metadata(latest):
+                report = collector.recovery_check_state(data)
+            self.assertEqual(report['state'], 'verified')
+            self.assertEqual(report['path'], str(latest))
+            self.assertEqual(report['pairing'], 'yes')
+            self.assertEqual(report['sip_fs_bit_0x2'], 'yes')
+            self.assertEqual(report['staged_inspect'], 'pass')
+            self.assertIs(report['arch_candidate_installed_by_go'], False)
+            self.assertEqual(len(report['sha256']), 64)
+
+    def test_recovery_report_rejects_symlink_oversize_and_bad_fields(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data = Path(temporary)
+            outside = data / 'outside'
+            outside.write_text('secret data')
+            link = data / '.rdxnu-recovery-check.20261206T192500Z.413'
+            link.symlink_to(outside)
+            with mock.patch.object(collector.os, 'open') as open_file:
+                self.assertEqual(collector.recovery_check_state(data)['state'],
+                                 'unavailable')
+                open_file.assert_not_called()
+            link.unlink()
+            report = self.recovery_report(data)
+            report.write_bytes(b'A' * 257)
+            with self.root_report_metadata(report):
+                self.assertEqual(collector.recovery_check_state(data)['state'],
+                                 'unavailable')
+            report = self.recovery_report(data, pairing='maybe')
+            with self.root_report_metadata(report):
+                self.assertEqual(collector.recovery_check_state(data)['state'],
+                                 'unavailable')
+            report.unlink()
+            report = self.recovery_report(data, stamp='20261306T192500Z')
+            with self.root_report_metadata(report):
+                self.assertEqual(collector.recovery_check_state(data)['state'],
+                                 'unavailable')
+
+    def test_recovery_report_freshness_is_separate_from_arch_boot_status(self):
+        baseline = self.snapshot({'state': 'missing'})
+        after = self.snapshot({'state': 'missing'}, at=300)
+        after['recovery_check'] = {'state': 'verified', 'mtime_ns': 250,
+                                   'pairing': 'yes', 'sip_fs_bit_0x2': 'yes'}
+        comparison = collector.compare(baseline, after)
+        self.assertTrue(comparison['recovery_check_new_since_baseline'])
+        self.assertEqual(comparison['status_outcome'], 'pre_mount_outcome_unknown')
+
+    def test_verified_revision_preferred_and_invalid_revision_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data = Path(temporary) / 'Data'
+            data.mkdir()
+            bundle = Path(temporary) / 'bundle'
+            bundle.mkdir()
+            (bundle / 'manifest.json').write_text('{}')
+            kernel = '1316C8CD-A918-3136-BBD7-585213331127'
+            helper = 'a' * 64
+            revision = data / collector.stage.payload_name(kernel, helper)
+            revision.mkdir()
+            legacy = data / collector.stage.payload_name(kernel)
+            candidate = {'path': str(bundle), 'kernel_uuid': kernel}
+            plan = {'revision_payload_directory': str(revision),
+                    'recovery_helper_sha256': helper}
+
+            def verified(path, _candidate):
+                return {'directory': str(path), 'verified': True,
+                        'receipt_sha256': 'new' if path == revision else 'old',
+                        'files': {}}
+
+            with (mock.patch.object(collector.boot, 'DATA', data),
+                  mock.patch.object(collector.boot, 'recovery_plan', return_value=plan),
+                  mock.patch.object(collector, 'payload_at', side_effect=verified) as at):
+                result = collector.payload_state(candidate)
+            self.assertEqual(result['directory'], str(revision))
+            at.assert_called_once_with(revision, candidate)
+
+            def conflicting(path, _candidate):
+                if path == revision:
+                    return {'directory': str(path), 'verified': False,
+                            'error': 'revision hash changed'}
+                return verified(path, _candidate)
+
+            with (mock.patch.object(collector.boot, 'DATA', data),
+                  mock.patch.object(collector.boot, 'recovery_plan', return_value=plan),
+                  mock.patch.object(collector, 'payload_at', side_effect=conflicting)):
+                invalid = collector.payload_state(candidate)
+            self.assertEqual(invalid['directory'], str(revision))
+            self.assertFalse(invalid['verified'])
+            self.assertEqual(invalid['error'], 'revision hash changed')
+            revision.rmdir()
+            with (mock.patch.object(collector.boot, 'DATA', data),
+                  mock.patch.object(collector.boot, 'recovery_plan', return_value=plan),
+                  mock.patch.object(collector, 'payload_at', side_effect=conflicting)):
+                fallback = collector.payload_state(candidate)
+            self.assertEqual(fallback['directory'], str(legacy))
+            self.assertTrue(fallback['verified'])
+            baseline = self.snapshot({'state': 'missing'})
+            after = self.snapshot({'state': 'missing'}, at=300)
+            after['payload'] = result
+            self.assertTrue(collector.compare(baseline, after)['payload_changed_since_baseline'])
 
     def test_panic_scan_ignores_unrelated_diagnostics(self):
         with tempfile.TemporaryDirectory() as temporary:
