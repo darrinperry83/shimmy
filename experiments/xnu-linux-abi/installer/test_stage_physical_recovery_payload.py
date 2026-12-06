@@ -154,6 +154,10 @@ class RecoveryPayloadTests(unittest.TestCase):
                 (data / new_name).mkdir()
                 return new_receipt
 
+            install_plan = {'install_command': 'sh /Volumes/RDXNU*Data/install',
+                            'state': 'verified', 'publication_state': 'published',
+                            'install_sha256': 'f' * 64}
+
             with (mock.patch.object(payload.os, 'geteuid', return_value=0),
                   mock.patch.object(payload.boot, 'DATA', data),
                   mock.patch.object(payload.boot, 'inspect', return_value=gate),
@@ -169,16 +173,24 @@ class RecoveryPayloadTests(unittest.TestCase):
                   mock.patch.object(payload, 'source_inventory',
                                     return_value=(sources, inventory)),
                   mock.patch.object(payload.os, 'fchown'),
-                  mock.patch.object(payload, 'publish_payload', side_effect=publish) as copy):
-                first = payload.stage_revision(volumes / 'candidate')
+                  mock.patch.object(payload, 'publish_payload', side_effect=publish) as copy,
+                  mock.patch.object(payload.install_wrapper, 'publish',
+                                    side_effect=[ValueError('interrupted install publication'),
+                                                 install_plan]) as publish_install):
+                with self.assertRaisesRegex(ValueError, 'interrupted install publication'):
+                    payload.stage_revision(volumes / 'candidate')
+                self.assertEqual((data / 'go').read_bytes(), payload.shortcut_bytes(
+                    new_name, new_receipt_sha, new_helper, tool))
                 second = payload.stage_revision(volumes / 'candidate')
-            self.assertEqual(first['state'], 'published-revision')
+            self.assertEqual(publish_install.call_count, 2)
             self.assertEqual(second['state'], 'verified-existing-revision')
+            self.assertEqual(second['install_command'], install_plan['install_command'])
+            self.assertEqual(second['install_publication_state'], 'published')
             self.assertEqual(copy.call_count, 1)
             self.assertTrue((data / old_name).is_dir())
             self.assertEqual((data / 'go').read_bytes(), payload.shortcut_bytes(
                 new_name, new_receipt_sha, new_helper, tool))
-            self.assertFalse(first['boot_configured'])
+            self.assertFalse(second['boot_configured'])
 
     def test_revision_migrates_verified_v2_go_pinned_to_prior_revision(self):
         kernel = '1316C8CD-A918-3136-BBD7-585213331127'
@@ -226,6 +238,10 @@ class RecoveryPayloadTests(unittest.TestCase):
                 next_dir.mkdir()
                 return receipt(next_helper)
 
+            install_plan = {'install_command': 'sh /Volumes/RDXNU*Data/install',
+                            'state': 'verified', 'publication_state': 'published',
+                            'install_sha256': '2' * 64}
+
             with (mock.patch.object(payload.os, 'geteuid', return_value=0),
                   mock.patch.object(payload.boot, 'DATA', data),
                   mock.patch.object(payload.boot, 'inspect', return_value=gate),
@@ -241,13 +257,16 @@ class RecoveryPayloadTests(unittest.TestCase):
                   mock.patch.object(payload, 'source_inventory',
                                     return_value=(sources, inventory)),
                   mock.patch.object(payload.os, 'fchown'),
-                  mock.patch.object(payload, 'publish_payload', side_effect=publish) as copy):
+                  mock.patch.object(payload, 'publish_payload', side_effect=publish) as copy,
+                  mock.patch.object(payload.install_wrapper, 'publish',
+                                    return_value=install_plan) as publish_install):
                 first = payload.stage_revision(volumes / 'candidate')
                 # Simulate interruption after publication but before go switches.
                 (data / 'go').write_bytes(old_go)
                 second = payload.stage_revision(volumes / 'candidate')
                 third = payload.stage_revision(volumes / 'candidate')
             self.assertEqual(copy.call_count, 1)
+            self.assertEqual(publish_install.call_count, 3)
             self.assertEqual(first['state'], 'published-revision')
             self.assertEqual(second['state'], 'verified-existing-revision')
             self.assertEqual(third['state'], 'verified-existing-revision')

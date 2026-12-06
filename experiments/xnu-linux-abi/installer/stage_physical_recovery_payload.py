@@ -30,6 +30,7 @@ import physical_volume as volume
 import physical_runtime_plan as runtime
 import prepare_physical_boot as boot
 import prepare_physical_root as arch_root
+import recovery_install_wrapper as install_wrapper
 
 
 RENAME_EXCL = 0x00000004  # macOS sys/stdio.h, renameatx_np(2)
@@ -870,6 +871,10 @@ def stage_revision(candidate):
     volume.expected_volume(boot.DATA, volume.TEST_GROUP, volume.TEST_GROUP)
     if shortcut_state(boot.DATA, new_shortcut) != 'verified':
         raise ValueError('revised Recovery shortcut did not verify')
+    # The install command is a separate Data-root file. If publication fails
+    # after go moves to v3, rerunning this action verifies the existing
+    # revision/go and resumes this final exclusive publication step.
+    install_result = install_wrapper.publish(bundle)
     return {
         'schema': 1, 'state': state,
         'legacy_payload_directory': str(old_path),
@@ -881,6 +886,10 @@ def stage_revision(candidate):
         'kernel_uuid': receipt['kernel_uuid'],
         'collection_sha256': receipt['collection_sha256'],
         'shortcut_command': short_command,
+        'install_command': install_result['install_command'],
+        'install_state': install_result['state'],
+        'install_publication_state': install_result['publication_state'],
+        'install_sha256': install_result['install_sha256'],
         'policy_changed': False, 'boot_configured': False,
         'physical_boot_proven': False, 'arch_boot_proven': False,
         'bootable': False,
