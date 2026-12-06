@@ -1,5 +1,59 @@
 # Non-halting physical entry handoff
 
+## Mac14,5 console and root-mount diagnostic collection
+
+The `console-root-diagnostic` build is an **offline diagnostic**, separate from
+the configured Arch boot candidate. It compiles the same pinned 25F80 T6020
+physical Linux personality from an isolated XNU copy and adds three
+unconditional messages:
+
+| Message | Source position | What its appearance proves |
+| --- | --- | --- |
+| `RDXNU DIAG C1 console initialized` | Immediately after `PE_create_console()` and `PE_init_printf(FALSE)` | XNU initialized the console and reached the later video-console text acquisition that replays the message. |
+| `RDXNU DIAG M1 pre-root mount` | Immediately before each `vfs_mountroot()` call | BSD initialization reached a root-mount attempt. Repetition suggests mount retries. |
+| `RDXNU DIAG M2 root mounted` | After `vfs_mountroot()` succeeds | A root filesystem mounted; later root authentication or init can still fail. |
+
+The diagnostic calls `PE_initialize_console(NULL, kPETextMode)` at C1. Normal
+graphics boot suppresses console text, so merely calling `printf` after
+`PE_create_console()` would not make a reliable visible marker. The text-mode
+request uses XNU's mapped video console and the usual `vcattach()` replay path.
+The C1 message may therefore appear later than the C1 call. Its absence does
+not establish that XNU failed to reach `PE_create_console()`; it might stop
+before `vcattach()` or fail to display video. This build does not rely on
+`-v` or any custom NVRAM boot argument.
+
+On the pinned Mac14,5 / j414cap / T6020 host, the offline build and link are:
+
+```sh
+python3 experiments/xnu-linux-abi/physical_handoff/build_diagnostic.py
+python3 experiments/xnu-linux-abi/physical_handoff/link_diagnostic.py
+python3 experiments/xnu-linux-abi/physical_handoff/verify_diagnostic.py
+```
+
+The builder copies `out/xnu` and the prior physical build objects under
+`out/physical-handoff/console-root-diagnostic`, fixes copied dependency paths,
+applies temporary overlays there, and restores that isolated source copy after
+compilation. The linker uses the already inventoried stock KDK drivers and
+writes only to that diagnostic output directory. Both commands refuse to
+overwrite an existing diagnostic KC or receipt.
+
+The completed local artifact is
+`out/physical-handoff/console-root-diagnostic/console-root-diagnostic.kc`.
+`diagnostic-kernel.json`, `console-root-diagnostic.json`, and
+`console-root-verification.json` pin the source, kernel, collection, machine,
+and stock driver identities. The independent verifier reruns `kmutil inspect`
+and checks the embedded kernel UUID plus every stock driver UUID. A passing
+offline check is **not** a physical boot result. This KC has not been staged,
+authorized, selected, or booted. The source requests visible text mode for
+diagnosis; it is a distinct boot behavior from the current candidate.
+
+For the presently enabled `-v` test, photograph any text or the unchanged
+logo first. If the boot arguments are filtered and a separate diagnostic
+attempt is then warranted, stage only the hash-pinned diagnostic KC through a
+candidate-specific installer and verify its Recovery policy before booting it.
+The generic current candidate installer is bound to a different KC hash and
+must not silently substitute this artifact.
+
 ## Boot-preserving source marker
 
 `prepare_console_marker.py` produces a separate overlay for
