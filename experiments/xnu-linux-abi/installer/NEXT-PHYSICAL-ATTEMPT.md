@@ -36,70 +36,55 @@ disabled. [Apple's LocalPolicy reference](https://support.apple.com/en-ca/guide/
 explains the `sip1` setting. Do not change it or create a snapshot based on
 this clue alone.
 
-## Next controlled diagnostic: verbose boot
+## Verbose boot result — 7 December 2026
 
-Verbose boot is already enabled for this attempt: NVRAM ends in `-v`, and the
-original value is saved in a root-owned, mode-0600 private receipt. **Do not
-run `--enable` again.** From the repository root in primary macOS, verify the
-plan with administrator access:
+The owner booted RDXNU-Test with temporary `-v` in global NVRAM. Main macOS
+showed verbose text; RDXNU-Test again showed only the static Apple logo, with
+no progress bar or text. The photo is consistent with the earlier stall. No
+new RDXNU boot-status file or relevant kernel panic report appeared. The
+available post-boot logs do not identify whether iBoot entered the custom
+kernel. The test group's boot-argument filter could have suppressed `-v`.
+After returning to Macintosh HD, the guarded tool restored the original
+NVRAM value and removed its private receipt; `-v` is no longer enabled.
 
-```sh
-sudo python3 experiments/xnu-linux-abi/installer/verbose_boot_args.py
-```
+## Next controlled diagnostic: console and root markers
 
-The root plan should say `enabled-by-this-tool`; a non-root read reports
-`receipt-requires-root` because it cannot read the private receipt. No new
-Recovery `go` or `install` run is needed; the current custom object is already
-selected. Boot RDXNU-Test once and photograph any text, panic, progress bar,
-or change from the static logo. `-v` may be filtered by the test group's boot
-policy, so another static logo remains inconclusive.
+A separate T6020 console/root diagnostic collection has been built and
+independently verified offline. Its hash-pinned payload and root-owned `diag2`
+Recovery command were staged and verified on RDXNU-Test Data on 7 December.
+The test Data root was secured from `dperry:staff 775` to `root:wheel 755` so
+a normal user process cannot replace the command. The current Arch custom
+boot object and startup selection were not changed by staging. The first
+staged `diag` remains untouched; **use `diag2`**, which can mount the exact
+test System read-only and Preboot if Recovery leaves them unmounted.
 
-After returning to Macintosh HD through Startup Options, double-click
-[Restore Verbose Boot.command](Restore%20Verbose%20Boot.command) in Finder,
-enter the administrator password in Terminal, and wait for its verified
-success message. The equivalent Terminal command is:
-
-```sh
-sudo python3 experiments/xnu-linux-abi/installer/verbose_boot_args.py --restore
-```
-
-The restore action refuses to overwrite a value changed by another process.
-
-## If verbose boot still shows only the logo
-
-The separate console/root diagnostic collection has been built and verified
-offline. It is **not staged or configured**. A still-static logo does not
-prove that the kernel failed to start: the test policy may filter `-v`.
-Send the screen photo before taking this next step so the result can guide
-the diagnostic.
-
-For a separate marker attempt, double-click
-[Stage Console Diagnostic.command](Stage%20Console%20Diagnostic.command) in
-primary macOS. It verifies the pinned diagnostic collection and repairs the
-test Data folder from its recorded `dperry:staff 775` state to
-`root:wheel 755`, then stages a root-owned `diag` command. That folder
-protection prevents a normal user process from replacing the command after
-publication. Staging leaves the current Arch boot object and startup choice
-alone. It requires the local diagnostic build files under
-`out/physical-handoff/console-root-diagnostic`.
-
-In paired One True Recovery, with RDXNU-Test System, Data, and its Preboot
-volume mounted, the exact command is:
+A read-only selection check in primary macOS reported RDXNU-Test as the
+already selected startup installation (`/dev/disk4s8`), so there is no need
+to run the selection launcher again. Shut down fully. From the off state,
+hold the power button until Startup Options appears, then choose
+**Options → Continue** to enter Recovery paired with the selected test group.
+In Recovery Terminal, ensure RDXNU-Test Data is mounted and run exactly:
 
 ```sh
-sh '/Volumes/RDXNU-Test - Data/diag'
+sh '/Volumes/RDXNU-Test - Data/diag2'
 ```
 
-The command checks the machine, test volumes, existing Arch boot hash, pinned
-files, restore tickets, pairing and cache access; it then asks for `DIAG` and
-configures only the test System with a different diagnostic kernel. It does
-not select a startup disk or reboot. Only then boot RDXNU-Test once and
-photograph any `RDXNU DIAG C1`, `M1`, or `M2` line, panic, or unchanged logo.
-Those markers tell us whether XNU reached its console or root mount path.
-An absent marker remains inconclusive if video output never attaches.
-After the trial, the already staged guarded `install` command can reselect
-the Arch candidate in paired Recovery. Do not interpret the diagnostic
-kernel as a successful Arch boot.
+The command checks the exact machine, volume group and container, current
+Arch boot hash, payload digests, restore tickets, pairing and cache access.
+It mounts only the recorded test System and container Preboot when needed,
+then rechecks their identities. It asks you to type `DIAG` before configuring
+the diagnostic kernel on the test System. A success line begins
+`RDXNU_DIAG configured=1`; the command does not reboot or select a startup
+disk. If any check fails, preserve the displayed `RDXNU_DIAG_FAIL` line and
+do not select RDXNU-Test for a diagnostic boot.
+
+After success, select RDXNU-Test for one boot and photograph any
+`RDXNU DIAG C1`, `M1`, or `M2` line, panic, or unchanged logo. A visible C1
+shows the console path was reached; M1 shows a root-mount attempt; M2 shows
+a successful root mount. An absent marker remains inconclusive if video
+output never attaches. This diagnostic is not an Arch boot. After the trial,
+the already staged guarded `install` command can reselect the Arch candidate
+in paired Recovery.
 
 ## Earlier Apple-logo stall — 6 December 2026
 

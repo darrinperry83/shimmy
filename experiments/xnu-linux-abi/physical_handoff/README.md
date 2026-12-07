@@ -43,18 +43,17 @@ The completed local artifact is
 `console-root-verification.json` pin the source, kernel, collection, machine,
 and stock driver identities. The independent verifier reruns `kmutil inspect`
 and checks the embedded kernel UUID plus every stock driver UUID. A passing
-offline check is **not** a physical boot result. This KC has not been staged,
-authorized, selected, or booted. The source requests visible text mode for
+offline check is **not** a physical boot result. This KC is staged on the
+test Data volume but has not been authorized, selected, or booted. The source requests visible text mode for
 diagnosis; it is a distinct boot behavior from the current candidate.
 
-For the presently enabled `-v` test, photograph any text or the unchanged
-logo first. If the boot arguments are filtered and a separate diagnostic
-attempt is then warranted, stage only the hash-pinned diagnostic KC through
-the candidate-specific
+The `-v` test again showed only the static logo on RDXNU-Test. The separate
+hash-pinned diagnostic payload has been staged through the candidate-specific
 [Stage Console Diagnostic.command](../installer/Stage%20Console%20Diagnostic.command)
-launcher and verify its Recovery policy before booting it. The launcher
-protects the test Data folder and stages the short `diag` Recovery command;
-it does not change the current boot selection.
+launcher. It protected the test Data folder and staged the short `diag2`
+Recovery command, which can mount the exact test System and Preboot if needed.
+It did not change the current boot selection. The `diag2` command must verify
+paired Recovery and the current Arch policy before configuring the diagnostic.
 The generic current candidate installer is bound to a different KC hash and
 must not silently substitute this artifact.
 

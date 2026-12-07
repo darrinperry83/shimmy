@@ -74,6 +74,27 @@ class StageConsoleRootDiagnosticTests(unittest.TestCase):
                     hashlib.sha256(self.receipt).hexdigest()):
             self.assertIn(pin, script)
         self.assertEqual(script.count('/usr/bin/kmutil configure-boot'), 1)
+        self.assertIn('/usr/sbin/diskutil mount readOnly "$system_device"', script)
+        self.assertIn('/usr/sbin/diskutil mount "$preboot_device"', script)
+        self.assertEqual(script.count('/usr/sbin/diskutil mount '), 2)
+        self.assertLess(script.index('Containers.0.APFSContainerUUID'),
+                        script.index('diskutil mount readOnly'))
+        self.assertLess(script.index('system_device=$(field "$system_info" DeviceIdentifier)'),
+                        script.index('diskutil mount readOnly "$system_device"'))
+        self.assertLess(script.index('valid_device "$system_device"'),
+                        script.index('diskutil mount readOnly "$system_device"'))
+        self.assertLess(script.index('preboot_device=$(field "$preboot_info" DeviceIdentifier)'),
+                        script.index('diskutil mount "$preboot_device"'))
+        self.assertLess(script.index('valid_device "$preboot_device"'),
+                        script.index('diskutil mount "$preboot_device"'))
+        self.assertLess(script.index('Wrong System UUID after mount'),
+                        script.index('diskutil mount "$preboot_device"'))
+        self.assertLess(script.index('Preboot mount identity changed'),
+                        script.index('IFS= read -r answer </dev/tty'))
+        self.assertIn('Wrong System container after mount', script)
+        self.assertIn('Preboot container changed after mount', script)
+        self.assertIn('System device changed after mount', script)
+        self.assertIn('Preboot device changed after mount', script)
         self.assertLess(script.index('restore_ready\npolicy='),
                         script.index('IFS= read -r answer </dev/tty'))
         self.assertLess(script.index('IFS= read -r answer </dev/tty'),
@@ -81,11 +102,25 @@ class StageConsoleRootDiagnosticTests(unittest.TestCase):
         self.assertIn('restore_ready\npolicy=$(/usr/bin/bputil', script)
         for forbidden in ('bputil -n', 'bputil -s', 'bless --', 'nvram ',
                           'csrutil ', 'shutdown -', 'snapshot create',
-                          'diskutil mount ', 'prepare-restore'):
+                          'diskutil mountDisk', 'prepare-restore'):
             self.assertNotIn(forbidden, script)
         self.assertIsNone(re.search(r'(?m)^[ \t]*(?:/[^ \t]*/)?'
                                         r'(?:reboot|shutdown|nvram|csrutil|bless)\b',
                                         script))
+
+    def test_mount_device_identifier_is_exactly_validated(self):
+        script = self.expected.decode('ascii')
+        validator = re.search(r'(?m)^valid_device\(\) \{.*\}$', script)
+        self.assertIsNotNone(validator)
+        for candidate, accepted in (('disk4s8', True), ('disk123s45', True),
+                                    ('disk4', False), ('/dev/disk4s8', False),
+                                    ('disk4s8extra', False), ('disk4s8;id', False),
+                                    ('', False)):
+            with self.subTest(candidate=candidate):
+                result = subprocess.run(
+                    ['/bin/sh', '-c', validator.group() + '\nvalid_device "$1"',
+                     'sh', candidate], capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, accepted)
 
     def test_displayed_command_uses_the_exact_quoted_data_path(self):
         with mock.patch.object(diag, 'source_inventory',
@@ -94,7 +129,7 @@ class StageConsoleRootDiagnosticTests(unittest.TestCase):
              mock.patch.object(diag, 'payload_state', return_value='absent'), \
              mock.patch.object(diag, 'command_state', return_value='absent'):
             plan = diag.inspect()[0]
-        self.assertEqual(plan['command'], "sh '/Volumes/RDXNU-Test - Data/diag'")
+        self.assertEqual(plan['command'], "sh '/Volumes/RDXNU-Test - Data/diag2'")
 
     def test_bad_file_pins_fail_closed(self):
         for name, value in (

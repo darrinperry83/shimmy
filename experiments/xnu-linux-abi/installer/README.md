@@ -136,31 +136,22 @@ can also stall later:
 authentication after mounting. The verbose attempt comes before any change
 to `sip1` or the test volume's snapshots.
 
-The next diagnostic is a single RDXNU-Test boot with temporary verbose
-boot arguments. The new [verbose_boot_args.py](verbose_boot_args.py) tool
-has a read-only plan, a root-only `--enable` action that saves the exact
-original global boot arguments in a private receipt and appends `-v`, and a
-root-only `--restore` action after returning to Macintosh HD. It refuses to
-restore if another process changed those arguments. The test group's
-boot-argument filter may suppress `-v`, so another static logo will remain
-inconclusive. `--enable` has already succeeded for this attempt: NVRAM ends
-in `-v`, and the private receipt exists. **Do not run `--enable` again.**
-The status plan and `--restore` need `sudo` while that root-owned receipt
-exists; a non-root plan reports `receipt-requires-root`. The current `go`
-and `install` checks need not be rerun. See the linked next steps for the
-root plan. After the attempt, double-click
-[Restore Verbose Boot.command](Restore%20Verbose%20Boot.command) in primary
-macOS to restore the original boot arguments with an administrator prompt.
+The temporary verbose boot test showed text in primary macOS but only the
+static Apple logo on RDXNU-Test. The guarded
+[verbose_boot_args.py](verbose_boot_args.py) tool has restored the original
+NVRAM value and removed the private receipt. This result does not locate the
+test boot stall; the test policy may filter `-v`, and no fresh status file or
+panic report appeared.
 
-If the verbose boot still shows only the logo, a separate, uninstalled
-console/root marker collection is ready offline. The guarded
-[Stage Console Diagnostic.command](Stage%20Console%20Diagnostic.command)
-launcher will verify and stage that exact collection after protecting the
-test Data folder against command replacement. The paired-Recovery `diag`
-script then requires typed confirmation before it configures the test System.
-See [the current physical next steps](NEXT-PHYSICAL-ATTEMPT.md) and the
-[diagnostic handoff](../physical_handoff/README.md). This fallback has not
-been staged or physically booted.
+A separate console/root marker collection is built and independently
+verified. [Stage Console Diagnostic.command](Stage%20Console%20Diagnostic.command)
+has secured the test Data folder and staged the exact diagnostic payload.
+The improved `diag2` Recovery command is now verified there; it mounts only
+the recorded test System and Preboot when needed, and requires typed `DIAG`
+before configuring the test System. The diagnostic kernel has **not** been
+configured or physically booted. See [the current physical next
+steps](NEXT-PHYSICAL-ATTEMPT.md) and the
+[diagnostic handoff](../physical_handoff/README.md).
 
 For a new installation attempt on this Mac, the Finder launcher
 [Stage RDXNU Recovery.command](Stage%20RDXNU%20Recovery.command) stages the

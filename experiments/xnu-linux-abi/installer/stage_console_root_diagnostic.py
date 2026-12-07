@@ -3,7 +3,7 @@
 
 The default action is read-only. ``--publish`` secures the exact test Data
 volume root and copies only verified, pinned diagnostic files there, creating
-a short ``diag`` command. Publication does not run kmutil, change a policy,
+a short ``diag2`` command. Publication does not run kmutil, change a policy,
 select a startup disk, or reboot. The generated command requires paired One
 True Recovery and a typed DIAG confirmation before configuring this
 *diagnostic* kernel. It is not an Arch boot candidate.
@@ -28,7 +28,7 @@ import prepare_physical_boot as boot
 
 SOURCE = volume.ABI / 'out/physical-handoff/console-root-diagnostic'
 DATA = boot.DATA
-COMMAND = 'diag'
+COMMAND = 'diag2'
 KERNEL_UUID = '10E3C5F1-7E0C-30BC-92B1-A4C1DD664CB6'
 COLLECTION_SHA256 = 'e3019f95eceafaaec983ac4521cc4d0898f225ed0db95c76b3a503ebce519519'
 KERNEL_SHA256 = '3b625bdb49529001a1cd33f7407281d6f1e8c4de5f954c8eef8d7c8050b3e6fe'
@@ -198,12 +198,15 @@ case "$target_type" in ''|j414cap|j414c) ;; *) fail 'Wrong Mac board' ;; esac
 data=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || fail 'Data path unavailable'
 [ "$data" = '/Volumes/RDXNU-Test - Data' ] && [ ! -L "$data" ] || fail 'Wrong Data mount path'
 field() { printf '%s\n' "$1" | /usr/bin/plutil -extract "$2" raw - 2>/dev/null; }
+valid_device() { printf '%s\n' "$1" | /usr/bin/grep -Eq '^disk[0-9]+s[0-9]+$'; }
 data_info=$(/usr/sbin/diskutil info -plist "$data") || fail 'Data volume unavailable'
 [ "$(field "$data_info" VolumeUUID)" = '__GROUP__' ] || fail 'Wrong Data UUID'
 [ "$(field "$data_info" APFSVolumeGroupID)" = '__GROUP__' ] || fail 'Wrong Data group'
 [ "$(field "$data_info" MountPoint)" = "$data" ] || fail 'Data mount changed'
 [ "$(field "$data_info" FileVault)" = false ] || fail 'Data FileVault must be off'
 container=$(field "$data_info" APFSContainerReference) || fail 'Data container unavailable'
+container_info=$(/usr/sbin/diskutil apfs list -plist "$container") || fail 'Container unavailable'
+[ "$(field "$container_info" Containers.0.APFSContainerUUID)" = '__CONTAINER__' ] || fail 'Wrong APFS container'
 system_info=$(/usr/sbin/diskutil info -plist '__SYSTEM__') || fail 'Test System unavailable'
 [ "$(field "$system_info" VolumeUUID)" = '__SYSTEM__' ] || fail 'Wrong System UUID'
 [ "$(field "$system_info" APFSVolumeGroupID)" = '__GROUP__' ] || fail 'Wrong System group'
@@ -211,13 +214,26 @@ system_info=$(/usr/sbin/diskutil info -plist '__SYSTEM__') || fail 'Test System 
 [ "$(field "$system_info" FileVault)" = false ] || fail 'System FileVault must be off'
 [ "$(field "$system_info" Sealed)" = No ] || fail 'Test System seal state changed'
 [ "$(field "$system_info" Bootable)" = true ] || fail 'Test System is not bootable'
-system_mount=$(field "$system_info" MountPoint) || fail 'Mount test System first'
+system_device=$(field "$system_info" DeviceIdentifier) || fail 'Test System device unavailable'
+valid_device "$system_device" || fail 'Test System device identifier is invalid'
+system_mount=$(field "$system_info" MountPoint 2>/dev/null || :)
+if [ -z "$system_mount" ]; then
+    /usr/sbin/diskutil mount readOnly "$system_device" >/dev/null || fail 'Could not mount exact test System read-only'
+    system_info=$(/usr/sbin/diskutil info -plist '__SYSTEM__') || fail 'Test System unavailable after mount'
+    [ "$(field "$system_info" VolumeUUID)" = '__SYSTEM__' ] || fail 'Wrong System UUID after mount'
+    [ "$(field "$system_info" APFSVolumeGroupID)" = '__GROUP__' ] || fail 'Wrong System group after mount'
+    [ "$(field "$system_info" APFSContainerReference)" = "$container" ] || fail 'Wrong System container after mount'
+    [ "$(field "$system_info" DeviceIdentifier)" = "$system_device" ] || fail 'System device changed after mount'
+    system_mount=$(field "$system_info" MountPoint) || fail 'Test System mount missing after mount'
+fi
 case "$system_mount" in /Volumes/*) ;; *) fail 'Test System is not mounted in /Volumes' ;; esac
 [ -d "$system_mount" ] && [ ! -L "$system_mount" ] || fail 'System mount is unsafe'
 mounted=$(/usr/sbin/diskutil info -plist "$system_mount") || fail 'System mount unavailable'
 [ "$(field "$mounted" VolumeUUID)" = '__SYSTEM__' ] || fail 'System mount identity changed'
-container_info=$(/usr/sbin/diskutil apfs list -plist "$container") || fail 'Container unavailable'
-[ "$(field "$container_info" Containers.0.APFSContainerUUID)" = '__CONTAINER__' ] || fail 'Wrong APFS container'
+[ "$(field "$mounted" APFSVolumeGroupID)" = '__GROUP__' ] || fail 'System mount group changed'
+[ "$(field "$mounted" APFSContainerReference)" = "$container" ] || fail 'System mount container changed'
+[ "$(field "$mounted" MountPoint)" = "$system_mount" ] || fail 'System mount point changed'
+[ "$(field "$mounted" DeviceIdentifier)" = "$system_device" ] || fail 'System mount device changed'
 version=$system_mount/System/Library/CoreServices/SystemVersion.plist
 if [ ! -f "$version" ] && [ -f "$system_mount/.IAPhysicalMedia" ]; then
     version=$system_mount/System/Library/CoreServices/SystemVersion-disabled.plist
@@ -262,9 +278,24 @@ restore_ready() {
     preboot_info=$(/usr/sbin/diskutil info -plist "$preboot") || fail 'Preboot volume unavailable'
     [ "$(field "$preboot_info" VolumeUUID)" = "$preboot" ] || fail 'Preboot identity changed'
     [ "$(field "$preboot_info" APFSContainerReference)" = "$container" ] || fail 'Preboot container changed'
-    preboot_mount=$(field "$preboot_info" MountPoint) || fail 'Mount test Preboot first'
+    preboot_device=$(field "$preboot_info" DeviceIdentifier) || fail 'Preboot device unavailable'
+    valid_device "$preboot_device" || fail 'Preboot device identifier is invalid'
+    preboot_mount=$(field "$preboot_info" MountPoint 2>/dev/null || :)
+    if [ -z "$preboot_mount" ]; then
+        /usr/sbin/diskutil mount "$preboot_device" >/dev/null || fail 'Could not mount exact test Preboot'
+        preboot_info=$(/usr/sbin/diskutil info -plist "$preboot") || fail 'Preboot unavailable after mount'
+        [ "$(field "$preboot_info" VolumeUUID)" = "$preboot" ] || fail 'Preboot identity changed after mount'
+        [ "$(field "$preboot_info" APFSContainerReference)" = "$container" ] || fail 'Preboot container changed after mount'
+        [ "$(field "$preboot_info" DeviceIdentifier)" = "$preboot_device" ] || fail 'Preboot device changed after mount'
+        preboot_mount=$(field "$preboot_info" MountPoint) || fail 'Preboot mount missing after mount'
+    fi
     case "$preboot_mount" in /Volumes/*) ;; *) fail 'Test Preboot is not mounted in /Volumes' ;; esac
     [ -d "$preboot_mount" ] && [ ! -L "$preboot_mount" ] || fail 'Preboot mount is unsafe'
+    preboot_mounted=$(/usr/sbin/diskutil info -plist "$preboot_mount") || fail 'Preboot mount unavailable'
+    [ "$(field "$preboot_mounted" VolumeUUID)" = "$preboot" ] || fail 'Preboot mount identity changed'
+    [ "$(field "$preboot_mounted" APFSContainerReference)" = "$container" ] || fail 'Preboot mount container changed'
+    [ "$(field "$preboot_mounted" MountPoint)" = "$preboot_mount" ] || fail 'Preboot mount point changed'
+    [ "$(field "$preboot_mounted" DeviceIdentifier)" = "$preboot_device" ] || fail 'Preboot mount device changed'
     [ -d "$preboot_mount/__GROUP__" ] && [ ! -L "$preboot_mount/__GROUP__" ] || fail 'Test group Restore tree missing'
     restore=$preboot_mount/__GROUP__/Restore
     [ -d "$restore" ] && [ ! -L "$restore" ] || fail 'Test group Restore directory missing'
@@ -535,7 +566,7 @@ def inspect():
         'current_arch_coih': ARCH_COIH,
         'payload_directory': str(DATA / PAYLOAD),
         'payload_state': payload_state(DATA, files, receipt_bytes),
-        'command': "sh '/Volumes/RDXNU-Test - Data/diag'",
+        'command': "sh '/Volumes/RDXNU-Test - Data/diag2'",
         'command_state': command_state(DATA, expected),
         'command_sha256': hashlib.sha256(expected).hexdigest(),
         'data_root_secure': data_root_ownership == TRUSTED_DATA_ROOT,
