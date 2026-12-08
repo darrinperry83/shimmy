@@ -29,6 +29,8 @@ class HandoffControlTests(unittest.TestCase):
         self.assertIn(b'IFS= read -r answer </dev/tty', command)
         self.assertIn(b'policy_ok "$policy" || fail', command)
         self.assertIn(b'paired_permissive "$after" || fail', command)
+        self.assertIn(b'kernelcache.custom.$new_coih_upper', command)
+        self.assertIn(b'active_name=$(/bin/cat "$active_file")', command)
         self.assertIn(b'New Preboot object missing', command)
         self.assertNotIn(b'__COMMAND_SHA__', command)
 

@@ -119,23 +119,35 @@ object `F3031160...2333523`. Staging changed neither boot policy nor startup
 selection. Do not rerun it for this trial. Its exact local source and policy
 pins make this a **machine-specific diagnostic**, not a general Mac installer.
 
-RDXNU-Test is already selected for paired Recovery. Shut down fully, hold
-power to Startup Options, and enter **Options → Continue**. In the RDXNU-Test
-group's paired One True
-Recovery, mount its Data volume if needed and run the short staged command:
+RDXNU-Test was selected for paired Recovery. In that paired One True Recovery,
+the owner ran the staged short command:
 
 ```sh
 sh /Volumes/RDXNU*Data/handoff
 ```
 
-The command checks the exact machine, volumes, build, current Arch policy,
-restore tickets, pairing, and payload hashes. Type `HANDOFF` only if those
-checks pass and the prompt identifies the exact test System. Require
-`RDXNU_HANDOFF configured=1`; a failure line means stop without selecting a
-test boot. The command does not restart the Mac. Select **RDXNU-Test** for one
-physical boot and photograph the screen. If a second computer and USB-C data
-cable are available, checking for m1n1's USB proxy gives an independent
-signal if the display stays dark.
+The command checked the exact machine, volumes, build, current Arch policy,
+restore tickets, pairing, and payload hashes. The owner typed `HANDOFF`;
+`kmutil` reported `installing boot object... done`. The post-configuration
+policy read passed its pairing and Permissive checks and yielded a changed
+96-digit `coih`, but the script then printed `RDXNU_HANDOFF_FAIL New Preboot
+object missing`. Its final check searched for a bare hash filename. Apple
+actually placed the object at `kernelcache.custom.<hash>` in the active test
+Preboot cache directory. Read-only inspection found the new
+`kernelcache.custom.44D07B8F...F6AFF16E` there, root-owned, 5,049,039 bytes,
+created at 15:32 AEDT. Its embedded 5,046,272-byte raw image exactly matches
+the pinned m1n1 SHA-256
+`b1d9a434da1ef5b3dddeac4e926d9dcf3d471d5236398fff33aa421b87c7c822`.
+The policy's exact new hash has not been independently transcribed from
+`bputil`; the object name and timing strongly support that it is the one
+selected. This is a **specific false-negative post-check**, not a general
+license to ignore a `RDXNU_HANDOFF_FAIL`. The source check has been corrected;
+the already staged command still has the old check and should not be rerun.
+
+Select **RDXNU-Test** for one physical boot and photograph the screen. This
+does not require another Recovery configuration step. If a second computer
+and USB-C data cable are available, checking for m1n1's USB proxy gives an
+independent signal if the display stays dark.
 
 Configuring that control temporarily replaces the custom XNU boot object
 for RDXNU-Test. A visible m1n1 display or its USB proxy on a second computer

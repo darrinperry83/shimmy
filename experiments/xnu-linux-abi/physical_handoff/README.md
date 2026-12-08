@@ -87,8 +87,13 @@ restore tickets, and payload hashes before offering typed `HANDOFF`. It uses
 Asahi's raw `kmutil configure-boot` flags, then verifies a changed policy hash
 and Preboot object. The guarded `install` can restore the Arch candidate after
 one trial. On 8 December, the staged payload and command verified on test
-Data, and a privileged read confirmed the prior Arch policy hash. The control
-has not yet been configured or booted. [The physical next-step guide](../installer/NEXT-PHYSICAL-ATTEMPT.md)
+Data, and a privileged read confirmed the prior Arch policy hash. In paired
+Recovery `kmutil` installed a new raw object, but the staged command's final
+file lookup failed because it omitted the `kernelcache.custom.` prefix. A
+read-only check found the new root-owned object in the active test Preboot
+cache directory and byte-matched its embedded raw image to the pinned build.
+The source lookup is corrected; the already staged command is not. The
+control has not yet been physically booted. [The physical next-step guide](../installer/NEXT-PHYSICAL-ATTEMPT.md)
 has the short Recovery command and interpretation.
 
 ## Boot-preserving source marker

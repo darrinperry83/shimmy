@@ -263,10 +263,14 @@ case "$new_coih" in ''|*[!0123456789abcdefABCDEF]*) fail 'New custom boot hash m
 [ "${#new_coih}" -eq 96 ] || fail 'New custom boot hash is invalid or ambiguous'
 new_coih_upper=$(printf '%s' "$new_coih" | /usr/bin/tr '[:lower:]' '[:upper:]')
 [ "$new_coih_upper" != '__ARCH_COIH__' ] || fail 'Custom boot hash did not change'
-object=$(/usr/bin/find "$boot_tree" -type f -name "$new_coih_upper" -print) || fail 'Could not check new Preboot object'
-[ -n "$object" ] && [ -s "$object" ] && [ ! -L "$object" ] || fail 'New Preboot object missing'
-case "$object" in *'
-'*) fail 'Multiple matching Preboot objects' ;; esac
+active_file=$boot_tree/active
+[ -f "$active_file" ] && [ ! -L "$active_file" ] || fail 'Active test boot entry missing'
+active_name=$(/bin/cat "$active_file") || fail 'Could not read active test boot entry'
+case "$active_name" in ''|*[!0123456789abcdefABCDEF]*) fail 'Invalid active test boot entry' ;; esac
+[ "${#active_name}" -eq 96 ] || fail 'Invalid active test boot entry length'
+object=$boot_tree/$active_name/System/Library/Caches/com.apple.kernelcaches/kernelcache.custom.$new_coih_upper
+[ -f "$object" ] && [ ! -L "$object" ] && [ -s "$object" ] || fail 'New Preboot object missing'
+[ "$(/usr/bin/stat -f '%u' "$object")" = 0 ] || fail 'New Preboot object is not root-owned'
 verify_pins
 printf 'RDXNU_HANDOFF configured=1 previous_coih=__ARCH_COIH__ new_coih=%s physical_handoff_proven=0\n' "$new_coih"
 printf '%s\n' 'After one screen-photo trial, run existing guarded install in paired Recovery to restore Arch.'

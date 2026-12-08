@@ -164,11 +164,13 @@ A pinned, payload-free m1n1 control is now built and offline-verified for this
 Mac. [Stage Handoff Control.command](Stage%20Handoff%20Control.command) copied
 it and a guarded `handoff` Recovery command to test Data on 8 December without
 changing boot policy or startup selection. Both staged files verified, and a
-policy read confirmed the restored Arch `coih`. The short command would
-temporarily replace the XNU object only
-after paired One True Recovery checks and typed confirmation. A visible m1n1
-screen or USB proxy would prove custom-object handoff on RDXNU-Test. The
-control has not yet been configured or physically booted; see [the next physical
+policy read confirmed the restored Arch `coih`. In paired Recovery the owner
+typed `HANDOFF`, and `kmutil` reported the raw object installed. The final
+check mistakenly searched for a bare hash filename and reported failure;
+read-only inspection found the new `kernelcache.custom.<hash>` with an embedded
+raw image matching the pinned m1n1 binary exactly. The source check is fixed,
+but the control has not yet been physically booted. A visible m1n1 screen
+would prove custom-object handoff on RDXNU-Test; see [the next physical
 steps](NEXT-PHYSICAL-ATTEMPT.md).
 
 For a new installation attempt on this Mac, the Finder launcher
