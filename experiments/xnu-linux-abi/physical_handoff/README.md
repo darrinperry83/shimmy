@@ -1,5 +1,47 @@
 # Non-halting physical entry handoff
 
+## Stock and source-built XNU controls — 8 December 2026
+
+The next physical XNU trial uses the exact stock 25F80 Mac14,5 boot KC
+extracted from the Macintosh HD Preboot entry. Its embedded kernel UUID
+`24CFFB64-4032-38AF-AD6A-48C74B5137BD` matches the running macOS
+`kern.uuid`; the 357-entry fileset has SHA-256
+`ae3f7e0a11ec1f0f4b70b5a4bb893634783d5ed05bf1ff43e0be64ae7599a244`
+and passes `kmutil inspect`. The [machine-specific stock staging tool](../installer/stage_stock_kdk_control.py)
+copies it to RDXNU-Test Data without configuring boot. The generated `stock`
+Recovery command checks paired Recovery, exact volume identity, current m1n1
+policy hash, restore tickets, and the staged KC before one controlled
+configuration. See the [physical next steps](../installer/NEXT-PHYSICAL-ATTEMPT.md).
+
+An isolated source-built T6020 control is also linked and verified offline.
+On the pinned prepared local XNU source and KDK inventory, the build sequence
+is:
+
+```sh
+python3 experiments/xnu-linux-abi/physical_handoff/build_clean_t6020_control.py
+python3 experiments/xnu-linux-abi/physical_handoff/link_clean_t6020_control.py
+python3 experiments/xnu-linux-abi/physical_handoff/verify_clean_t6020_control.py
+```
+
+The builder and linker refuse to overwrite existing output. The ignored
+prepared source and KDK inventory are required; these commands do not turn a
+fresh clone into a general per-Mac installer.
+
+Its DEVELOPMENT kernel UUID is `C0D40589-97D9-3697-B9B1-DDDD88BC0CAC`,
+and its KC UUID is `1062DB20-3D75-FE6A-DE67-30B12087727B`. It uses the
+stock startup entry, no Linux personality overlays, no LTO, and disabled BTI
+enforcement. All 356 stock driver UUIDs remain unchanged. It is **not** a
+pristine Apple source build: the prepared XNU source includes reconstructed
+`SEPHibernator` runtime support needed for stock driver linkage. The stock
+KC is therefore the stronger first control. Neither this source-built KC nor
+its kernel has a physical boot result yet.
+
+The read-only [evidence helper](record_xnu_control_evidence.py) records the
+preboot panic set under ignored local output and compares it after the trial.
+It cannot conclude that XNU never started when no new report appears. The
+test System lacks `/sbin/launchd`, so a fresh Process 1 exec panic would be
+positive XNU/root-mount evidence, not a successful desktop or Arch boot.
+
 ## Mac14,5 console and root-mount diagnostic collection
 
 The `console-root-diagnostic` build is an **offline diagnostic**, separate from

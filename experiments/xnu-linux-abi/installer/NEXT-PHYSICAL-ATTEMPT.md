@@ -99,7 +99,7 @@ read-only check confirmed **RDXNU-Test** (`/dev/disk4s8`) selected at 13:30
 AEDT on 8 December. This prepares entry into the test group's Recovery; it
 does not prove a new Recovery session is paired. Disk numbers can change.
 
-## Next controlled handoff test
+## Completed custom-object handoff test
 
 A payload-free, non-release m1n1 control has been built offline from pinned
 Asahi source for this Mac. Its raw arm64 image has a verified entry at `0x800`,
@@ -161,6 +161,53 @@ The next controlled trial needs a stock-KC or earlier XNU-specific control;
 do not repeat the m1n1 trial or the stale `diag2`. The existing guarded
 `install` command can restore the Arch candidate from paired Recovery when
 needed, but that candidate remains stalled at the Apple logo.
+
+## Next controlled XNU test — exact stock 25F80 collection
+
+The next test uses the exact 25F80 stock boot KC extracted from the currently
+running Macintosh HD Preboot entry, rather than the experimental Arch kernel.
+Its embedded kernel UUID `24CFFB64-4032-38AF-AD6A-48C74B5137BD` matches
+the running macOS `kern.uuid`; its SHA-256 is
+`ae3f7e0a11ec1f0f4b70b5a4bb893634783d5ed05bf1ff43e0be64ae7599a244`.
+`kmutil inspect` accepts its 357 fileset entries. This establishes an exact
+stock input for the test; it does **not** establish that it can boot from the
+minimal RDXNU-Test System.
+
+The [guarded stock stager](stage_stock_kdk_control.py) and
+[Finder launcher](Stage%20Stock%20XNU%20Control.command) publish only that
+hash-pinned KC and a short `stock` command to RDXNU-Test Data. They do not
+change boot policy or startup selection. The generated command requires the
+current m1n1 `coih`, paired One True Recovery, the exact Mac/build/volumes,
+a read-only test System, restore tickets, and matching payload hashes. It
+checks the changed test-group policy and `kernelcache.custom.<hash>` object
+after configuration. The local [panic baseline](../physical_handoff/record_xnu_control_evidence.py)
+recorded zero reports before this test.
+
+Once staging reports both the payload and `stock` command `verified`, enter
+the Recovery paired to RDXNU-Test through Startup Options. In Recovery
+Terminal, with **RDXNU-Test Data mounted**, run:
+
+```sh
+sh /Volumes/RDXNU*Data/stock
+```
+
+Type `BOOT` only if the checks pass. The Mac owner may need to authenticate
+for `kmutil`. A successful configuration prints `RDXNU_STOCK configured=1`
+with a new policy hash; it is **not** a boot result. Select RDXNU-Test for one
+boot, photograph the screen, then return to Macintosh HD through Startup
+Options. After that return, run the read-only evidence collector's `--after`
+mode in macOS and inspect any new panic report. A fresh `Process 1 exec of
+/sbin/launchd failed` panic would prove this stock XNU reached root mount and
+userspace startup. The test System has no `/sbin/launchd`, so a normal macOS
+desktop is not expected. A static Apple logo or no panic report leaves the
+point of failure unresolved. Do not infer XNU entry merely from the custom
+policy hash or `kmutil` success.
+
+The separately built [source XNU control](../physical_handoff/README.md)
+uses stock startup and stock driver IDs, but still includes reconstructed SEP
+support. It remains offline pending the stock result. The existing guarded
+`install` can restore the unproven Arch candidate from paired Recovery if a
+later test needs it; the stale `handoff` and `diag2` commands must not be run.
 
 ## Earlier Apple-logo stall — 6 December 2026
 

@@ -15,10 +15,18 @@ restart may return to the proxy screen.
 The Arch XNU collection and the separate console/root diagnostic collection
 both still show only a static Apple logo when selected. Neither has a
 physical XNU-entry proof, so native Arch execution is not yet established.
-The next experiment must isolate XNU collection acceptance or early XNU
-initialization. Do not rerun the stale `diag2` or the already used `handoff`
-command. The guarded paired-Recovery `install` can restore the Arch candidate
-when needed; it has not yet been rerun after the m1n1 test. See the
+The next controlled trial uses an exact copy of the stock 25F80 boot collection
+from the Macintosh HD installation that currently runs on this Mac. Its
+embedded kernel UUID matches `kern.uuid`, and `kmutil inspect` accepts the
+357-entry collection. This is an offline control, not a physical XNU result.
+The source-built T6020 control also links and verifies, but it includes
+reconstructed SEP support; the stock collection is the stronger first test.
+The test System lacks `/sbin/launchd`, so a fresh Process 1 exec panic would be
+positive evidence of XNU reaching root mount and userspace startup, while a
+static logo would remain inconclusive. A local pretest panic-report baseline
+currently records zero reports. Do not rerun the stale `diag2` or the already
+used `handoff` command. The guarded paired-Recovery `install` can restore the
+Arch candidate when needed; it has not yet been rerun after the m1n1 test. See the
 [physical next steps](installer/NEXT-PHYSICAL-ATTEMPT.md).
 
 ## Historical checkpoint — 6 December 2026
