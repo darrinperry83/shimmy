@@ -183,8 +183,12 @@ checks the changed test-group policy and `kernelcache.custom.<hash>` object
 after configuration. The local [panic baseline](../physical_handoff/record_xnu_control_evidence.py)
 recorded zero reports before this test.
 
-Once staging reports both the payload and `stock` command `verified`, enter
-the Recovery paired to RDXNU-Test through Startup Options. In Recovery
+On 8 December the administrative staging copy reported both the payload and
+`stock` command `verified`. An independent read found the KC and command
+root-owned with the pinned SHA-256 values; `bless --getBoot` still selected
+RDXNU-Test, and boot policy was not changed by staging.
+
+Enter the Recovery paired to RDXNU-Test through Startup Options. In Recovery
 Terminal, with **RDXNU-Test Data mounted**, run:
 
 ```sh

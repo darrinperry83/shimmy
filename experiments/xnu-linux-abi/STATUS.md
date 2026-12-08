@@ -24,7 +24,10 @@ reconstructed SEP support; the stock collection is the stronger first test.
 The test System lacks `/sbin/launchd`, so a fresh Process 1 exec panic would be
 positive evidence of XNU reaching root mount and userspace startup, while a
 static logo would remain inconclusive. A local pretest panic-report baseline
-currently records zero reports. Do not rerun the stale `diag2` or the already
+currently records zero reports. The guarded host stager has copied the exact
+stock KC and the short `stock` command to RDXNU-Test Data; both are verified
+root-owned files. It did not configure boot. `bless --getBoot` still selects
+RDXNU-Test. Do not rerun the stale `diag2` or the already
 used `handoff` command. The guarded paired-Recovery `install` can restore the
 Arch candidate when needed; it has not yet been rerun after the m1n1 test. See the
 [physical next steps](installer/NEXT-PHYSICAL-ATTEMPT.md).
