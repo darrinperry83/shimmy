@@ -197,8 +197,11 @@ sh /Volumes/RDXNU*Data/stock
 
 Type `BOOT` only if the checks pass. The Mac owner may need to authenticate
 for `kmutil`. A successful configuration prints `RDXNU_STOCK configured=1`
-with a new policy hash; it is **not** a boot result. Select RDXNU-Test for one
-boot, photograph the screen, then return to Macintosh HD through Startup
+with a new policy hash; it is **not** a boot result. The read-only
+[configured-object verifier](../physical_handoff/verify_configured_stock_control.py)
+can then decode the selected Preboot object in macOS and compare its embedded
+KC to the pinned stock SHA-256. Select RDXNU-Test for one boot, photograph the
+screen, then return to Macintosh HD through Startup
 Options. After that return, run the read-only evidence collector's `--after`
 mode in macOS and inspect any new panic report. A fresh `Process 1 exec of
 /sbin/launchd failed` panic would prove this stock XNU reached root mount and

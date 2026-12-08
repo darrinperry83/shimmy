@@ -12,6 +12,13 @@ copies it to RDXNU-Test Data without configuring boot. The generated `stock`
 Recovery command checks paired Recovery, exact volume identity, current m1n1
 policy hash, restore tickets, and the staged KC before one controlled
 configuration. See the [physical next steps](../installer/NEXT-PHYSICAL-ATTEMPT.md).
+After a configuration, [the read-only verifier](verify_configured_stock_control.py)
+reads the selected test-group policy and active Preboot object, decompresses
+its `fuos` payload in memory, and checks that the embedded KC exactly matches
+the pinned stock SHA-256 and kernel UUID. This proves the configured object
+contains the intended collection, not that XNU executed. The decoder was
+checked against the previous diagnostic object and recovered its exact source
+KC SHA-256 and 357 fileset entries.
 
 An isolated source-built T6020 control is also linked and verified offline.
 On the pinned prepared local XNU source and KDK inventory, the build sequence
