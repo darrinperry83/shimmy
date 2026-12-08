@@ -161,12 +161,14 @@ steps](NEXT-PHYSICAL-ATTEMPT.md) and the
 [diagnostic handoff](../physical_handoff/README.md).
 
 A pinned, payload-free m1n1 control is now built and offline-verified for this
-Mac. [Stage Handoff Control.command](Stage%20Handoff%20Control.command) can copy
-it and a guarded `handoff` Recovery command to test Data without changing
-boot policy. The short command would temporarily replace the XNU object only
+Mac. [Stage Handoff Control.command](Stage%20Handoff%20Control.command) copied
+it and a guarded `handoff` Recovery command to test Data on 8 December without
+changing boot policy or startup selection. Both staged files verified, and a
+policy read confirmed the restored Arch `coih`. The short command would
+temporarily replace the XNU object only
 after paired One True Recovery checks and typed confirmation. A visible m1n1
 screen or USB proxy would prove custom-object handoff on RDXNU-Test. The
-control has not yet been staged or physically booted; see [the next physical
+control has not yet been configured or physically booted; see [the next physical
 steps](NEXT-PHYSICAL-ATTEMPT.md).
 
 For a new installation attempt on this Mac, the Finder launcher

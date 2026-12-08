@@ -110,17 +110,16 @@ clone must fetch and rebuild that pinned source before staging. The test uses
 the existing RDXNU-Test OS group; it does not require another macOS
 installation or run Arch.
 
-From primary macOS, double-click [Stage Handoff Control.command](Stage%20Handoff%20Control.command)
-in Finder and authenticate. It stages the verified binary and a short
-`handoff` command on the protected RDXNU-Test Data volume. It checks that the
-current test-group policy still selects the Arch object reported by the 8
-December `install`, and changes neither boot policy nor startup selection.
-Stop if it does not report successful staging. Its exact local source and
-policy pins make this a **machine-specific diagnostic**, not a general Mac
-installer.
+On 8 December, the guarded [Stage Handoff Control.command](Stage%20Handoff%20Control.command)
+staged the verified binary and short `handoff` command on the protected
+RDXNU-Test Data volume. Its post-stage check reported both payload and command
+`verified`, and confirmed the current test-group `coih` is the restored Arch
+object `F3031160...2333523`. Staging changed neither boot policy nor startup
+selection. Do not rerun it for this trial. Its exact local source and policy
+pins make this a **machine-specific diagnostic**, not a general Mac installer.
 
 Use [Select RDXNU Recovery.command](Select%20RDXNU%20Recovery.command) to
-select the exact test group for paired Recovery, since the last read-only
+select the exact test group for paired Recovery, since a fresh read-only
 startup check selected RMatrixOS. Shut down, hold power to Startup Options,
 and enter **Options → Continue**. In the RDXNU-Test group's paired One True
 Recovery, mount its Data volume if needed and run the short staged command:
@@ -145,8 +144,8 @@ the investigation to the XNU object or entry path. Another static logo without
 USB evidence would remain inconclusive. The existing guarded `install` command
 can restore the Arch candidate from paired Recovery after the trial; require
 `RDXNU_INSTALL configured=1` and keep a photo of its output so the resulting
-policy can be checked afterward. Do not
-run the older `diag2` command for this test.
+policy can be checked afterward. Do not run the older `diag2` command for this
+test.
 
 ## Earlier Apple-logo stall — 6 December 2026
 

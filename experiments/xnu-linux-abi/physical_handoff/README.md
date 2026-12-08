@@ -86,7 +86,9 @@ current Arch policy hash, exact test volumes, paired One True Recovery,
 restore tickets, and payload hashes before offering typed `HANDOFF`. It uses
 Asahi's raw `kmutil configure-boot` flags, then verifies a changed policy hash
 and Preboot object. The guarded `install` can restore the Arch candidate after
-one trial. [The physical next-step guide](../installer/NEXT-PHYSICAL-ATTEMPT.md)
+one trial. On 8 December, the staged payload and command verified on test
+Data, and a privileged read confirmed the prior Arch policy hash. The control
+has not yet been configured or booted. [The physical next-step guide](../installer/NEXT-PHYSICAL-ATTEMPT.md)
 has the short Recovery command and interpretation.
 
 ## Boot-preserving source marker
