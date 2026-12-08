@@ -168,9 +168,11 @@ policy read confirmed the restored Arch `coih`. In paired Recovery the owner
 typed `HANDOFF`, and `kmutil` reported the raw object installed. The final
 check mistakenly searched for a bare hash filename and reported failure;
 read-only inspection found the new `kernelcache.custom.<hash>` with an embedded
-raw image matching the pinned m1n1 binary exactly. The source check is fixed,
-but the control has not yet been physically booted. A visible m1n1 screen
-would prove custom-object handoff on RDXNU-Test; see [the next physical
+raw image matching the pinned m1n1 binary exactly. The source check is fixed.
+The owner then booted RDXNU-Test and photographed m1n1's visible `Running
+proxy` screen, proving custom-object handoff on this test group. A read-only
+policy check confirmed the selected hash matches that object. This does not
+prove the custom XNU collection starts; see [the next physical
 steps](NEXT-PHYSICAL-ATTEMPT.md).
 
 For a new installation attempt on this Mac, the Finder launcher

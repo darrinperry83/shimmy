@@ -138,26 +138,29 @@ Preboot cache directory. Read-only inspection found the new
 created at 15:32 AEDT. Its embedded 5,046,272-byte raw image exactly matches
 the pinned m1n1 SHA-256
 `b1d9a434da1ef5b3dddeac4e926d9dcf3d471d5236398fff33aa421b87c7c822`.
-The policy's exact new hash has not been independently transcribed from
-`bputil`; the object name and timing strongly support that it is the one
-selected. This is a **specific false-negative post-check**, not a general
+After the physical test, a privileged read-only `bputil` check confirmed the
+selected `coih` exactly equals that new object's hash. This was a **specific
+false-negative post-check**, not a general
 license to ignore a `RDXNU_HANDOFF_FAIL`. The source check has been corrected;
 the already staged command still has the old check and should not be rerun.
 
-Select **RDXNU-Test** for one physical boot and photograph the screen. This
-does not require another Recovery configuration step. If a second computer
-and USB-C data cable are available, checking for m1n1's USB proxy gives an
-independent signal if the display stays dark.
+The owner selected **RDXNU-Test** for one physical boot. The screen showed
+m1n1 initialization, `No valid payload found`, and **`Running proxy`** with
+its framebuffer display. The owner then returned to Macintosh HD through
+Startup Options. No second computer or USB connection was needed to observe
+this result. This is a physical custom-object handoff proof, not an XNU or
+Arch boot. A subsequent read-only `bless --getBoot` still selected RDXNU-Test,
+so an ordinary restart may return to m1n1; Macintosh HD remains available
+through Startup Options.
 
-Configuring that control temporarily replaces the custom XNU boot object
-for RDXNU-Test. A visible m1n1 display or its USB proxy on a second computer
-would prove iBoot handed control to a custom object on this group, narrowing
-the investigation to the XNU object or entry path. Another static logo without
-USB evidence would remain inconclusive. The existing guarded `install` command
-can restore the Arch candidate from paired Recovery after the trial; require
-`RDXNU_INSTALL configured=1` and keep a photo of its output so the resulting
-policy can be checked afterward. Do not run the older `diag2` command for this
-test.
+RDXNU-Test currently selects this m1n1 control. The successful display and
+policy read show that this test group can hand off a raw custom object and
+display its output. They do not distinguish iBoot rejecting an XNU
+fileset from XNU starting and stalling before observable console output.
+The next controlled trial needs a stock-KC or earlier XNU-specific control;
+do not repeat the m1n1 trial or the stale `diag2`. The existing guarded
+`install` command can restore the Arch candidate from paired Recovery when
+needed, but that candidate remains stalled at the Apple logo.
 
 ## Earlier Apple-logo stall — 6 December 2026
 

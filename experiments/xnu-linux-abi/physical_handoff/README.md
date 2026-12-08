@@ -74,7 +74,8 @@ bytes, starts at `0x800`, and has SHA-256
 `b1d9a434da1ef5b3dddeac4e926d9dcf3d471d5236398fff33aa421b87c7c822`.
 The verifier reconstructs the raw image from ELF load segments to reject an
 appended payload. This binary is a handoff control; it is not an XNU kernel or
-an Arch boot. It has not been physically booted on this Mac.
+an Arch boot. It physically booted to a visible `Running proxy` screen on 8
+December.
 
 The guarded [host staging tool](../installer/stage_m1n1_handoff_control.py)
 has a read-only default; its explicit `--stage` publishes only root-owned
@@ -92,8 +93,12 @@ Recovery `kmutil` installed a new raw object, but the staged command's final
 file lookup failed because it omitted the `kernelcache.custom.` prefix. A
 read-only check found the new root-owned object in the active test Preboot
 cache directory and byte-matched its embedded raw image to the pinned build.
-The source lookup is corrected; the already staged command is not. The
-control has not yet been physically booted. [The physical next-step guide](../installer/NEXT-PHYSICAL-ATTEMPT.md)
+The source lookup is corrected; the already staged command is not. The owner
+booted the control and photographed its visible m1n1 console and `Running
+proxy` line. A later privileged read-only policy check matched the new
+object's hash. The control proves this group's custom-object handoff and its
+own screen output, while the custom XNU boot remains unproven. [The physical
+next-step guide](../installer/NEXT-PHYSICAL-ATTEMPT.md)
 has the short Recovery command and interpretation.
 
 ## Boot-preserving source marker

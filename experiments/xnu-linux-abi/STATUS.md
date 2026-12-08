@@ -1,4 +1,27 @@
-# Status — current checkpoint 6 December 2026
+# Status — current checkpoint 8 December 2026
+
+The existing RDXNU-Test OS group **physically booted a custom raw m1n1 object**
+to its visible `No valid payload found` / `Running proxy` screen. The pinned
+5,046,272-byte m1n1 payload matched the new root-owned Preboot object byte for
+byte, and a subsequent read-only `bputil` check confirmed the test group's
+selected `coih` is
+`44D07B8FE2E253FD390135DF9B2B06D1F5DF7BAFEBDBD911678630C91B2FC465C6155FD84DBD091475F87126F6AFF16E`.
+This proves iBoot hands control to a custom object on the test group and that
+this control's framebuffer output works. The owner returned to Macintosh HD
+through Startup Options. The test group's custom boot object remains m1n1,
+and a subsequent `bless --getBoot` still selected RDXNU-Test; an ordinary
+restart may return to the proxy screen.
+
+The Arch XNU collection and the separate console/root diagnostic collection
+both still show only a static Apple logo when selected. Neither has a
+physical XNU-entry proof, so native Arch execution is not yet established.
+The next experiment must isolate XNU collection acceptance or early XNU
+initialization. Do not rerun the stale `diag2` or the already used `handoff`
+command. The guarded paired-Recovery `install` can restore the Arch candidate
+when needed; it has not yet been rerun after the m1n1 test. See the
+[physical next steps](installer/NEXT-PHYSICAL-ATTEMPT.md).
+
+## Historical checkpoint — 6 December 2026
 
 Physical Mac14,5 bring-up remains blocked before Arch boot. Follow the
 [current physical next steps](installer/NEXT-PHYSICAL-ATTEMPT.md) before any
