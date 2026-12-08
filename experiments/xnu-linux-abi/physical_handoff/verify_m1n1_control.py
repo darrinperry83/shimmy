@@ -73,9 +73,13 @@ def _raw_from_elf(path):
 
 
 def verify():
-    if _output('/usr/bin/git', '-C', str(SOURCE), 'rev-parse', 'HEAD') != COMMIT:
+    # The host stager runs as root while this pinned source checkout is owned
+    # by the Mac user. Restrict Git's ownership exception to this one exact
+    # checkout for these read-only queries; do not change global Git config.
+    git = ('/usr/bin/git', '-c', 'safe.directory=' + str(SOURCE), '-C', str(SOURCE))
+    if _output(*git, 'rev-parse', 'HEAD') != COMMIT:
         raise ValueError('m1n1 upstream source commit changed')
-    if _output('/usr/bin/git', '-C', str(SOURCE), 'status', '--porcelain'):
+    if _output(*git, 'status', '--porcelain'):
         raise ValueError('m1n1 upstream tracked source is dirty')
     config = (SOURCE / 'config.h').read_text()
     if ('#define USE_FB\n' not in config or
