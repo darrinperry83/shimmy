@@ -93,10 +93,11 @@ it writes a framebuffer address before XNU's mapping is verified and could
 fault before exception handling. The next boot change needs a safer observable
 stage or a targeted boot-path correction.
 
-A new read-only startup check from primary macOS reports **RMatrixOS** as the
-currently selected startup volume, so holding power from shutdown would not
-necessarily enter Recovery paired with RDXNU-Test. Recheck the selection and
-pairing before any later test-group policy change.
+A read-only startup check initially reported **RMatrixOS** selected. The
+guarded selector then changed only the startup selection, and a fresh
+read-only check confirmed **RDXNU-Test** (`/dev/disk4s8`) selected at 13:30
+AEDT on 8 December. This prepares entry into the test group's Recovery; it
+does not prove a new Recovery session is paired. Disk numbers can change.
 
 ## Next controlled handoff test
 
@@ -118,10 +119,9 @@ object `F3031160...2333523`. Staging changed neither boot policy nor startup
 selection. Do not rerun it for this trial. Its exact local source and policy
 pins make this a **machine-specific diagnostic**, not a general Mac installer.
 
-Use [Select RDXNU Recovery.command](Select%20RDXNU%20Recovery.command) to
-select the exact test group for paired Recovery, since a fresh read-only
-startup check selected RMatrixOS. Shut down, hold power to Startup Options,
-and enter **Options → Continue**. In the RDXNU-Test group's paired One True
+RDXNU-Test is already selected for paired Recovery. Shut down fully, hold
+power to Startup Options, and enter **Options → Continue**. In the RDXNU-Test
+group's paired One True
 Recovery, mount its Data volume if needed and run the short staged command:
 
 ```sh

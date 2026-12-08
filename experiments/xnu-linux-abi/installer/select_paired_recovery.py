@@ -23,6 +23,7 @@ import physical_volume as volume
 DEVICE = re.compile(r'/dev/disk[0-9]+s[0-9]+\Z')
 ACTIVE = re.compile(r'[0-9A-Fa-f]{96}\Z')
 RECOVERY_SHORTCUT = Path('/Volumes/RDXNU-Test - Data/go')
+HANDOFF_SHORTCUT = Path('/Volumes/RDXNU-Test - Data/handoff')
 
 
 def protected(metadata):
@@ -137,7 +138,11 @@ def main():
         if plan['test_selected']:
             print('RDXNU-Test is selected. Shut down fully. Hold power until Startup Options, '
                   'then choose Options → Continue.')
-            if RECOVERY_SHORTCUT.is_file() and not RECOVERY_SHORTCUT.is_symlink():
+            if (HANDOFF_SHORTCUT.is_file() and not HANDOFF_SHORTCUT.is_symlink() and
+                    protected(HANDOFF_SHORTCUT.stat())):
+                print('For the staged handoff control in Recovery Terminal, mount '
+                      'RDXNU-Test Data and run: sh /Volumes/RDXNU*Data/handoff')
+            elif RECOVERY_SHORTCUT.is_file() and not RECOVERY_SHORTCUT.is_symlink():
                 print('In Recovery Terminal, mount RDXNU-Test Data and run: '
                       'sh /Volumes/RDXNU*Data/go')
             else:
