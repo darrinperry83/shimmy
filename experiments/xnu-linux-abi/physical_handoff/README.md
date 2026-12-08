@@ -19,7 +19,10 @@ graphics boot suppresses console text, so merely calling `printf` after
 request uses XNU's mapped video console and the usual `vcattach()` replay path.
 The C1 message may therefore appear later than the C1 call. Its absence does
 not establish that XNU failed to reach `PE_create_console()`; it might stop
-before `vcattach()` or fail to display video. This build does not rely on
+before `vcattach()` or fail to display video. The pinned XNU normally attaches
+the video console before `bsd_init()` attempts the root mount, so a root-mount
+retry alone would not explain the missing C1 and M1 if text output worked.
+This build does not rely on
 `-v` or any custom NVRAM boot argument.
 
 On the pinned Mac14,5 / j414cap / T6020 host, the offline build and link are:
@@ -43,19 +46,48 @@ The completed local artifact is
 `console-root-verification.json` pin the source, kernel, collection, machine,
 and stock driver identities. The independent verifier reruns `kmutil inspect`
 and checks the embedded kernel UUID plus every stock driver UUID. A passing
-offline check is **not** a physical boot result. This KC is staged on the
-test Data volume but has not been authorized, selected, or booted. The source requests visible text mode for
-diagnosis; it is a distinct boot behavior from the current candidate.
+offline check alone is **not** a physical boot result. The owner configured
+this diagnostic KC and booted it once on 8 December; the screen remained at
+the static Apple logo with no visible markers. The owner subsequently
+restored the Arch candidate through the guarded `install` command. The source
+requests visible text mode for diagnosis, but the failed display result does
+not establish whether XNU reached the marker calls.
 
 The `-v` test again showed only the static logo on RDXNU-Test. The separate
 hash-pinned diagnostic payload has been staged through the candidate-specific
 [Stage Console Diagnostic.command](../installer/Stage%20Console%20Diagnostic.command)
 launcher. It protected the test Data folder and staged the short `diag2`
 Recovery command, which can mount the exact test System and Preboot if needed.
-It did not change the current boot selection. The `diag2` command must verify
-paired Recovery and the current Arch policy before configuring the diagnostic.
+Staging did not change the boot selection. `diag2` verified paired Recovery
+and the then-current Arch policy before configuring the diagnostic. Because
+the later Arch reinstall produced a new custom hash, the old `diag2` pin is
+stale and should not be rerun for another physical trial.
 The generic current candidate installer is bound to a different KC hash and
 must not silently substitute this artifact.
+
+## Payload-free m1n1 handoff control
+
+[verify_m1n1_control.py](verify_m1n1_control.py) checks a local, non-release,
+non-chainloading m1n1 build from pinned Asahi commit
+`5d915bad073d11bac9b349a1796155b35ddaf4a5`. Its raw image is 5,046,272
+bytes, starts at `0x800`, and has SHA-256
+`b1d9a434da1ef5b3dddeac4e926d9dcf3d471d5236398fff33aa421b87c7c822`.
+The verifier reconstructs the raw image from ELF load segments to reject an
+appended payload. This binary is a handoff control; it is not an XNU kernel or
+an Arch boot. It has not been physically booted on this Mac.
+
+The guarded [host staging tool](../installer/stage_m1n1_handoff_control.py)
+has a read-only default; its explicit `--stage` publishes only root-owned
+pinned files and a short Recovery command to the exact test Data volume. The
+[Finder launcher](../installer/Stage%20Handoff%20Control.command) invokes this
+staging action with administrator authentication. Staging does not configure
+boot or select a startup disk. The generated Recovery command checks the
+current Arch policy hash, exact test volumes, paired One True Recovery,
+restore tickets, and payload hashes before offering typed `HANDOFF`. It uses
+Asahi's raw `kmutil configure-boot` flags, then verifies a changed policy hash
+and Preboot object. The guarded `install` can restore the Arch candidate after
+one trial. [The physical next-step guide](../installer/NEXT-PHYSICAL-ATTEMPT.md)
+has the short Recovery command and interpretation.
 
 ## Boot-preserving source marker
 
@@ -134,11 +166,8 @@ installed and prevent a boot. The CLI therefore requires an explicit flag
 even to make the offline diagnostic. The `nonhalting` report field means the
 payload contains a return branch; it does not guarantee runtime safety.
 
-For a physical boot attempt, use the unmodified validated collection and
-the existing verbose boot, serial and kernel startup logs. A visible marker
-should be added in XNU source only after `PE_create_console()` and
-`PE_init_printf(FALSE)` in `arm_init_sptm.c`, when normal console setup has
-mapped the framebuffer. The marker above is only an offline branch exercise.
-Display firmware may overwrite a tile even if it appears, and a missing tile
-would not prove iBoot failed to enter the collection. No physical runtime
-result has been observed.
+The white-tile probe remains only an offline branch exercise. Display firmware
+could overwrite a tile even if it appeared, and a missing tile would not prove
+iBoot failed to enter the collection. The validated console/root diagnostic
+was physically booted, but no marker was observed; an entry-stage control must
+avoid the unverified early framebuffer address.

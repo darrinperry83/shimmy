@@ -113,7 +113,9 @@ The v2 and v3 helper revisions are staged in separate root-owned directories
 keyed by their full helper SHA-256 values; the generated `go` and `install`
 commands pin and verify v3. All 13 staged dyld cache files have
 `SF_RESTRICTED`, and the test System is read-only. The current custom kernel
-is authorized, but Arch has not booted on the physical Mac.
+was last reported configured by `install`, but Arch has not booted on the
+physical Mac. A privileged policy read is still needed after the 8 December
+restoration.
 
 The [current physical next steps](NEXT-PHYSICAL-ATTEMPT.md)
 record two physical attempts. The earlier 6 December attempt ran `go` but
@@ -122,8 +124,8 @@ custom object and stalled at the Apple logo. In the later attempt, two v3
 Recovery reports confirmed `pairing=yes`, `cache_restricted=yes`,
 `access_gate=yes`, and `staged_inspect=pass`. The owner ran `install`, typed
 `ARCH`, and saw `RDXNU_INSTALL configured=1`. A new custom object appeared in
-the active test Preboot directory, and the test group's current `coih`
-exactly matches its `50C3100A...BB6F28` name. This second boot also stopped
+the active test Preboot directory, and the test group's then-current `coih`
+exactly matched its `50C3100A...BB6F28` name. This second boot also stopped
 at a static Apple logo with no progress bar or text. There is no fresh Arch
 boot-status file or panic report, so kernel entry remains unproven.
 
@@ -146,12 +148,26 @@ panic report appeared.
 A separate console/root marker collection is built and independently
 verified. [Stage Console Diagnostic.command](Stage%20Console%20Diagnostic.command)
 has secured the test Data folder and staged the exact diagnostic payload.
-The improved `diag2` Recovery command is now verified there; it mounts only
+The improved `diag2` Recovery command was verified there; it mounts only
 the recorded test System and Preboot when needed, and requires typed `DIAG`
-before configuring the test System. The diagnostic kernel has **not** been
-configured or physically booted. See [the current physical next
+before configuring the test System. On 8 December, the owner configured and
+booted that diagnostic kernel, but the screen remained at a static Apple
+logo with no visible text. The owner then ran guarded `install` to restore
+the Arch candidate. The diagnostic result does not locate the stall because
+visible markers depend on video-console attachment and display output. The
+staged `diag2` is now pinned to an older Arch policy hash; do not rerun it.
+See [the current physical next
 steps](NEXT-PHYSICAL-ATTEMPT.md) and the
 [diagnostic handoff](../physical_handoff/README.md).
+
+A pinned, payload-free m1n1 control is now built and offline-verified for this
+Mac. [Stage Handoff Control.command](Stage%20Handoff%20Control.command) can copy
+it and a guarded `handoff` Recovery command to test Data without changing
+boot policy. The short command would temporarily replace the XNU object only
+after paired One True Recovery checks and typed confirmation. A visible m1n1
+screen or USB proxy would prove custom-object handoff on RDXNU-Test. The
+control has not yet been staged or physically booted; see [the next physical
+steps](NEXT-PHYSICAL-ATTEMPT.md).
 
 For a new installation attempt on this Mac, the Finder launcher
 [Stage RDXNU Recovery.command](Stage%20RDXNU%20Recovery.command) stages the

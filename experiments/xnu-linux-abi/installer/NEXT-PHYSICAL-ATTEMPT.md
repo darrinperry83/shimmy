@@ -4,8 +4,9 @@ The isolated T6020 kernel, native init, and 172-package Arch root passed their
 static checks. The current v3 Recovery payload verifies against its receipt;
 the Data-root `go` and guarded `install` commands verify their pinned hashes.
 All 13 staged dyld cache files on the test System have `SF_RESTRICTED`, and
-the test System is mounted read-only. The current custom kernel is authorized
-in the RDXNU-Test policy, but **Arch has not booted on the physical Mac.**
+the test System is mounted read-only. The last guarded `install` reported a
+configured Arch boot object, but the resulting LocalPolicy has not yet been
+re-read with administrator access. **Arch has not booted on the physical Mac.**
 
 ## Latest Apple-logo stall — reported 7 December 2026
 
@@ -13,7 +14,7 @@ In paired One True Recovery, the v3 `go` check passed twice at 22:56 Sydney
 time on 6 December: `pairing=yes`, `sip_fs_bit_0x2=no`,
 `staged_inspect=pass`, `cache_restricted=yes`, and `access_gate=yes`. The owner
 ran guarded `install`, typed `ARCH`, and saw `RDXNU_INSTALL configured=1`.
-The test group's LocalPolicy now selects custom Image4 hash
+The test group's LocalPolicy then selected custom Image4 hash
 `50C3100AD568E3FF43EF5372F065265D867B3D67E23BFB20FF8EED6311518D5BE86FADF8399D82773DAE69D553BB6F28`.
 A new object with that hash appeared in the active test Preboot directory at
 22:57. The older 1 December object remains there but is not selected by this
@@ -47,7 +48,7 @@ kernel. The test group's boot-argument filter could have suppressed `-v`.
 After returning to Macintosh HD, the guarded tool restored the original
 NVRAM value and removed its private receipt; `-v` is no longer enabled.
 
-## Next controlled diagnostic: console and root markers
+## Console and root markers — attempted 8 December 2026
 
 A separate T6020 console/root diagnostic collection has been built and
 independently verified offline. Its hash-pinned payload and root-owned `diag2`
@@ -55,36 +56,97 @@ Recovery command were staged and verified on RDXNU-Test Data on 7 December.
 The test Data root was secured from `dperry:staff 775` to `root:wheel 755` so
 a normal user process cannot replace the command. The current Arch custom
 boot object and startup selection were not changed by staging. The first
-staged `diag` remains untouched; **use `diag2`**, which can mount the exact
-test System read-only and Preboot if Recovery leaves them unmounted.
+staged `diag` remains untouched. `diag2` could mount the exact test System
+read-only and Preboot if Recovery left them unmounted; its current policy pin
+is stale, so neither command is a next-step instruction.
 
-A read-only selection check in primary macOS reported RDXNU-Test as the
-already selected startup installation (`/dev/disk4s8`), so there is no need
-to run the selection launcher again. Shut down fully. From the off state,
-hold the power button until Startup Options appears, then choose
-**Options → Continue** to enter Recovery paired with the selected test group.
-In Recovery Terminal, ensure RDXNU-Test Data is mounted and run exactly:
+In paired One True Recovery, the owner ran `diag2`, typed `DIAG`, and saw
+`RDXNU_DIAG configured=1` for diagnostic kernel UUID
+`10E3C5F1-7E0C-30BC-92B1-A4C1DD664CB6`. The test Preboot object with
+custom hash
+`491EE4B7B227268C82CF655E61ED5A16BC6285F169671BD69EA06B8225544DFF06B75B662E79CE857E95BC17A5965B2F`
+was created at 12:08 AEDT. The owner booted it once and saw only the static
+Apple logo, without visible C1, M1, or M2 text. That absence does not prove
+XNU never entered: the C1 print can be buffered until video-console attachment,
+and all three markers still depend on working display output. On the pinned
+source, video-console attachment normally precedes the first root-mount
+attempt, so a root-mount retry alone is an incomplete explanation for the
+unchanged logo.
+
+The owner then ran the guarded `install` command to restore the Arch candidate
+and saw `RDXNU_INSTALL configured=1`. Its new Preboot object with hash
+`F3031160128DFBACE7C3833099853284133AF16912034C2F139983CF8FE8E7B0D61D13DB539090F8383F21D932333523`
+was created at 12:09 AEDT. Read-only `kmutil inspect` parses both installed
+objects and confirms their embedded kernel UUIDs and 357 fileset entries
+match the respective source collections. The currently selected test-group
+LocalPolicy hash has not been re-read with administrator access since the
+restore; the photos and object times establish command order, not a physical
+Arch boot.
+
+No fresh `/.rdxnu-boot-status` or relevant kernel panic report appeared. The
+13:00 ResetCounter report records one boot failure and `wdog,reset_in1`, but
+its `Boot stage: 0x0` is not a published kernel-entry indicator. It cannot
+locate the stall in firmware or XNU. The old `diag2` pins the
+6 December Arch hash and should not be rerun after this reinstall. The
+offline white-tile entry probe is also not suitable for a physical trial:
+it writes a framebuffer address before XNU's mapping is verified and could
+fault before exception handling. The next boot change needs a safer observable
+stage or a targeted boot-path correction.
+
+A new read-only startup check from primary macOS reports **RMatrixOS** as the
+currently selected startup volume, so holding power from shutdown would not
+necessarily enter Recovery paired with RDXNU-Test. Recheck the selection and
+pairing before any later test-group policy change.
+
+## Next controlled handoff test
+
+A payload-free, non-release m1n1 control has been built offline from pinned
+Asahi source for this Mac. Its raw arm64 image has a verified entry at `0x800`,
+uses the framebuffer console, and falls into USB proxy mode when there is no
+appended payload. The local [offline verifier](../physical_handoff/verify_m1n1_control.py)
+checks its source commit, SHA-256, entry, build settings, and absence of an
+appended payload. The binary lives in ignored local build output, so a fresh
+clone must fetch and rebuild that pinned source before staging. The test uses
+the existing RDXNU-Test OS group; it does not require another macOS
+installation or run Arch.
+
+From primary macOS, double-click [Stage Handoff Control.command](Stage%20Handoff%20Control.command)
+in Finder and authenticate. It stages the verified binary and a short
+`handoff` command on the protected RDXNU-Test Data volume. It checks that the
+current test-group policy still selects the Arch object reported by the 8
+December `install`, and changes neither boot policy nor startup selection.
+Stop if it does not report successful staging. Its exact local source and
+policy pins make this a **machine-specific diagnostic**, not a general Mac
+installer.
+
+Use [Select RDXNU Recovery.command](Select%20RDXNU%20Recovery.command) to
+select the exact test group for paired Recovery, since the last read-only
+startup check selected RMatrixOS. Shut down, hold power to Startup Options,
+and enter **Options → Continue**. In the RDXNU-Test group's paired One True
+Recovery, mount its Data volume if needed and run the short staged command:
 
 ```sh
-sh '/Volumes/RDXNU-Test - Data/diag2'
+sh /Volumes/RDXNU*Data/handoff
 ```
 
-The command checks the exact machine, volume group and container, current
-Arch boot hash, payload digests, restore tickets, pairing and cache access.
-It mounts only the recorded test System and container Preboot when needed,
-then rechecks their identities. It asks you to type `DIAG` before configuring
-the diagnostic kernel on the test System. A success line begins
-`RDXNU_DIAG configured=1`; the command does not reboot or select a startup
-disk. If any check fails, preserve the displayed `RDXNU_DIAG_FAIL` line and
-do not select RDXNU-Test for a diagnostic boot.
+The command checks the exact machine, volumes, build, current Arch policy,
+restore tickets, pairing, and payload hashes. Type `HANDOFF` only if those
+checks pass and the prompt identifies the exact test System. Require
+`RDXNU_HANDOFF configured=1`; a failure line means stop without selecting a
+test boot. The command does not restart the Mac. Select **RDXNU-Test** for one
+physical boot and photograph the screen. If a second computer and USB-C data
+cable are available, checking for m1n1's USB proxy gives an independent
+signal if the display stays dark.
 
-After success, select RDXNU-Test for one boot and photograph any
-`RDXNU DIAG C1`, `M1`, or `M2` line, panic, or unchanged logo. A visible C1
-shows the console path was reached; M1 shows a root-mount attempt; M2 shows
-a successful root mount. An absent marker remains inconclusive if video
-output never attaches. This diagnostic is not an Arch boot. After the trial,
-the already staged guarded `install` command can reselect the Arch candidate
-in paired Recovery.
+Configuring that control temporarily replaces the custom XNU boot object
+for RDXNU-Test. A visible m1n1 display or its USB proxy on a second computer
+would prove iBoot handed control to a custom object on this group, narrowing
+the investigation to the XNU object or entry path. Another static logo without
+USB evidence would remain inconclusive. The existing guarded `install` command
+can restore the Arch candidate from paired Recovery after the trial; require
+`RDXNU_INSTALL configured=1` and keep a photo of its output so the resulting
+policy can be checked afterward. Do not
+run the older `diag2` command for this test.
 
 ## Earlier Apple-logo stall — 6 December 2026
 
@@ -127,8 +189,8 @@ The prior cache copy lacked the `restricted` filesystem flag, so the v2 helper
 required the test boot's `CSR_ALLOW_UNRESTRICTED_FS` bit (`sip0 & 0x2`). All
 13 test-System cache files now have `SF_RESTRICTED`, and the current v3 `go`
 and `install` checks passed with `sip_fs_bit_0x2=no`. The test System is
-read-only. The installed custom object is the current candidate, so repeating
-the old pairing or configure sequence will not diagnose this stall.
+read-only. The last guarded `install` configured the current candidate, so
+repeating the old pairing or configure sequence will not diagnose this stall.
 
 The immutable legacy and v2 payloads on test Data still match their receipts
 but must not be configured for this attempt. The v3 helper is separately
@@ -156,11 +218,12 @@ is not committed to Git.
 
 ## If another Recovery change becomes necessary
 
-The verbose diagnostic above does not need another Recovery visit. If a
+The completed verbose diagnostic does not need another Recovery visit. If a
 future change does, `Security Mode: 1` describes the test group's policy; it
 does **not** show that a new Recovery session is paired to it. An earlier
 read-only `bless --getBoot` check identified RDXNU-Test (`/dev/disk4s8`) as
-the selected startup installation; Macintosh HD is `/dev/disk4s1`. Choose
+the selected startup installation at that time. A newer check instead
+identified RMatrixOS (`/dev/disk3s2`); these disk numbers can change. Choose
 Macintosh HD in Startup Options to return to macOS. [Apple's paired recoveryOS guidance](https://support.apple.com/en-hk/guide/security/sec4cf9d63a6/web)
 explains that holding power from shutdown loads Recovery paired with the
 **selected startup installation**. The ordinary Macintosh HD Recovery and
@@ -231,9 +294,10 @@ sh /Volumes/RDXNU*Data/install
 Type uppercase `ARCH` only when it requests confirmation. `install` independently
 verifies the exact test volumes, pinned files and v3 `go`, reruns the check,
 then invokes the pinned helper's `prepare-restore` and `configure` actions.
-It does not reboot. The owner already saw `RDXNU_INSTALL configured=1` on
-this attempt, and the subsequent read-only LocalPolicy check confirmed the
-new object. **Do not rerun `go` or `install` for the verbose diagnostic.**
+It does not reboot. The owner saw `RDXNU_INSTALL configured=1` on both the
+6 December attempt and the 8 December restoration. A policy read verified the
+6 December object; the 8 December policy still needs a privileged read.
+**Do not rerun `go` or `install` merely to repeat the completed diagnostics.**
 
 Stop and record the `OS Pairing Status`, `Security Mode`, and `SIP Status ...
 (sip0)` lines. Require **One True recoveryOS** and **Paired** for RDXNU-Test
